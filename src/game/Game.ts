@@ -1273,7 +1273,7 @@ export class Game {
           // second finger arrived quickly → treat as two-finger tap (secondary)
           const tp = this.pointerToTile(this.touchStartClient, canvas);
           if (tp) {
-            this.handleSecondaryAt(tp.x, tp.y);
+            this.handleSecondaryAt(tp.x, tp.y, undefined, true);
           }
           this.touchMode = 'none';
           this.activeTouches.clear();
@@ -1297,10 +1297,12 @@ export class Game {
         this.clearLongPress();
         this.longPressTimer = window.setTimeout(() => {
           if (this.touchMode !== 'tap' || this.touchMoved) return;
+          // Laying a room: a held finger is the start of a rectangle, never a secondary action
+          if (ROOM_BY_TOOL[this.tool] !== undefined) return;
           this.touchMode = 'longpress';
           const tp = this.pointerToTile(this.touchStartClient, canvas);
           if (tp) {
-            this.handleSecondaryAt(tp.x, tp.y);
+            this.handleSecondaryAt(tp.x, tp.y, undefined, true);
           }
           // haptic if available
           try { navigator.vibrate?.(15); } catch { /* ignore */ }
@@ -2408,7 +2410,7 @@ export class Game {
     }
   }
 
-  private handleSecondaryAt(tx: number, ty: number, worldHit?: THREE.Vector3): void {
+  private handleSecondaryAt(tx: number, ty: number, worldHit?: THREE.Vector3, fromTouch = false): void {
     try {
       if (this.disarmSpells(true)) return;
       // Hand tool: right-click / long-press = conclusive slap (hovered, selected, or held)
@@ -2447,8 +2449,9 @@ export class Game {
         this.audio.play('mark');
         return;
       }
-      // Right-click on nothing with a tool in hand puts the tool away
-      if (this.tool !== 'select') this.setTool('select');
+      // Right-click on nothing with a tool in hand puts the tool away.
+      // (Not on touch: a finger resting before a drag must not cost you the tool.)
+      if (this.tool !== 'select' && !fromTouch) this.setTool('select');
     } catch (err) {
       console.warn('[underkeep] secondary input failed', err);
     }
@@ -3720,7 +3723,7 @@ export class Game {
       this.gameOver = true;
       this.hud.sayNow(MENTOR_LINES.winWaves);
       this.audio.play('win');
-      this.hud.showOverlay('Victory', MENTOR_LINES.winWaves + ' The dark endures.', 'Reign Again', undefined, {
+      this.hud.showOverlay('Victory', MENTOR_LINES.winWaves + ' The halls are yours.', 'Reign Again', undefined, {
         tone: 'win',
         stats: this.sessionStats(),
       });

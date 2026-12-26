@@ -668,18 +668,23 @@ export class Grid {
   }
 
   /** Corridor mouth / room-adjacent claimed tile suitable for a wooden door. */
+  /**
+   * A door belongs in a chokepoint: solid ground on both sides and floor to walk through.
+   * (Anywhere looser and invaders simply stroll around it.)
+   */
   canPlaceDoor(x: number, y: number): boolean {
     const t = this.get(x, y);
     if (!t || t.kind !== TileKind.Claimed || t.room !== RoomType.None) return false;
     if (t.door !== DoorState.None) return true; // allow re-click toggle
-    let solid = 0;
-    let walk = 0;
-    let roomAdj = false;
-    for (const n of this.neighbors4(x, y)) {
-      if (n.fortified || isDiggableKind(n.kind) || n.kind === TileKind.Rock) {
-        solid++;
-      }
-      if (
+    if (t.trap !== TrapType.None || t.rally) return false;
+    const solid = (dx: number, dy: number): boolean => {
+      const n = this.get(x + dx, y + dy);
+      return !n || n.fortified || isDiggableKind(n.kind) || n.kind === TileKind.Rock || n.kind === TileKind.Wall;
+    };
+    const open = (dx: number, dy: number): boolean => {
+      const n = this.get(x + dx, y + dy);
+      return (
+        !!n &&
         !n.fortified &&
         (n.kind === TileKind.Dirt ||
           n.kind === TileKind.Claimed ||
@@ -687,13 +692,11 @@ export class Grid {
           n.kind === TileKind.HeroGate ||
           n.kind === TileKind.BridgeWood ||
           n.kind === TileKind.BridgeStone)
-      ) {
-        walk++;
-      }
-      if (n.room !== RoomType.None) roomAdj = true;
-    }
-    // Corridor mouth: walls + open path, or room-adjacent corridor
-    return (solid >= 1 && walk >= 1) || roomAdj;
+      );
+    };
+    const acrossX = solid(-1, 0) && solid(1, 0) && (open(0, -1) || open(0, 1));
+    const acrossY = solid(0, -1) && solid(0, 1) && (open(-1, 0) || open(1, 0));
+    return acrossX || acrossY;
   }
 
 

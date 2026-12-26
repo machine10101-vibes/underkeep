@@ -169,12 +169,12 @@ export const BUILD_TOOLS: ToolDef[] = [
   },
   {
     id: 'sentry', name: 'Sentry', icon: 'sentry', key: 'F', group: 'defence', cost: SENTRY_COST,
-    desc: 'A bolt-thrower that shoots heroes in sight.',
-    tip: 'Free with a Workshop kit.',
+    desc: 'A one-shot bolt trap. The first hero to step on its tile takes a heavy hit, then it is spent.',
+    tip: 'Free with a Workshop kit. Lay it in a corridor they must walk.',
   },
   {
     id: 'spike', name: 'Spikes', icon: 'spike', key: '⇧K', group: 'defence', cost: SPIKE_COST,
-    desc: 'A floor plate that stabs heroes, then re-arms.',
+    desc: 'A floor plate that stabs any hero who steps on it, then re-arms a few seconds later.',
     tip: 'Free with a Workshop spike kit.',
   },
   {

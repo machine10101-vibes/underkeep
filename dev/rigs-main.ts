@@ -2,7 +2,8 @@
  * Dev-only viewer for src/rendering/creatureRigs.ts.
  * URL params: action, kind, close=1, t=<sec> (freeze), speed, sel=1, hp=1, hpf, lvl,
  *             tint=heal|feast, carry=1, atk=<sec before t>, hit=<sec before t>,
- *             yaw=<rad>, view=game|side|front|back, dist, pitch, stats=1
+ *             yaw=<rad>, view=game|side|front|back, dist, pitch, stats=1,
+ *             look=<seed> (one individual), n=<count> (line-up of n individuals of `kind`), gap, champ=1
  */
 import * as THREE from 'three';
 import { CreatureKind } from '../src/game/types';
@@ -57,11 +58,14 @@ const rim = new THREE.DirectionalLight(0x7090ff, 1.3);
 rim.position.set(-6, 5, -7);
 scene.add(rim);
 
-const kinds = (Object.values(CreatureKind) as CreatureKind[]).filter((k) => !only || k === only);
+const lineup = Math.max(1, Math.floor(num('n', 1)));
+const baseKinds = (Object.values(CreatureKind) as CreatureKind[]).filter((k) => !only || k === only);
+const kinds = lineup > 1 && only ? Array.from({ length: lineup }, () => only as CreatureKind) : baseKinds;
 const rigs: CreatureRig[] = [];
-const spacing = 1.9;
+const spacing = num('gap', 1.9);
 kinds.forEach((k, i) => {
-  const r = new CreatureRig(k);
+  const look = lineup > 1 ? num('look', 1) + i * 7919 : q.has('look') ? num('look', 0) : undefined;
+  const r = new CreatureRig(k, look);
   r.setSeed(0);
   r.root.position.x = (i - (kinds.length - 1) / 2) * spacing;
   r.root.rotation.y = yaw;
@@ -69,7 +73,7 @@ kinds.forEach((k, i) => {
   rigs.push(r);
 });
 
-const camera = new THREE.PerspectiveCamera(close ? 32 : 30, innerWidth / innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(num('fov', close ? 32 : 30), innerWidth / innerHeight, 0.1, 200);
 const view = q.get('view') ?? (close ? 'front' : 'row');
 const target = new THREE.Vector3(0, close ? num('ty', 0.75) : 0.7, 0);
 if (view === 'game') {
@@ -105,14 +109,15 @@ const state = (time: number, dt: number): RigState => ({
 
 const info = document.getElementById('info') as HTMLDivElement;
 if (q.get('stats') === '1') {
-  info.textContent = kinds.map((k) => `${k.padEnd(12)} ${JSON.stringify(rigStats(k))}`).join('\n');
+  info.textContent = baseKinds.map((k) => `${k.padEnd(12)} ${JSON.stringify(rigStats(k))}`).join('\n');
 }
-(window as unknown as { __stats: unknown }).__stats = Object.fromEntries(kinds.map((k) => [k, rigStats(k)]));
+(window as unknown as { __stats: unknown }).__stats = Object.fromEntries(baseKinds.map((k) => [k, rigStats(k)]));
 
 function stepAll(time: number, dt: number): void {
   rigs.forEach((r, i) => {
     const s = state(time, dt);
     s.hostile = kinds[i].startsWith('hero');
+    s.champion = q.get('champ') === '1';
     r.update(s);
   });
 }

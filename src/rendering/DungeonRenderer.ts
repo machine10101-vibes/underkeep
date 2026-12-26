@@ -1120,8 +1120,8 @@ export class DungeonRenderer {
   /* ------------------------------------------------------------- entities */
 
   /** Creature model: a jointed rig wrapped in a group the game is free to scale and move. */
-  createEntityVisual(kind: string, _color: number, _scale: number): THREE.Group {
-    const rig = new CreatureRig(kind as CreatureKind);
+  createEntityVisual(kind: string, _color: number, _scale: number, look?: number): THREE.Group {
+    const rig = new CreatureRig(kind as CreatureKind, look);
     const group = new THREE.Group();
     group.add(rig.root);
     const hero = kind === 'hero_knight' || kind === 'hero_archer';

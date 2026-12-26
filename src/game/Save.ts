@@ -21,6 +21,8 @@ const VALID_TILE_KINDS = new Set<number>([
 
 export interface SavedCreature {
   kind: CreatureKind;
+  /** Appearance seed (absent in older saves: a fresh look is rolled on load). */
+  look?: number;
   x: number;
   y: number;
   wx: number;

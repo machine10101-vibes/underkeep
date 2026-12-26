@@ -732,6 +732,7 @@ export class Game {
         .filter((c) => c.alive)
         .map((c) => ({
           kind: c.kind,
+          look: c.look,
           x: c.x,
           y: c.y,
           wx: c.wx,
@@ -883,7 +884,7 @@ export class Game {
     this.creatures = [];
     this.bedOwners.clear();
     for (const sc of data.creatures) {
-      const c = this.spawnCreature(sc.kind, sc.x, sc.y);
+      const c = this.spawnCreature(sc.kind, sc.x, sc.y, sc.look);
       if (Number.isFinite(sc.wx) && Number.isFinite(sc.wz)) {
         c.wx = sc.wx;
         c.wz = sc.wz;
@@ -970,13 +971,15 @@ export class Game {
     this.gridDirty = true;
   }
 
-  private spawnCreature(kind: CreatureKind, x: number, y: number): Creature {
+  private spawnCreature(kind: CreatureKind, x: number, y: number, look?: number): Creature {
     const c = new Creature(kind, x, y, this.grid);
+    c.look = Number.isFinite(look) ? Math.floor(look as number) : Math.floor(Math.random() * 0x7fffffff);
     const stats = CREATURE_STATS[kind];
     const mesh = this.renderer.createEntityVisual(
       kind,
       stats.color,
-      stats.scale
+      stats.scale,
+      c.look
     );
     c.setMesh(mesh);
     const extras = mesh as THREE.Group & {

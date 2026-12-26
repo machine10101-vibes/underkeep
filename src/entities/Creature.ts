@@ -122,6 +122,8 @@ export class Creature {
   tintPulse = 0;
   /** 'heal' green / 'feast' warm / 'hit' red / null. */
   tintMode: 'heal' | 'feast' | 'hit' | null = null;
+  /** Appearance seed: livery, build and gear of this individual. Saved so it looks the same after a reload. */
+  look = 0;
   /** Wave-3 boss flag (Sir Brightbane). */
   isChampion = false;
   /** Hero bounty already paid for this body. */
@@ -435,6 +437,7 @@ export class Creature {
       tint: this.tintPulse > 0 && this.tintMode !== 'hit' ? this.tintMode : null,
       carrying: this.goldCarried > 8 || this.purseVisible,
       hostile: this.isHero && !this.isPrisoner,
+      champion: this.isChampion,
     });
     this.updateHealthFlower(time);
     this.updateHpBar();

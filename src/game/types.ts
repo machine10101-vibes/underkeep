@@ -103,6 +103,8 @@ export interface Tile {
   rally: boolean;
   /** Fog of war — once true, stays visible forever. */
   explored: boolean;
+  /** Remaining hit points of a door on this tile (heroes batter closed doors down). */
+  doorHp: number;
 }
 
 export interface Vec2 {
@@ -136,9 +138,21 @@ export const POSSESS_COST = 35;
 /** Payday interval (seconds). */
 export const PAYDAY_INTERVAL = 48;
 /** Survive this many hero waves to win (or hit gold threshold). */
-export const WIN_WAVES = 3;
+export const WIN_WAVES = 5;
 /** Treasury gold threshold alternate win. */
-export const GOLD_WIN_THRESHOLD = 2500;
+export const GOLD_WIN_THRESHOLD = 6000;
+/** Gold the Dungeon Heart itself can hold; every Treasury tile adds TREASURY_PER_TILE. */
+export const TREASURY_BASE = 1500;
+export const TREASURY_PER_TILE = 450;
+export const HEART_MAX_HP = 600;
+export const DOOR_MAX_HP = 220;
+/** Seconds before the first hero wave / between later waves. */
+export const FIRST_WAVE_DELAY = 240;
+export const WAVE_INTERVAL = 150;
+/** Sentry turret tuning. */
+export const SENTRY_RANGE = 4.2;
+export const SENTRY_DAMAGE = 16;
+export const SENTRY_COOLDOWN = 1.5;
 /** Max manufactured kits stored from Workshop. */
 export const KIT_CAP = 5;
 
@@ -160,19 +174,41 @@ export const ROOM_NAMES: Record<RoomType, string> = {
   [RoomType.CombatPit]: 'Combat Pit',
 };
 
-export const CREATURE_STATS: Record<
-  CreatureKind,
-  { hp: number; speed: number; damage: number; goldWage: number; color: number; scale: number }
-> = {
-  [CreatureKind.Scrabbler]: { hp: 40, speed: 3.8, damage: 4, goldWage: 0, color: 0x6a8a40, scale: 1.55 },
-  [CreatureKind.Skitterwing]: { hp: 50, speed: 4.0, damage: 6, goldWage: 8, color: 0x40c0a0, scale: 0.6 },
-  [CreatureKind.Rattlekin]: { hp: 80, speed: 2.6, damage: 12, goldWage: 15, color: 0x8a7050, scale: 0.75 },
-  [CreatureKind.Emberling]: { hp: 90, speed: 2.4, damage: 16, goldWage: 25, color: 0xe05020, scale: 0.8 },
-  [CreatureKind.Gravemage]: { hp: 70, speed: 2.2, damage: 10, goldWage: 20, color: 0x7050c0, scale: 0.78 },
-  [CreatureKind.Thornwitch]: { hp: 85, speed: 2.5, damage: 15, goldWage: 22, color: 0xa03060, scale: 0.78 },
-  [CreatureKind.Bonewretch]: { hp: 55, speed: 2.8, damage: 11, goldWage: 0, color: 0xd8d0b8, scale: 0.72 },
-  [CreatureKind.HeroKnight]: { hp: 120, speed: 2.2, damage: 18, goldWage: 0, color: 0xc0c8d8, scale: 0.85 },
-  [CreatureKind.HeroArcher]: { hp: 70, speed: 2.5, damage: 14, goldWage: 0, color: 0x5080a0, scale: 0.7 },
+export interface CreatureStats {
+  hp: number;
+  speed: number;
+  damage: number;
+  goldWage: number;
+  color: number;
+  scale: number;
+  /** Attack reach in tiles (melee ≈ 1.55). */
+  range: number;
+  /** Projectile colour for ranged attackers (0 = melee). */
+  shot: number;
+}
+
+export const CREATURE_STATS: Record<CreatureKind, CreatureStats> = {
+  [CreatureKind.Scrabbler]: { hp: 40, speed: 3.8, damage: 4, goldWage: 0, color: 0x6a8a40, scale: 1.55, range: 1.5, shot: 0 },
+  [CreatureKind.Skitterwing]: { hp: 50, speed: 4.0, damage: 7, goldWage: 8, color: 0x40c0a0, scale: 0.6, range: 1.55, shot: 0 },
+  [CreatureKind.Rattlekin]: { hp: 85, speed: 2.6, damage: 12, goldWage: 15, color: 0x8a7050, scale: 0.75, range: 1.6, shot: 0 },
+  [CreatureKind.Emberling]: { hp: 95, speed: 2.4, damage: 16, goldWage: 25, color: 0xe05020, scale: 0.8, range: 2.4, shot: 0xff7a20 },
+  [CreatureKind.Gravemage]: { hp: 70, speed: 2.2, damage: 11, goldWage: 20, color: 0x7050c0, scale: 0.78, range: 4.2, shot: 0x9a6cff },
+  [CreatureKind.Thornwitch]: { hp: 85, speed: 2.5, damage: 15, goldWage: 22, color: 0xa03060, scale: 0.78, range: 2.6, shot: 0 },
+  [CreatureKind.Bonewretch]: { hp: 60, speed: 2.8, damage: 11, goldWage: 0, color: 0xd8d0b8, scale: 0.72, range: 1.55, shot: 0 },
+  [CreatureKind.HeroKnight]: { hp: 120, speed: 2.2, damage: 17, goldWage: 0, color: 0xc0c8d8, scale: 0.85, range: 1.65, shot: 0 },
+  [CreatureKind.HeroArcher]: { hp: 70, speed: 2.5, damage: 12, goldWage: 0, color: 0x5080a0, scale: 0.7, range: 4.6, shot: 0xfff0c0 },
+};
+
+export const CREATURE_NAMES: Record<CreatureKind, string> = {
+  [CreatureKind.Scrabbler]: 'Scrabbler',
+  [CreatureKind.Skitterwing]: 'Skitterwing',
+  [CreatureKind.Rattlekin]: 'Rattlekin',
+  [CreatureKind.Emberling]: 'Emberling',
+  [CreatureKind.Gravemage]: 'Gravemage',
+  [CreatureKind.Thornwitch]: 'Thornwitch',
+  [CreatureKind.Bonewretch]: 'Bonewretch',
+  [CreatureKind.HeroKnight]: 'Hero Knight',
+  [CreatureKind.HeroArcher]: 'Hero Archer',
 };
 
 export type ToolMode =

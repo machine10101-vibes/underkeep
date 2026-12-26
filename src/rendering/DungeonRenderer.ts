@@ -3,38 +3,33 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Grid } from '../game/Grid';
-import { DoorState, TILE_SIZE, TileKind, TrapType } from '../game/types';
+import { MarkType, TILE_SIZE, TileKind } from '../game/types';
+import { FxSystem } from './fx';
+import { configurePbr, surface, surfaceMaterial } from './pbr';
+import { DOOR_HALF_WIDTH, PropGeo, SENTRY_HEAD_Y, doorLeafGeo, sentryHeadGeo } from './props';
 import {
-  floorMaterial,
-  makeBlockEdgeGeo,
-  makeClaimedFloorMesh,
-  makeCreatureMesh,
-  makeFloorGeo,
-  makeGoldGlitter,
-  makeGoldVeinGeo,
-  makeHeartGeo,
-  makeRockGeo,
-  makeLavaMesh,
-  makeWaterMesh,
-  makeBridgeMesh,
-  makeDoorMesh,
-  makeRallyFlagMesh,
-  makeRoomDecal,
-  makeRoomProps,
-  makeSentryTrapMesh,
-  makeTorchMesh,
-  makeWallGeo,
-  tileMaterial,
-} from './meshes';
+  ALL_BUCKETS,
+  BucketName,
+  CHUNK,
+  ChunkFeatures,
+  LIQUID_Y,
+  TerrainMesher,
+  WALL_H,
+  tileSignature,
+  tileTopHeight,
+} from './terrain';
 
-const ColorGradeShader = {
+export type Quality = 'high' | 'medium' | 'low';
+
+const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uContrast: { value: 1.05 },
-    uSaturation: { value: 1.08 },
-    uVignette: { value: 0.22 },
-    uTint: { value: new THREE.Color(1.02, 0.98, 0.92) },
+    uVignette: { value: 0.42 },
+    uTime: { value: 0 },
+    uDanger: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -45,216 +40,492 @@ const ColorGradeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uContrast;
-    uniform float uSaturation;
     uniform float uVignette;
-    uniform vec3 uTint;
+    uniform float uTime;
+    uniform float uDanger;
     varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
-      c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
-      float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-      c.rgb = mix(vec3(luma), c.rgb, uSaturation);
-      c.rgb *= uTint;
-      float d = distance(vUv, vec2(0.5));
-      // Soft vignette — keep map readable on phones
-      c.rgb *= mix(1.0, smoothstep(1.05, 0.25, d), uVignette);
-      gl_FragColor = c;
+      // gentle filmic S-curve + split toning (cool shadows, warm highlights)
+      vec3 col = c.rgb;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, 1.12);
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
+      col *= mix(vec3(0.94, 0.97, 1.06), vec3(1.05, 1.0, 0.94), smoothstep(0.0, 0.7, luma));
+      vec2 q = vUv - 0.5;
+      float v = smoothstep(0.85, 0.25, length(q * vec2(1.0, 0.85)));
+      col *= mix(1.0, v, uVignette);
+      // heart-in-danger pulse at the screen edge
+      col += vec3(0.55, 0.02, 0.02) * (1.0 - v) * uDanger * (0.6 + 0.4 * sin(uTime * 6.0));
+      // dither to hide banding in the dark gradients
+      col += (hash(vUv * 1024.0 + uTime) - 0.5) / 255.0;
+      gl_FragColor = vec4(col, 1.0);
     }
   `,
 };
+
+const NOISE_GLSL = /* glsl */ `
+  float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vn(vec2 p) {
+    vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float a = 0.5; float s = 0.0;
+    for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; }
+    return s;
+  }
+`;
+
+interface ChunkRec {
+  meshes: THREE.Mesh[];
+  features: ChunkFeatures;
+}
+
+interface DoorRec {
+  group: THREE.Group;
+  left: THREE.Group;
+  right: THREE.Group;
+  wx: number;
+  wz: number;
+  open: boolean;
+  angle: number;
+}
+
+interface SentryRec {
+  head: THREE.Group;
+  wx: number;
+  wz: number;
+  aim: number;
+  aimT: number;
+  phase: number;
+}
+
+interface LightCand {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  color: number;
+  power: number;
+}
+
+interface PoolLight {
+  light: THREE.PointLight;
+  cand: LightCand | null;
+  k: number;
+  seed: number;
+}
 
 export class DungeonRenderer {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
-  private gridGroup = new THREE.Group();
+  readonly fx: FxSystem;
+  private composer!: EffectComposer;
+  private bloomPass!: UnrealBloomPass;
+  private gradePass!: ShaderPass;
+  private terrainGroup = new THREE.Group();
+  private dynGroup = new THREE.Group();
   private entityGroup = new THREE.Group();
-  private fxGroup = new THREE.Group();
-  private tileMeshes = new Map<string, THREE.Object3D>();
-  private torches: Array<THREE.Group & { flame?: THREE.Mesh; torchLight?: THREE.PointLight }> = [];
-  private heartGroup: (THREE.Group & { heartCore?: THREE.Mesh; heartLight?: THREE.PointLight }) | null = null;
-  private markerMesh: THREE.Mesh;
-  private selectRing: THREE.Mesh;
   private clock = 0;
-  private edgeMat: THREE.LineBasicMaterial;
-  private earthEdgeMat: THREE.LineBasicMaterial;
-  private goldEdgeMat: THREE.LineBasicMaterial;
-  private rockEdgeMat: THREE.LineBasicMaterial;
-  /** WebGL context lost — skip composer until restored/re-inited. */
   contextLost = false;
   private useComposer = true;
   private renderFails = 0;
   onContextLost: (() => void) | null = null;
   onContextRestored: (() => void) | null = null;
 
-  /** Shared FX geos — never dispose these. */
-  private fxDebrisGeo = new THREE.BoxGeometry(0.1, 0.08, 0.1);
-  private fxSparkGeo = new THREE.SphereGeometry(0.2, 8, 8);
-  private fxGlowGeo = new THREE.SphereGeometry(0.4, 10, 10);
-  private readonly FX_CAP = 64;
-  private digLoad = false;
-  private basePixelRatio = 1;
-  private dirLight: THREE.DirectionalLight | null = null;
-  private markOverlay = new THREE.Group();
-  private markPlaneGeo = new THREE.PlaneGeometry(TILE_SIZE * 0.7, TILE_SIZE * 0.7);
-  private digWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(TILE_SIZE * 0.92, 2.2, TILE_SIZE * 0.92));
-  /** Fog of war — one InstancedMesh (shared geo/mat); no per-tile mesh storms. */
-  private fogOverlay = new THREE.Group();
-  private fogBoxGeo = new THREE.BoxGeometry(TILE_SIZE * 1.05, 4.4, TILE_SIZE * 1.05);
-  private fogMat = new THREE.MeshBasicMaterial({
-    color: 0x08060a,
-    depthWrite: true,
-  });
-  private fogInstanced: THREE.InstancedMesh | null = null;
-  private fogCapacity = 0;
-  private fogDummy = new THREE.Object3D();
+  quality: Quality;
+  private qualityLocked = false;
+  private frameAvg = 16;
+  private slowTime = 0;
+  private pixelRatio = 1;
+
+  private mesher = new TerrainMesher();
+  private grid: Grid | null = null;
+  private chunks = new Map<number, ChunkRec>();
+  private sigs: Int32Array = new Int32Array(0);
+  private heights: Float32Array = new Float32Array(0);
+  private dirty = new Set<number>();
+  private mats: Record<BucketName, THREE.Material>;
+  private lavaMat: THREE.ShaderMaterial;
+  private waterNormal: THREE.Texture;
+
+  // aggregated features
+  private torches: Array<{ x: number; y: number; z: number }> = [];
+  private goldSpots: Array<{ wx: number; wz: number; h: number }> = [];
+  private lavaSpots: Array<{ wx: number; wz: number }> = [];
+  private portalSpots: Array<{ wx: number; wz: number }> = [];
+  private doors = new Map<string, DoorRec>();
+  private sentries = new Map<string, SentryRec>();
+  private actors: Array<{ x: number; z: number }> = [];
+  private lightCands: LightCand[] = [];
+  private lightPool: PoolLight[] = [];
+  private lightAcc = 1;
+
+  private heart: THREE.Group;
+  private heartCore: THREE.Mesh;
+  private heartLight: THREE.PointLight;
+  private heartHealth = 1;
+  private portalMesh: THREE.InstancedMesh;
+  private portalMat: THREE.ShaderMaterial;
+  private dirLight: THREE.DirectionalLight;
+  private handLight: THREE.PointLight;
+  private focus = new THREE.Vector3();
+
+  private markMesh: THREE.InstancedMesh;
+  private markMat: THREE.MeshBasicMaterial;
+  private cursor: THREE.Mesh;
+  private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
+  private raycaster = new THREE.Raycaster();
 
   constructor(canvas: HTMLCanvasElement) {
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x221c24);
-    this.scene.fog = new THREE.FogExp2(0x1e1820, 0.0055);
+    const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+    const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+    const qParam = params.get('q');
+    if (qParam === 'high' || qParam === 'medium' || qParam === 'low') {
+      this.quality = qParam;
+      this.qualityLocked = true;
+    } else {
+      this.quality = coarse ? 'medium' : 'high';
+    }
 
-    this.camera = new THREE.PerspectiveCamera(52, 1, 0.1, 220);
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x07060a);
+    this.scene.fog = new THREE.FogExp2(0x0a0810, 0.0075);
+
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.3, 260);
     this.camera.position.set(0, 32, 24);
     this.camera.lookAt(0, 0, 0);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false, // MSAA happens on the composer target
       powerPreference: 'high-performance',
       alpha: false,
-      preserveDrawingBuffer: false,
       failIfMajorPerformanceCaveat: false,
     });
-    // Cap DPR hard — high ratios + bloom rebuilds were a common white-screen path on phones
-    const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, coarse ? 1.15 : 1.5);
-    this.renderer.setPixelRatio(this.basePixelRatio);
-    // Never clear to white if something fails mid-frame
-    this.renderer.setClearColor(0x221c24, 1);
+    this.renderer.setClearColor(0x07060a, 1);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.6;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    // Bright enough ambient + hemisphere so PBR tiles read on mobile GPUs
-    const amb = new THREE.AmbientLight(0xe0d4c0, 1.0);
-    this.scene.add(amb);
-    const hemi = new THREE.HemisphereLight(0xfff2e4, 0x4a3848, 0.85);
-    hemi.position.set(0, 40, 0);
+    configurePbr(this.quality === 'high' ? 512 : 256, Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
+
+    // Image-based fill so metals (gold, armour, iron) have something to reflect
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.22;
+      pmrem.dispose();
+    } catch (err) {
+      console.warn('[underkeep] environment map unavailable', err);
+    }
+
+    // --- lights: cool, dim overhead "keeper sight" + warm practicals (torches, lava, heart)
+    this.scene.add(new THREE.AmbientLight(0x8a86a8, 0.22));
+    const hemi = new THREE.HemisphereLight(0x9aa8d8, 0x2a1c18, 0.5);
     this.scene.add(hemi);
-
-    const dir = new THREE.DirectionalLight(0xfff2e0, 1.25);
-    dir.position.set(22, 48, 14);
+    const dir = new THREE.DirectionalLight(0xc8d4ff, 1.35);
     dir.castShadow = true;
-    dir.shadow.mapSize.set(512, 512);
-    this.dirLight = dir;
-    dir.shadow.camera.near = 5;
-    dir.shadow.camera.far = 120;
-    dir.shadow.camera.left = -55;
-    dir.shadow.camera.right = 55;
-    dir.shadow.camera.top = 55;
-    dir.shadow.camera.bottom = -55;
-    dir.shadow.bias = -0.0006;
-    dir.shadow.intensity = 0.55;
+    dir.shadow.bias = -0.0004;
+    dir.shadow.normalBias = 0.05;
+    dir.shadow.radius = 3;
+    dir.shadow.camera.near = 1;
+    dir.shadow.camera.far = 140;
     this.scene.add(dir);
+    this.scene.add(dir.target);
+    this.dirLight = dir;
 
-    const fill = new THREE.DirectionalLight(0x90a8d0, 0.45);
-    fill.position.set(-18, 28, -14);
-    this.scene.add(fill);
+    this.handLight = new THREE.PointLight(0xffd9a0, 0, 9, 1.8);
+    this.scene.add(this.handLight);
 
-    // Subtle ground plane under the grid for depth / silhouette
+    const nLights = this.quality === 'high' ? 8 : this.quality === 'medium' ? 5 : 3;
+    for (let i = 0; i < nLights; i++) {
+      const light = new THREE.PointLight(0xffb070, 0, 13, 1.7);
+      this.scene.add(light);
+      this.lightPool.push({ light, cand: null, k: 0, seed: Math.random() * 100 });
+    }
+
+    // --- materials
+    const gold = surfaceMaterial('gold', { emissive: 0xffb030, emissiveIntensity: 0.5, envMapIntensity: 1.6 });
+    const fog = surfaceMaterial('rock', { color: 0x0b0a0f, envMapIntensity: 0, normalScale: 0.5 });
+    fog.roughness = 1;
+    this.lavaMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec3 vW;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vW = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vW;
+        ${NOISE_GLSL}
+        void main() {
+          vec2 p = vW.xz * 0.42;
+          float t = uTime * 0.06;
+          vec2 flow = vec2(fbm(p + vec2(t, -t * 0.6)), fbm(p + vec2(-t * 0.7, t) + 5.2));
+          float n = fbm(p * 1.7 + flow * 1.6 + vec2(0.0, t * 0.5));
+          float crust = smoothstep(0.34, 0.54, n);
+          float veins = smoothstep(0.1, 0.0, abs(n - 0.34));
+          vec3 hot = mix(vec3(1.5, 0.26, 0.02), vec3(2.3, 1.0, 0.16), smoothstep(0.36, 0.1, n));
+          vec3 cool = vec3(0.09, 0.03, 0.02) + vec3(0.5, 0.08, 0.0) * fbm(p * 5.0 + t);
+          vec3 col = mix(hot, cool, crust) + vec3(1.8, 0.6, 0.08) * veins * 0.5;
+          col *= 0.9 + 0.12 * sin(uTime * 1.7 + vW.x * 0.6 + vW.z * 0.4);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      toneMapped: false,
+    });
+    this.waterNormal = surface('dirt').normalMap.clone();
+    this.waterNormal.repeat.set(1.4, 1.4);
+    this.waterNormal.needsUpdate = true;
+    const water = new THREE.MeshStandardMaterial({
+      color: 0x0c3140,
+      roughness: 0.1,
+      metalness: 0.2,
+      normalMap: this.waterNormal,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      envMapIntensity: 3.2,
+      emissive: 0x04202a,
+      emissiveIntensity: 0.6,
+      vertexColors: true,
+    });
+    this.mats = {
+      earth: surfaceMaterial('earth'),
+      rock: surfaceMaterial('rock'),
+      gold,
+      brick: surfaceMaterial('brick'),
+      dirt: surfaceMaterial('dirt'),
+      flag: surfaceMaterial('flag'),
+      planks: surfaceMaterial('planks'),
+      straw: surfaceMaterial('straw'),
+      marble: surfaceMaterial('marble', { envMapIntensity: 1.2 }),
+      fog,
+      lava: this.lavaMat,
+      water,
+      matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }),
+      metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.9, envMapIntensity: 2.2 }),
+      glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+    };
+
+    // void floor far below so nothing ever shows the clear colour through a seam
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshStandardMaterial({
-        color: 0x1a1418,
-        metalness: 0.05,
-        roughness: 1,
-      })
+      new THREE.PlaneGeometry(600, 600),
+      new THREE.MeshBasicMaterial({ color: 0x050407 })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.35;
-    ground.receiveShadow = true;
+    ground.position.y = -1.2;
     this.scene.add(ground);
 
-    this.scene.add(this.gridGroup);
-    this.scene.add(this.markOverlay);
-    this.scene.add(this.fogOverlay);
-    this.scene.add(this.entityGroup);
-    this.scene.add(this.fxGroup);
+    this.scene.add(this.terrainGroup, this.dynGroup, this.entityGroup);
 
-    this.edgeMat = new THREE.LineBasicMaterial({
-      color: 0x2a2218,
-      transparent: true,
-      opacity: 0.55,
-    });
-    this.earthEdgeMat = new THREE.LineBasicMaterial({
-      color: 0xa06028,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.goldEdgeMat = new THREE.LineBasicMaterial({
-      color: 0xffe066,
-      transparent: true,
-      opacity: 1,
-    });
-    this.rockEdgeMat = new THREE.LineBasicMaterial({
-      color: 0x8890a8,
-      transparent: true,
-      opacity: 0.8,
-    });
-
-    this.markerMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(TILE_SIZE * 0.9, TILE_SIZE * 0.9),
-      new THREE.MeshBasicMaterial({
-        color: 0xffaa20,
-        transparent: true,
-        opacity: 0.35,
-        depthWrite: false,
+    // --- Dungeon Heart core
+    this.heart = new THREE.Group();
+    const hg = new THREE.IcosahedronGeometry(0.5, 5);
+    const hp = hg.getAttribute('position');
+    const v = new THREE.Vector3();
+    for (let i = 0; i < hp.count; i++) {
+      v.fromBufferAttribute(hp, i);
+      const n =
+        Math.sin(v.x * 7.1 + 1.3) * Math.sin(v.y * 6.3 + 0.4) * Math.sin(v.z * 6.7 + 2.1) * 0.07 +
+        Math.sin(v.x * 3.1) * Math.cos(v.z * 2.7) * 0.06;
+      v.multiplyScalar(1 + n);
+      v.y *= 1.12;
+      hp.setXYZ(i, v.x, v.y, v.z);
+    }
+    hg.computeVertexNormals();
+    this.heartCore = new THREE.Mesh(
+      hg,
+      new THREE.MeshStandardMaterial({
+        color: 0x7a0a12,
+        roughness: 0.28,
+        metalness: 0.1,
+        emissive: 0xff1a22,
+        emissiveIntensity: 1.6,
+        envMapIntensity: 2,
       })
     );
-    this.markerMesh.rotation.x = -Math.PI / 2;
-    this.markerMesh.position.y = 0.14;
-    this.markerMesh.visible = false;
-    this.scene.add(this.markerMesh);
+    this.heartCore.position.y = 1.15;
+    this.heartCore.castShadow = true;
+    this.heart.add(this.heartCore);
+    this.heartLight = new THREE.PointLight(0xff2a2a, 30, 16, 1.6);
+    this.heartLight.position.y = 1.6;
+    this.heart.add(this.heartLight);
+    this.heart.visible = false;
+    this.dynGroup.add(this.heart);
 
-    this.selectRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 0.55, 24),
-      new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+    // --- portal vortices (instanced flat discs)
+    this.portalMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        ${NOISE_GLSL}
+        void main() {
+          vec2 p = vUv - 0.5;
+          float r = length(p) * 2.0;
+          float a = atan(p.y, p.x);
+          float swirl = a + r * 5.0 - uTime * 1.6;
+          float arms = 0.5 + 0.5 * sin(swirl * 3.0 + fbm(p * 6.0 + uTime * 0.2) * 3.0);
+          float core = smoothstep(0.55, 0.0, r);
+          float rim = smoothstep(1.0, 0.8, r) * smoothstep(0.45, 0.85, r);
+          float fall = smoothstep(1.0, 0.7, r);
+          vec3 col = mix(vec3(0.25, 0.05, 0.7), vec3(0.9, 0.5, 2.6), arms) * fall;
+          col += vec3(2.2, 1.6, 3.6) * core * core + vec3(1.2, 0.5, 2.4) * rim * arms;
+          float alpha = fall * (0.35 + 0.65 * arms) + core;
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      toneMapped: false,
+    });
+    const pg = new THREE.PlaneGeometry(1.5, 1.5);
+    pg.rotateX(-Math.PI / 2);
+    this.portalMesh = new THREE.InstancedMesh(pg, this.portalMat, 64);
+    this.portalMesh.count = 0;
+    this.portalMesh.frustumCulled = false;
+    this.dynGroup.add(this.portalMesh);
+
+    // --- marks (dig / claim / fortify) — one instanced translucent box
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.markMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.markMesh = new THREE.InstancedMesh(boxGeo, this.markMat, 512);
+    this.markMesh.count = 0;
+    this.markMesh.frustumCulled = false;
+    this.markMesh.renderOrder = 3;
+    this.scene.add(this.markMesh);
+
+    // --- tile cursor
+    const cc = document.createElement('canvas');
+    cc.width = cc.height = 128;
+    const ctx = cc.getContext('2d')!;
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(6, 6, 116, 116);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    const L = 34;
+    for (const [x, y, sx, sy] of [[8, 8, 1, 1], [120, 8, -1, 1], [8, 120, 1, -1], [120, 120, -1, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(x + sx * L, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y + sy * L);
+      ctx.stroke();
+    }
+    const ctex = new THREE.CanvasTexture(cc);
+    ctex.colorSpace = THREE.SRGBColorSpace;
+    const cgeo = new THREE.PlaneGeometry(TILE_SIZE, TILE_SIZE);
+    cgeo.rotateX(-Math.PI / 2);
+    this.cursor = new THREE.Mesh(
+      cgeo,
+      new THREE.MeshBasicMaterial({
+        map: ctex,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      })
     );
-    this.selectRing.rotation.x = -Math.PI / 2;
-    this.selectRing.position.y = 0.16;
-    this.selectRing.visible = false;
-    this.scene.add(this.selectRing);
+    this.cursor.renderOrder = 4;
+    this.cursor.visible = false;
+    this.scene.add(this.cursor);
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    // Cap bloom so non-emissive earth/floors stay visible
-    // Keep bloom subtle — high strength was crushing non-emissive tiles to black
-    const isCoarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(1, 1),
-      isCoarse ? 0.08 : 0.12,
-      0.35,
-      0.96
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new ShaderPass(ColorGradeShader));
+    this.fx = new FxSystem(this.quality !== 'high');
+    this.scene.add(this.fx.group);
 
-    this.onResize();
+    this.buildComposer();
+    this.applyQuality();
     window.addEventListener('resize', () => this.onResize());
     this.bindContextRecovery(canvas);
+  }
+
+  /* ------------------------------------------------------------ pipeline */
+
+  private buildComposer(): void {
+    const size = new THREE.Vector2(window.innerWidth, window.innerHeight);
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+      type: THREE.HalfFloatType,
+      samples: this.quality === 'high' ? 4 : 0,
+    });
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.5, 0.55, 0.92);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+    this.gradePass = new ShaderPass(GradeShader);
+    this.composer.addPass(this.gradePass);
+  }
+
+  private applyQuality(): void {
+    const q = this.quality;
+    const dpr = window.devicePixelRatio || 1;
+    this.pixelRatio = q === 'high' ? Math.min(dpr, 2) : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 1);
+    this.renderer.setPixelRatio(this.pixelRatio);
+    this.renderer.shadowMap.enabled = q !== 'low';
+    this.dirLight.castShadow = q !== 'low';
+    const ms = q === 'high' ? 2048 : 1024;
+    if (this.dirLight.shadow.mapSize.x !== ms) {
+      this.dirLight.shadow.mapSize.set(ms, ms);
+      this.dirLight.shadow.map?.dispose();
+      this.dirLight.shadow.map = null;
+    }
+    this.useComposer = q !== 'low' && !this.contextLost;
+    this.bloomPass.strength = q === 'high' ? 0.5 : 0.4;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) m.needsUpdate = true;
+    });
+    this.onResize();
+  }
+
+  /** Drop one quality tier (called automatically when frames run long). */
+  private degrade(): void {
+    if (this.qualityLocked) return;
+    if (this.quality === 'high') this.quality = 'medium';
+    else if (this.quality === 'medium') this.quality = 'low';
+    else return;
+    console.warn('[underkeep] frame time high — graphics quality →', this.quality);
+    try {
+      this.buildComposer();
+    } catch (err) {
+      console.warn('[underkeep] composer rebuild failed', err);
+      this.quality = 'low';
+    }
+    this.applyQuality();
   }
 
   private bindContextRecovery(canvas: HTMLCanvasElement): void {
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
-      this.useComposer = false;
       console.warn('[underkeep] WebGL context lost');
       this.onContextLost?.();
     }, false);
@@ -271,419 +542,313 @@ export class DungeonRenderer {
     }, false);
   }
 
-  /** Rebuild composer / sizes after context restore. */
   reinitPipeline(): void {
-    const size = new THREE.Vector2();
-    this.renderer.getSize(size);
-    this.renderer.setClearColor(0x221c24, 1);
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const isCoarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(size.x || 1, size.y || 1),
-      isCoarse ? 0.08 : 0.12,
-      0.35,
-      0.96
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new ShaderPass(ColorGradeShader));
-    this.useComposer = true;
+    this.buildComposer();
     this.renderFails = 0;
-    this.onResize();
+    this.applyQuality();
   }
 
   onResize(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.camera.aspect = w / h;
+    this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(this.pixelRatio);
     this.composer.setSize(w, h);
+    this.fx.setViewport(h * this.pixelRatio, this.camera.fov);
   }
 
-  /** Dispose non-shared GPU resources (room props, marks, glitter). Shared cached geos/mats stay. */
-  private disposeGridChild(obj: THREE.Object3D): void {
-    obj.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        const g = mesh.geometry;
-        // Only dispose uncached one-off geos (props/marks/glitter) — keyed userData
-        if (g && (mesh.userData.disposeGeo || g.userData?.disposeGeo)) {
-          g.dispose();
-        }
-        const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
-        for (const m of mats) {
-          if (m && (m as THREE.Material).userData?.disposeMat) {
-            (m as THREE.Material).dispose();
-          }
-        }
-      }
-      const light = o as THREE.PointLight;
-      if (light.isLight) {
-        // point lights are fine to drop with the group
-      }
-    });
+  /* -------------------------------------------------------------- terrain */
+
+  private chunkKey(cx: number, cy: number): number {
+    return cy * 1024 + cx;
   }
 
+  private markTileDirty(x: number, y: number): void {
+    if (!this.grid) return;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!this.grid.inBounds(nx, ny)) continue;
+        this.dirty.add(this.chunkKey(Math.floor(nx / CHUNK), Math.floor(ny / CHUNK)));
+      }
+    }
+  }
+
+  /**
+   * Sync terrain with the grid. Cheap to call often: tiles are diffed by signature and only
+   * the chunks that actually changed are re-meshed.
+   */
   rebuildGrid(grid: Grid): void {
-    while (this.gridGroup.children.length) {
-      const c = this.gridGroup.children.pop()!;
-      this.disposeGridChild(c);
-      this.gridGroup.remove(c);
+    const n = grid.width * grid.height;
+    const fresh = this.grid !== grid || this.sigs.length !== n;
+    if (fresh) {
+      this.grid = grid;
+      this.sigs = new Int32Array(n).fill(-1);
+      this.heights = new Float32Array(n);
+      for (const rec of this.chunks.values()) this.disposeChunk(rec);
+      this.chunks.clear();
+      this.dirty.clear();
     }
-    this.tileMeshes.clear();
-    this.torches = [];
-    this.heartGroup = null;
-
-    for (const tile of grid.tiles) {
-      const w = grid.tileToWorld(tile.x, tile.y);
-      const key = `${tile.x},${tile.y}`;
-
-      if (tile.kind === TileKind.Rock) {
-        const mesh = new THREE.Mesh(makeRockGeo(), tileMaterial(TileKind.Rock, false, tile.room));
-        mesh.position.set(w.x, 0, w.z);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.userData.tileX = tile.x;
-        mesh.userData.tileY = tile.y;
-        this.gridGroup.add(mesh);
-        this.addEdge(w.x, w.z, 3.5, this.rockEdgeMat);
-        this.tileMeshes.set(key, mesh);
-        continue;
-      }
-
-      // Fortified walls first (kind may still be Earth/Gold)
-      if (tile.fortified) {
-        const mesh = new THREE.Mesh(makeWallGeo(true), tileMaterial(TileKind.Earth, true, tile.room));
-        mesh.position.set(w.x, 0, w.z);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.userData.tileX = tile.x;
-        mesh.userData.tileY = tile.y;
-        this.gridGroup.add(mesh);
-        this.addEdge(w.x, w.z, 2.45, this.edgeMat);
-        this.tileMeshes.set(key, mesh);
-        continue;
-      }
-
-      if (tile.kind === TileKind.Earth || tile.kind === TileKind.Gold) {
-        const geo = tile.kind === TileKind.Gold ? makeGoldVeinGeo() : makeWallGeo();
-        const mesh = new THREE.Mesh(geo, tileMaterial(tile.kind, false, tile.room));
-        mesh.position.set(w.x, 0, w.z);
-        // Visual chip/shrink while diggers work (digProgress 0→1)
-        const dig = Math.max(0, Math.min(0.95, tile.digProgress || 0));
-        const s = 1 - dig * 0.7;
-        const sy = 1 - dig * 0.85;
-        mesh.scale.set(s, sy, s);
-        mesh.position.y = -dig * 1.15;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.userData.tileX = tile.x;
-        mesh.userData.tileY = tile.y;
-        this.gridGroup.add(mesh);
-        if (tile.kind === TileKind.Gold && dig < 0.85) {
-          const glitter = makeGoldGlitter();
-          glitter.position.set(w.x, mesh.position.y, w.z);
-          glitter.scale.set(s, sy, s);
-          glitter.userData.glitterFor = key;
-          this.gridGroup.add(glitter);
-        }
-        const edgeH = 2.35 * sy + mesh.position.y;
-        this.addEdge(
-          w.x,
-          w.z,
-          Math.max(0.4, edgeH),
-          tile.kind === TileKind.Gold ? this.goldEdgeMat : this.earthEdgeMat
-        );
-        this.tileMeshes.set(key, mesh);
-        // Marks drawn via markOverlay — avoid per-rebuild Plane/Edges allocations
-        continue;
-      }
-
-      // Hazard / bridge floors (before generic Claimed/Dirt)
-      if (tile.kind === TileKind.Lava) {
-        const lava = makeLavaMesh();
-        lava.position.set(w.x, 0, w.z);
-        lava.userData.tileX = tile.x;
-        lava.userData.tileY = tile.y;
-        lava.traverse((o) => {
-          o.userData.tileX = tile.x;
-          o.userData.tileY = tile.y;
-        });
-        this.gridGroup.add(lava);
-        this.tileMeshes.set(key, lava);
-        continue;
-      }
-      if (tile.kind === TileKind.Water) {
-        const water = makeWaterMesh();
-        water.position.set(w.x, 0, w.z);
-        water.userData.tileX = tile.x;
-        water.userData.tileY = tile.y;
-        water.traverse((o) => {
-          o.userData.tileX = tile.x;
-          o.userData.tileY = tile.y;
-        });
-        this.gridGroup.add(water);
-        this.tileMeshes.set(key, water);
-        continue;
-      }
-      if (tile.kind === TileKind.BridgeWood || tile.kind === TileKind.BridgeStone) {
-        const br = makeBridgeMesh(tile.kind === TileKind.BridgeStone);
-        br.position.set(w.x, 0, w.z);
-        br.userData.tileX = tile.x;
-        br.userData.tileY = tile.y;
-        br.traverse((o) => {
-          o.userData.tileX = tile.x;
-          o.userData.tileY = tile.y;
-        });
-        this.gridGroup.add(br);
-        this.tileMeshes.set(key, br);
-        continue;
-      }
-
-      // floors — Claimed uses geometric fitted stone; Dirt/Heart stay simple
-      if (tile.kind === TileKind.Claimed) {
-        const claimed = makeClaimedFloorMesh(tile.room);
-        claimed.position.set(w.x, 0, w.z);
-        claimed.userData.tileX = tile.x;
-        claimed.userData.tileY = tile.y;
-        claimed.traverse((o) => {
-          o.userData.tileX = tile.x;
-          o.userData.tileY = tile.y;
-        });
-        this.gridGroup.add(claimed);
-        this.tileMeshes.set(key, claimed);
-      } else {
-        const floor = new THREE.Mesh(makeFloorGeo(), floorMaterial(tile.kind, tile.room));
-        floor.position.set(w.x, 0, w.z);
-        floor.receiveShadow = true;
-        floor.userData.tileX = tile.x;
-        floor.userData.tileY = tile.y;
-        this.gridGroup.add(floor);
-        this.tileMeshes.set(key, floor);
-      }
-
-      if (tile.kind === TileKind.Heart) {
-        const heart = makeHeartGeo();
-        heart.position.set(w.x, 0, w.z);
-        this.gridGroup.add(heart);
-        this.heartGroup = heart as THREE.Group & { heartCore?: THREE.Mesh; heartLight?: THREE.PointLight };
-      }
-
-      const decal = makeRoomDecal(tile.room);
-      if (decal) {
-        decal.position.set(w.x, 0.18, w.z);
-        this.gridGroup.add(decal);
-      }
-
-      const props = makeRoomProps(tile.room);
-      if (props) {
-        props.position.set(w.x, 0.14, w.z);
-        this.gridGroup.add(props);
-      }
-
-      if (tile.door === DoorState.Closed || tile.door === DoorState.Open) {
-        const door = makeDoorMesh(tile.door);
-        door.position.set(w.x, 0.02, w.z);
-        // Orient door across the narrower corridor axis
-        const solidX =
-          (!!grid.get(tile.x + 1, tile.y) &&
-            (grid.get(tile.x + 1, tile.y)!.fortified ||
-              grid.get(tile.x + 1, tile.y)!.kind === TileKind.Earth ||
-              grid.get(tile.x + 1, tile.y)!.kind === TileKind.Gold ||
-              grid.get(tile.x + 1, tile.y)!.kind === TileKind.Rock)) ||
-          (!!grid.get(tile.x - 1, tile.y) &&
-            (grid.get(tile.x - 1, tile.y)!.fortified ||
-              grid.get(tile.x - 1, tile.y)!.kind === TileKind.Earth ||
-              grid.get(tile.x - 1, tile.y)!.kind === TileKind.Gold ||
-              grid.get(tile.x - 1, tile.y)!.kind === TileKind.Rock));
-        if (!solidX) door.rotation.y = Math.PI / 2;
-        this.gridGroup.add(door);
-      }
-
-      if (tile.trap === TrapType.Sentry) {
-        const trap = makeSentryTrapMesh();
-        trap.position.set(w.x + 0.15, 0.02, w.z - 0.15);
-        this.gridGroup.add(trap);
-      }
-
-      if (tile.rally) {
-        const flag = makeRallyFlagMesh();
-        flag.position.set(w.x - 0.25, 0.02, w.z + 0.25);
-        this.gridGroup.add(flag);
-      }
-
-      if (tile.torch) {
-        // Denser warm pools — more real lights
-        const withLight = this.torches.filter((x) => x.torchLight).length < 12;
-        const torch = makeTorchMesh(withLight) as THREE.Group & {
-          flame?: THREE.Mesh;
-          torchLight?: THREE.PointLight;
-        };
-        let ox = 0.65;
-        let oz = 0;
-        const neighbors: Array<[number, number, number, number]> = [
-          [1, 0, 0.65, 0],
-          [-1, 0, -0.65, 0],
-          [0, 1, 0, 0.65],
-          [0, -1, 0, -0.65],
-        ];
-        for (const [dx, dy, px, pz] of neighbors) {
-          const n = grid.get(tile.x + dx, tile.y + dy);
-          if (n && (n.kind === TileKind.Earth || n.kind === TileKind.Gold || n.kind === TileKind.Rock || n.fortified)) {
-            ox = px;
-            oz = pz;
-            break;
-          }
-        }
-        torch.position.set(w.x + ox, 0, w.z + oz);
-        this.gridGroup.add(torch);
-        this.torches.push(torch);
+    for (let i = 0; i < n; i++) {
+      const t = grid.tiles[i];
+      const s = tileSignature(t);
+      if (s !== this.sigs[i]) {
+        this.sigs[i] = s;
+        this.markTileDirty(t.x, t.y);
       }
     }
+    this.flushDirty();
     this.syncMarkOverlay(grid);
-    this.syncFogOverlay(grid);
   }
 
-  /** Lightweight dig/claim/fortify tags — no terrain rebuild required. */
+  private disposeChunk(rec: ChunkRec): void {
+    for (const m of rec.meshes) {
+      this.terrainGroup.remove(m);
+      m.geometry.dispose();
+    }
+    rec.meshes.length = 0;
+  }
+
+  private flushDirty(): void {
+    const grid = this.grid;
+    if (!grid || this.dirty.size === 0) return;
+    this.mesher.prepare(grid);
+    for (let i = 0; i < grid.tiles.length; i++) {
+      const t = grid.tiles[i];
+      this.heights[i] = tileTopHeight(grid, t.x, t.y);
+    }
+    for (const key of this.dirty) {
+      const cx = key % 1024;
+      const cy = Math.floor(key / 1024);
+      const old = this.chunks.get(key);
+      if (old) this.disposeChunk(old);
+      const build = this.mesher.buildChunk(cx, cy);
+      const meshes: THREE.Mesh[] = [];
+      for (const name of ALL_BUCKETS) {
+        const geo = build.geos[name];
+        if (!geo) continue;
+        const mesh = new THREE.Mesh(geo, this.mats[name]);
+        const lit = name !== 'lava' && name !== 'glow';
+        mesh.castShadow = lit && name !== 'water' && name !== 'fog';
+        mesh.receiveShadow = lit;
+        mesh.matrixAutoUpdate = false;
+        this.terrainGroup.add(mesh);
+        meshes.push(mesh);
+      }
+      this.chunks.set(key, { meshes, features: build.features });
+    }
+    this.dirty.clear();
+    this.syncFeatures();
+  }
+
+  private propGroup(geo: PropGeo): THREE.Group {
+    const g = new THREE.Group();
+    const parts: Array<['matte' | 'metal' | 'glow', THREE.BufferGeometry | null]> = [
+      ['matte', geo.matte],
+      ['metal', geo.metal],
+      ['glow', geo.glow],
+    ];
+    for (const [name, bg] of parts) {
+      if (!bg) continue;
+      const m = new THREE.Mesh(bg, this.mats[name]);
+      m.castShadow = name !== 'glow';
+      m.receiveShadow = name !== 'glow';
+      g.add(m);
+    }
+    return g;
+  }
+
+  private syncFeatures(): void {
+    this.torches = [];
+    this.goldSpots = [];
+    this.lavaSpots = [];
+    this.portalSpots = [];
+    const doorSeen = new Set<string>();
+    const sentrySeen = new Set<string>();
+    let heart: { wx: number; wz: number } | null = null;
+    for (const rec of this.chunks.values()) {
+      const f = rec.features;
+      for (const t of f.torches) this.torches.push(t);
+      for (const g of f.gold) this.goldSpots.push(g);
+      for (const l of f.lava) this.lavaSpots.push(l);
+      for (const p of f.portals) this.portalSpots.push(p);
+      if (f.heart) heart = f.heart;
+      for (const d of f.doors) {
+        const key = `${d.tx},${d.ty}`;
+        doorSeen.add(key);
+        let rec2 = this.doors.get(key);
+        if (!rec2) {
+          const group = new THREE.Group();
+          const left = new THREE.Group();
+          left.position.x = -DOOR_HALF_WIDTH;
+          left.add(this.propGroup(doorLeafGeo()));
+          const right = new THREE.Group();
+          right.position.x = DOOR_HALF_WIDTH;
+          const rl = this.propGroup(doorLeafGeo());
+          rl.scale.x = -1;
+          right.add(rl);
+          group.add(left, right);
+          this.dynGroup.add(group);
+          rec2 = { group, left, right, wx: d.wx, wz: d.wz, open: d.open, angle: d.open ? 1.7 : 0 };
+          this.doors.set(key, rec2);
+        }
+        rec2.group.position.set(d.wx, 0, d.wz);
+        rec2.group.rotation.y = d.rotY;
+        rec2.open = d.open;
+      }
+      for (const s of f.sentries) {
+        const key = `${s.tx},${s.ty}`;
+        sentrySeen.add(key);
+        if (!this.sentries.has(key)) {
+          const head = this.propGroup(sentryHeadGeo());
+          head.position.set(s.wx, SENTRY_HEAD_Y, s.wz);
+          this.dynGroup.add(head);
+          this.sentries.set(key, { head, wx: s.wx, wz: s.wz, aim: 0, aimT: 0, phase: Math.random() * 6 });
+        }
+      }
+    }
+    for (const [key, d] of this.doors) {
+      if (!doorSeen.has(key)) {
+        this.dynGroup.remove(d.group);
+        this.doors.delete(key);
+      }
+    }
+    for (const [key, s] of this.sentries) {
+      if (!sentrySeen.has(key)) {
+        this.dynGroup.remove(s.head);
+        this.sentries.delete(key);
+      }
+    }
+    if (heart) {
+      this.heart.visible = true;
+      this.heart.position.set(heart.wx, 0, heart.wz);
+    } else {
+      this.heart.visible = false;
+    }
+    const pc = Math.min(64, this.portalSpots.length);
+    for (let i = 0; i < pc; i++) {
+      const p = this.portalSpots[i];
+      this.dummy.position.set(p.wx, 0.1, p.wz);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1, 1, 1);
+      this.dummy.updateMatrix();
+      this.portalMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.portalMesh.count = pc;
+    this.portalMesh.instanceMatrix.needsUpdate = true;
+
+    // light candidates
+    const c: LightCand[] = [];
+    for (const t of this.torches) c.push({ key: `t${t.x.toFixed(1)},${t.z.toFixed(1)}`, x: t.x, y: t.y + 0.25, z: t.z, color: 0xffac68, power: 1 });
+    this.lavaSpots.forEach((l, i) => {
+      if (i % 3 === 0) c.push({ key: `l${l.wx},${l.wz}`, x: l.wx, y: 0.9, z: l.wz, color: 0xff4a12, power: 0.8 });
+    });
+    this.portalSpots.forEach((p, i) => {
+      if (i % 2 === 0) c.push({ key: `p${p.wx},${p.wz}`, x: p.wx, y: 1.2, z: p.wz, color: 0x9a5cff, power: 0.7 });
+    });
+    this.lightCands = c;
+    this.lightAcc = 1;
+  }
+
+  /** Dig/claim/fortify tags. */
   syncMarkOverlay(grid: Grid): void {
-    while (this.markOverlay.children.length) {
-      const c = this.markOverlay.children.pop()!;
-      this.markOverlay.remove(c);
-      const mesh = c as THREE.Mesh;
-      if (mesh.material && (mesh.material as THREE.Material).userData?.disposeMat) {
-        (mesh.material as THREE.Material).dispose();
-      }
-    }
+    let i = 0;
+    const cap = this.markMesh.instanceMatrix.count;
+    const d = this.dummy;
+    d.rotation.set(0, 0, 0);
     for (const tile of grid.tiles) {
-      if (!tile.mark) continue;
+      if (!tile.mark || i >= cap - 1) continue;
       const w = grid.tileToWorld(tile.x, tile.y);
-      const dig = Math.max(0, Math.min(0.95, tile.digProgress || 0));
-      const sy = 1 - dig * 0.85;
-      const yBase =
-        tile.kind === TileKind.Earth || tile.kind === TileKind.Gold
-          ? Math.max(0.5, 2.42 * sy - dig * 1.15)
-          : 0.2;
-      const markMat = new THREE.MeshBasicMaterial({
-        color: tile.mark === 1 ? 0xff3322 : tile.mark === 2 ? 0x44aaff : 0xccccaa,
-        transparent: true,
-        opacity: 0.7,
-        depthWrite: false,
-      });
-      markMat.userData.disposeMat = true;
-      const mark = new THREE.Mesh(this.markPlaneGeo, markMat);
-      mark.rotation.x = -Math.PI / 2;
-      mark.position.set(w.x, yBase, w.z);
-      this.markOverlay.add(mark);
-      if (tile.mark === 1 && (tile.kind === TileKind.Earth || tile.kind === TileKind.Gold)) {
-        const wireMat = new THREE.LineBasicMaterial({ color: 0xff4422, transparent: true, opacity: 0.85 });
-        wireMat.userData.disposeMat = true;
-        const wire = new THREE.LineSegments(this.digWireGeo, wireMat);
-        wire.position.set(w.x, 1.1 * sy - dig * 1.15, w.z);
-        wire.scale.set(1, Math.max(0.25, sy), 1);
-        this.markOverlay.add(wire);
+      const h = tile.explored ? tileTopHeight(grid, tile.x, tile.y) : WALL_H;
+      if (tile.mark === MarkType.Claim) {
+        d.position.set(w.x, h + 0.05, w.z);
+        d.scale.set(TILE_SIZE * 0.86, 0.06, TILE_SIZE * 0.86);
+        this.tmpColor.setRGB(0.25, 0.6, 1.6);
+      } else {
+        if (tile.mark !== MarkType.Dig) {
+          // fortify: a quiet blue tag on the wall top only
+          d.position.set(w.x, Math.max(0.3, h) + 0.1, w.z);
+          d.scale.set(TILE_SIZE * 0.5, 0.04, TILE_SIZE * 0.5);
+          this.tmpColor.setRGB(0.12, 0.22, 0.42);
+          d.updateMatrix();
+          this.markMesh.setMatrixAt(i, d.matrix);
+          this.markMesh.setColorAt(i, this.tmpColor);
+          i++;
+          continue;
+        }
+        const hh = Math.max(0.3, h) + 0.08;
+        d.position.set(w.x, hh / 2, w.z);
+        d.scale.set(TILE_SIZE * 1.01, hh, TILE_SIZE * 1.01);
+        this.tmpColor.setRGB(1.7, 0.32, 0.08);
+      }
+      d.updateMatrix();
+      this.markMesh.setMatrixAt(i, d.matrix);
+      this.markMesh.setColorAt(i, this.tmpColor);
+      i++;
+      if (tile.mark !== MarkType.Claim && i < cap) {
+        // bright cap so the mark reads from straight above
+        const hh = Math.max(0.3, h) + 0.1;
+        d.position.set(w.x, hh, w.z);
+        d.scale.set(TILE_SIZE * 0.8, 0.04, TILE_SIZE * 0.8);
+        d.updateMatrix();
+        this.markMesh.setMatrixAt(i, d.matrix);
+        this.markMesh.setColorAt(i, this.tmpColor);
+        i++;
       }
     }
+    this.markMesh.count = i;
+    this.markMesh.instanceMatrix.needsUpdate = true;
+    if (this.markMesh.instanceColor) this.markMesh.instanceColor.needsUpdate = true;
   }
 
-
-  /**
-   * Fog of war overlay — unexplored tiles get a solid dark column.
-   * Single InstancedMesh (shared geo/mat) — NO dispose storms, NO terrain rebuild.
-   */
+  /** Fog of war lives in the terrain mesh — just diff the grid. */
   syncFogOverlay(grid: Grid): void {
-    const fogged: { x: number; y: number }[] = [];
-    for (const tile of grid.tiles) {
-      const key = `${tile.x},${tile.y}`;
-      const under = this.tileMeshes.get(key);
-      if (!tile.explored) {
-        fogged.push(tile);
-        if (under) under.visible = false;
-      } else if (under && !under.visible) {
-        under.visible = true;
-      }
-    }
-    const need = Math.max(fogged.length, 1);
-    if (!this.fogInstanced || this.fogCapacity < need) {
-      if (this.fogInstanced) {
-        this.fogOverlay.remove(this.fogInstanced);
-        // Shared geo/mat — do not dispose them with the instanced mesh
-        this.fogInstanced = null;
-      }
-      const cap = Math.max(need, 256);
-      const mesh = new THREE.InstancedMesh(this.fogBoxGeo, this.fogMat, cap);
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      mesh.frustumCulled = false;
-      this.fogInstanced = mesh;
-      this.fogCapacity = cap;
-      this.fogOverlay.add(mesh);
-    }
-    const mesh = this.fogInstanced!;
-    for (let i = 0; i < fogged.length; i++) {
-      const t = fogged[i];
-      const w = grid.tileToWorld(t.x, t.y);
-      this.fogDummy.position.set(w.x, 1.9, w.z);
-      this.fogDummy.scale.set(1, 1, 1);
-      this.fogDummy.updateMatrix();
-      mesh.setMatrixAt(i, this.fogDummy.matrix);
-    }
-    mesh.count = fogged.length;
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.visible = fogged.length > 0;
+    this.rebuildGrid(grid);
   }
 
-  private addEdge(x: number, z: number, height: number, mat: THREE.LineBasicMaterial): void {
-    const line = new THREE.Line(makeBlockEdgeGeo(height), mat);
-    line.position.set(x, 0, z);
-    this.gridGroup.add(line);
+  /** Dig progress changed on a tile — re-mesh its chunk on the next frame. */
+  updateDigVisual(x: number, y: number, _digProgress: number, _kind: TileKind): void {
+    if (!this.grid) return;
+    const t = this.grid.get(x, y);
+    if (!t) return;
+    const s = tileSignature(t);
+    const i = this.grid.idx(x, y);
+    if (s === this.sigs[i]) return;
+    this.sigs[i] = s;
+    this.markTileDirty(x, y);
   }
 
-  /**
-   * Cheap dig-progress visual — avoids full rebuildGrid (OOM / context-loss white screen).
-   * Call only while the tile remains Earth/Gold; full rebuild when kind changes.
-   */
-  updateDigVisual(x: number, y: number, digProgress: number, kind: TileKind): void {
-    const key = `${x},${y}`;
-    const mesh = this.tileMeshes.get(key);
-    if (!mesh) return;
-    const dig = Math.max(0, Math.min(0.95, digProgress || 0));
-    const s = 1 - dig * 0.7;
-    const sy = 1 - dig * 0.85;
-    mesh.scale.set(s, sy, s);
-    mesh.position.y = -dig * 1.15;
-    // Dim gold glitter sibling if present
-    for (const child of this.gridGroup.children) {
-      if (child.userData?.glitterFor === key) {
-        child.position.y = mesh.position.y;
-        child.scale.set(s, sy, s);
-        child.visible = dig < 0.85 && kind === TileKind.Gold;
-      }
-    }
+  /** Kept for API compatibility — quality now adapts to measured frame time instead. */
+  setDigLoad(_active: boolean): void {
+    /* no-op */
   }
+
+  /* --------------------------------------------------------------- cursor */
 
   setHover(wx: number, wz: number, visible: boolean, color = 0xffaa20): void {
-    this.markerMesh.visible = visible;
-    if (visible) {
-      this.markerMesh.position.x = wx;
-      this.markerMesh.position.z = wz;
-      (this.markerMesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.cursor.visible = visible;
+    if (!visible) {
+      this.handLight.intensity = 0;
+      return;
     }
+    let h = 0;
+    if (this.grid) {
+      const tp = this.grid.worldToTile(wx, wz);
+      if (this.grid.inBounds(tp.x, tp.y)) h = this.heights[this.grid.idx(tp.x, tp.y)];
+    }
+    this.cursor.position.set(wx, h + 0.08, wz);
+    (this.cursor.material as THREE.MeshBasicMaterial).color.setHex(color).multiplyScalar(1.6);
+    this.handLight.position.set(wx, Math.max(h, 0) + 1.6, wz);
+    this.handLight.intensity = 7;
   }
 
-  setSelectRing(wx: number, wz: number, visible: boolean): void {
-    this.selectRing.visible = visible;
-    if (visible) {
-      this.selectRing.position.x = wx;
-      this.selectRing.position.z = wz;
-    }
-  }
+  /* ------------------------------------------------------------- entities */
 
   clearEntities(): void {
-    while (this.entityGroup.children.length) {
-      this.entityGroup.remove(this.entityGroup.children[0]);
-    }
+    while (this.entityGroup.children.length) this.entityGroup.remove(this.entityGroup.children[0]);
   }
 
   addEntityMesh(mesh: THREE.Object3D): void {
@@ -694,185 +859,103 @@ export class DungeonRenderer {
     this.entityGroup.remove(mesh);
   }
 
-  createEntityVisual(kind: string, color: number, scale: number): THREE.Group {
-    return makeCreatureMesh(color, scale, kind);
+  /** World positions of friendly creatures — doors swing open for them. */
+  setActors(list: Array<{ x: number; z: number }>): void {
+    this.actors = list;
   }
 
-  private trimFx(): void {
-    while (this.fxGroup.children.length > this.FX_CAP) {
-      const c = this.fxGroup.children[0];
-      this.disposeFxChild(c);
-      this.fxGroup.remove(c);
-    }
+  /** Dungeon Heart health 0..1 — drives the beat, glow and screen-edge warning. */
+  setHeartHealth(frac: number): void {
+    this.heartHealth = Math.max(0, Math.min(1, frac));
   }
 
-  private disposeFxChild(c: THREE.Object3D): void {
-    const mesh = c as THREE.Mesh;
-    if (mesh.isMesh) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
-      for (const m of mats) {
-        if (m && (m as THREE.Material).userData?.disposeMat) (m as THREE.Material).dispose();
-      }
-      // shared geos only — never dispose
-    }
-    const line = c as THREE.Line;
-    if (line.isLine && line.geometry && line.geometry.userData?.disposeGeo) {
-      line.geometry.dispose();
-    }
-    if (line.isLine) {
-      const mats = Array.isArray(line.material) ? line.material : line.material ? [line.material] : [];
-      for (const m of mats) {
-        if (m && (m as THREE.Material).userData?.disposeMat) (m as THREE.Material).dispose();
-      }
-    }
+  aimSentry(tx: number, ty: number, wx: number, wz: number): void {
+    const s = this.sentries.get(`${tx},${ty}`);
+    if (!s) return;
+    s.aim = Math.atan2(wx - s.wx, wz - s.wz);
+    s.aimT = 1.6;
   }
 
-  /** Shed bloom/shadows/DPR while many tiles are being dug — STABILITY > flash. */
-  setDigLoad(active: boolean): void {
-    if (this.digLoad === active) return;
-    this.digLoad = active;
-    if (active) {
-      this.useComposer = false;
-      this.bloomPass.enabled = false;
-      this.renderer.setPixelRatio(Math.min(this.basePixelRatio, 1.0));
-      this.renderer.shadowMap.enabled = false;
-      if (this.dirLight) this.dirLight.castShadow = false;
-      this.trimFx();
-    } else {
-      this.bloomPass.enabled = true;
-      this.useComposer = !this.contextLost;
-      this.renderer.setPixelRatio(this.basePixelRatio);
-      this.renderer.shadowMap.enabled = true;
-      if (this.dirLight) this.dirLight.castShadow = true;
-      this.onResize();
-    }
-  }
+  /* ------------------------------------------------------------------- fx */
 
   spawnFx(pos: THREE.Vector3, color: number, life = 0.6): void {
-    if (this.fxGroup.children.length >= this.FX_CAP) return;
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
-    mat.userData.disposeMat = true;
-    const m = new THREE.Mesh(this.fxSparkGeo, mat);
-    m.position.copy(pos);
-    m.position.y += 0.5;
-    this.fxGroup.add(m);
-    const obj = m as THREE.Mesh & { _fxStart?: number; _fxLife?: number; _vx?: number; _vy?: number; _vz?: number };
-    obj._fxStart = this.clock;
-    obj._fxLife = life;
+    this.fx.emit({
+      x: pos.x, y: pos.y + 0.3, z: pos.z, n: 14, color, boost: 2.6,
+      speed: 2.2, up: 1.2, life: life * 1.2, size: 0.16, gravity: 3.5, drag: 1.2,
+    });
+    this.fx.emit({ x: pos.x, y: pos.y + 0.3, z: pos.z, n: 1, color, boost: 1.6, speed: 0, life: life * 0.5, size: 1.3, sizeTo: 1.8 });
   }
 
-  /**
-   * Loud, screenshot-readable care sparks (Lair heal / Hatchery feast).
-   * More particles, brighter emissive colors, larger size, ~1.5–2.5s visible.
-   */
+  /** Rising motes for Lair healing (green) / Hatchery feasting (warm). */
   spawnCareSparks(wx: number, wz: number, mode: 'heal' | 'feast', burst = false): void {
-    if (this.fxGroup.children.length > this.FX_CAP - 8) this.trimFx();
-    const primary = mode === 'heal' ? 0x55ffaa : 0xffcc33;
-    const secondary = mode === 'heal' ? 0xc8ffe8 : 0xffeebb;
-    const tertiary = mode === 'heal' ? 0x2aff88 : 0xffaa22;
-    const count = burst ? (this.digLoad ? 6 : 10) : (this.digLoad ? 3 : 5);
-    for (let i = 0; i < count; i++) {
-      if (this.fxGroup.children.length >= this.FX_CAP) break;
-      const size = 0.7 + Math.random() * 0.6;
-      const col = i % 3 === 0 ? secondary : i % 3 === 1 ? primary : tertiary;
-      const mat = new THREE.MeshBasicMaterial({
-        color: col,
-        transparent: true,
-        opacity: 1,
-        depthWrite: false,
-      });
-      mat.userData.disposeMat = true;
-      const m = new THREE.Mesh(this.fxSparkGeo, mat);
-      m.scale.setScalar(size);
-      m.position.set(
-        wx + (Math.random() - 0.5) * 0.85,
-        0.45 + Math.random() * 0.7,
-        wz + (Math.random() - 0.5) * 0.85
-      );
-      const obj = m as THREE.Mesh & {
-        _fxStart?: number;
-        _fxLife?: number;
-        _vx?: number;
-        _vy?: number;
-        _vz?: number;
-        _fxFloat?: boolean;
-      };
-      obj._fxStart = this.clock;
-      obj._fxLife = 1.2 + Math.random() * 0.7;
-      obj._vx = (Math.random() - 0.5) * 1.4;
-      obj._vy = 0.9 + Math.random() * 1.6;
-      obj._vz = (Math.random() - 0.5) * 1.4;
-      obj._fxFloat = true;
-      this.fxGroup.add(m);
-    }
-    if (this.fxGroup.children.length < this.FX_CAP) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: primary,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      });
-      mat.userData.disposeMat = true;
-      const glow = new THREE.Mesh(this.fxGlowGeo, mat);
-      glow.scale.setScalar(burst ? 1.3 : 0.95);
-      glow.position.set(wx, 0.7, wz);
-      const gObj = glow as THREE.Mesh & {
-        _fxStart?: number;
-        _fxLife?: number;
-        _vx?: number;
-        _vy?: number;
-        _vz?: number;
-        _fxFloat?: boolean;
-      };
-      gObj._fxStart = this.clock;
-      gObj._fxLife = burst ? 1.8 : 1.4;
-      gObj._vx = 0;
-      gObj._vy = 0.55;
-      gObj._vz = 0;
-      gObj._fxFloat = true;
-      this.fxGroup.add(glow);
+    const heal = mode === 'heal';
+    this.fx.emit({
+      x: wx, y: 0.5, z: wz, n: burst ? 16 : 5,
+      color: heal ? 0x58ffa8 : 0xffc640, colorTo: heal ? 0x10a050 : 0xff6a10, boost: 2.4,
+      speed: 0.5, up: 1.4, spread: 0.45, life: 1.3, size: 0.13, sizeTo: 0.2, gravity: -0.5, drag: 0.8,
+    });
+    if (burst) {
+      this.fx.emit({ x: wx, y: 0.7, z: wz, n: 1, color: heal ? 0x40ff90 : 0xffb030, boost: 1.2, speed: 0, life: 0.6, size: 1.8, sizeTo: 1.6 });
     }
   }
 
-  /** Dirt/rock chip burst while digging — shared geo, hard cap. */
+  /** Chips + dust thrown off a dig face. */
   spawnDigDebris(wx: number, wz: number, color = 0xc08040): void {
-    if (this.fxGroup.children.length > this.FX_CAP - 4) this.trimFx();
-    const count = this.digLoad ? 2 : 4;
-    for (let i = 0; i < count; i++) {
-      if (this.fxGroup.children.length >= this.FX_CAP) break;
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
-      mat.userData.disposeMat = true;
-      const m = new THREE.Mesh(this.fxDebrisGeo, mat);
-      const s = 0.7 + Math.random() * 0.8;
-      m.scale.set(s, s * 0.8, s);
-      m.position.set(wx + (Math.random() - 0.5) * 0.6, 0.6 + Math.random() * 0.8, wz + (Math.random() - 0.5) * 0.6);
-      const obj = m as THREE.Mesh & { _fxStart?: number; _fxLife?: number; _vx?: number; _vy?: number; _vz?: number };
-      obj._fxStart = this.clock;
-      obj._fxLife = 0.35 + Math.random() * 0.25;
-      obj._vx = (Math.random() - 0.5) * 3;
-      obj._vy = 1.5 + Math.random() * 2.5;
-      obj._vz = (Math.random() - 0.5) * 3;
-      this.fxGroup.add(m);
+    this.tmpColor.setHex(color).multiplyScalar(0.55);
+    this.fx.emit({
+      x: wx, y: 1.1, z: wz, n: 7, color: this.tmpColor.getHex(), solid: true,
+      speed: 2.6, up: 2.2, spread: 0.7, life: 0.9, size: 0.2, sizeTo: 0.8, gravity: 11, drag: 0.4,
+    });
+    this.fx.emit({
+      x: wx, y: 0.9, z: wz, n: 3, color: 0x6a5038, boost: 0.5,
+      speed: 0.7, up: 0.5, spread: 0.7, life: 1.0, size: 0.7, sizeTo: 2.4, drag: 1.5,
+    });
+    if (color === 0xe0b040) {
+      this.fx.emit({ x: wx, y: 1.1, z: wz, n: 5, color: 0xffd860, boost: 3.5, speed: 2.4, up: 1.6, spread: 0.6, life: 0.6, size: 0.09, gravity: 8 });
     }
   }
 
-  /** Raycast tile meshes (correct for tall earth tops) — falls back to ground plane. */
+  spawnLightning(from: THREE.Vector3, to: THREE.Vector3): void {
+    this.fx.lightning(from, to);
+  }
+
+  spawnProjectile(from: THREE.Vector3, to: THREE.Vector3, color: number, speed = 16, arc = 0.5): void {
+    this.fx.projectile(from, to, color, speed, arc);
+  }
+
+  /** Blood/spark hit burst. */
+  spawnHit(wx: number, wy: number, wz: number, color: number): void {
+    this.fx.emit({ x: wx, y: wy, z: wz, n: 9, color, boost: 2.4, speed: 2.6, up: 0.8, life: 0.36, size: 0.12, gravity: 7, drag: 1 });
+  }
+
+  /** Soft puff (spawn, death, conversion…). */
+  spawnPuff(wx: number, wy: number, wz: number, color: number, n = 14): void {
+    this.fx.emit({ x: wx, y: wy, z: wz, n, color, boost: 0.9, speed: 1.3, up: 0.9, spread: 0.4, life: 1.0, size: 0.6, sizeTo: 2.4, drag: 1.6 });
+  }
+
+  /* -------------------------------------------------------------- picking */
+
+  /** March the pick ray through the tile height field (walls are tall — plane picks would miss). */
   pickTile(nx: number, ny: number): { x: number; z: number; tileX?: number; tileY?: number } | null {
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
-    const hits = raycaster.intersectObjects(this.gridGroup.children, true);
-    for (const h of hits) {
-      let o: THREE.Object3D | null = h.object;
-      while (o) {
-        if (o.userData && typeof o.userData.tileX === 'number') {
-          return {
-            x: h.point.x,
-            z: h.point.z,
-            tileX: o.userData.tileX as number,
-            tileY: o.userData.tileY as number,
-          };
+    const grid = this.grid;
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
+    const o = this.raycaster.ray.origin;
+    const d = this.raycaster.ray.direction;
+    if (grid && d.y < -0.02) {
+      // start where the ray enters the slab below the tallest wall
+      const top = WALL_H + 0.8;
+      let t = o.y > top ? (o.y - top) / -d.y : 0;
+      const tEnd = (o.y - LIQUID_Y) / -d.y + 0.2;
+      const step = 0.07;
+      for (; t <= tEnd; t += step) {
+        const px = o.x + d.x * t;
+        const py = o.y + d.y * t;
+        const pz = o.z + d.z * t;
+        const tp = grid.worldToTile(px, pz);
+        if (!grid.inBounds(tp.x, tp.y)) continue;
+        if (py <= this.heights[grid.idx(tp.x, tp.y)] + 0.02) {
+          return { x: px, z: pz, tileX: tp.x, tileY: tp.y };
         }
-        o = o.parent;
       }
     }
     const ground = this.raycastGround(nx, ny);
@@ -880,79 +963,211 @@ export class DungeonRenderer {
     return { x: ground.x, z: ground.z };
   }
 
-  spawnLightning(from: THREE.Vector3, to: THREE.Vector3): void {
-    const points = [from.clone(), to.clone().add(new THREE.Vector3(0, 1, 0))];
-    const mid = from.clone().lerp(to, 0.5);
-    mid.y += 2 + Math.random();
-    mid.x += (Math.random() - 0.5) * 2;
-    points.splice(1, 0, mid);
-    const geo = new THREE.BufferGeometry().setFromPoints(points);
-    geo.userData.disposeGeo = true;
-    const lmat = new THREE.LineBasicMaterial({ color: 0xaaddff, transparent: true, opacity: 0.95 });
-    lmat.userData.disposeMat = true;
-    const line = new THREE.Line(geo, lmat);
-    this.fxGroup.add(line);
-    const obj = line as THREE.Line & { _fxStart?: number; _fxLife?: number };
-    obj._fxStart = this.clock;
-    obj._fxLife = 0.35;
+  raycastGround(nx: number, ny: number): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(plane, hit)) return hit;
+    return null;
+  }
+
+  /* --------------------------------------------------------------- update */
+
+  private updateLights(dt: number): void {
+    this.lightAcc += dt;
+    if (this.lightAcc > 0.3) {
+      this.lightAcc = 0;
+      const f = this.focus;
+      const sorted = this.lightCands
+        .map((c) => ({ c, d: (c.x - f.x) ** 2 + (c.z - f.z) ** 2 }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, this.lightPool.length)
+        .map((e) => e.c);
+      const wanted = new Map(sorted.map((c) => [c.key, c]));
+      for (const p of this.lightPool) {
+        if (p.cand && wanted.has(p.cand.key)) {
+          p.cand = wanted.get(p.cand.key)!;
+          wanted.delete(p.cand.key);
+        } else if (p.cand) {
+          p.cand = { ...p.cand, power: 0 }; // fade out, then free
+        }
+      }
+      for (const p of this.lightPool) {
+        if (p.cand && p.cand.power > 0) continue;
+        if (p.k > 0.03) continue;
+        const next = wanted.values().next();
+        if (next.done) {
+          p.cand = null;
+          continue;
+        }
+        p.cand = next.value;
+        wanted.delete(next.value.key);
+        p.light.position.set(p.cand.x, p.cand.y, p.cand.z);
+        p.light.color.setHex(p.cand.color);
+      }
+    }
+    for (const p of this.lightPool) {
+      const target = p.cand ? p.cand.power : 0;
+      p.k += (target - p.k) * Math.min(1, dt * 5);
+      const flicker =
+        0.86 + 0.09 * Math.sin(this.clock * 11 + p.seed) + 0.07 * Math.sin(this.clock * 23.7 + p.seed * 1.7);
+      p.light.intensity = p.k * 15 * flicker;
+    }
+  }
+
+  private ambientFx(dt: number): void {
+    const f = this.focus;
+    const R2 = 34 * 34;
+    for (const t of this.torches) {
+      if ((t.x - f.x) ** 2 + (t.z - f.z) ** 2 > R2) continue;
+      this.fx.flame(t.x, t.y, t.z, dt);
+    }
+    const pick = <T>(arr: T[]): T | null => (arr.length ? arr[Math.floor(Math.random() * arr.length)] : null);
+    if (this.lavaSpots.length && Math.random() < dt * Math.min(14, this.lavaSpots.length * 0.6)) {
+      const l = pick(this.lavaSpots)!;
+      if ((l.wx - f.x) ** 2 + (l.wz - f.z) ** 2 < R2) {
+        this.fx.emit({
+          x: l.wx + (Math.random() - 0.5) * 1.8, y: LIQUID_Y + 0.05, z: l.wz + (Math.random() - 0.5) * 1.8, n: 1,
+          color: 0xff8a20, colorTo: 0xc01800, boost: 3.2, speed: 0.25, up: 1.3, life: 2.2, size: 0.09, gravity: -0.15, drag: 0.3,
+        });
+      }
+    }
+    if (this.goldSpots.length && Math.random() < dt * Math.min(18, this.goldSpots.length * 0.5)) {
+      const g = pick(this.goldSpots)!;
+      if ((g.wx - f.x) ** 2 + (g.wz - f.z) ** 2 < R2) {
+        // twinkle on the top or on one of the faces
+        const side = Math.random() < 0.5;
+        const a = Math.floor(Math.random() * 4) * (Math.PI / 2);
+        this.fx.emit({
+          x: g.wx + (side ? Math.sin(a) * 1.02 : (Math.random() - 0.5) * 1.7),
+          y: side ? 0.3 + Math.random() * (g.h - 0.5) : g.h + 0.04,
+          z: g.wz + (side ? Math.cos(a) * 1.02 : (Math.random() - 0.5) * 1.7),
+          n: 1, color: 0xfff0b0, boost: 5, speed: 0, life: 0.5, size: 0.2, sizeTo: 0.1,
+        });
+      }
+    }
+    for (const p of this.portalSpots) {
+      if (Math.random() < dt * 7) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.2 + Math.random() * 0.5;
+        this.fx.emit({
+          x: p.wx + Math.cos(a) * r, y: 0.15, z: p.wz + Math.sin(a) * r, n: 1,
+          color: 0xb070ff, colorTo: 0x4020c0, boost: 3, speed: 0.1, up: 1.5, life: 1.4, size: 0.1, gravity: -0.4,
+        });
+      }
+    }
+    if (this.heart.visible && Math.random() < dt * 10) {
+      const a = Math.random() * Math.PI * 2;
+      const hp = this.heart.position;
+      this.fx.emit({
+        x: hp.x + Math.cos(a) * 0.75, y: 0.4 + Math.random() * 1.4, z: hp.z + Math.sin(a) * 0.75, n: 1,
+        color: 0xff3030, colorTo: 0x600008, boost: 3, speed: 0.2, up: 0.5, life: 1.4, size: 0.09,
+      });
+    }
+    // drifting dust in the keeper's light
+    if (Math.random() < dt * 5) {
+      this.fx.emit({
+        x: f.x + (Math.random() - 0.5) * 26, y: 0.5 + Math.random() * 3, z: f.z + (Math.random() - 0.5) * 22, n: 1,
+        color: 0xa8a0c0, boost: 0.35, speed: 0.15, up: 0.05, life: 6, size: 0.07, sizeTo: 1,
+      });
+    }
   }
 
   update(dt: number): void {
     this.clock += dt;
-    if (this.heartGroup?.heartCore) {
-      const s = 1 + Math.sin(this.clock * 3) * 0.05;
-      this.heartGroup.heartCore.scale.setScalar(s);
-      if (this.heartGroup.heartLight) {
-        this.heartGroup.heartLight.intensity = 1.1 + Math.sin(this.clock * 3) * 0.25;
-      }
-      this.heartGroup.rotation.y += dt * 0.3;
+    const time = this.clock;
+    this.flushDirty();
+
+    // focus = where the camera is looking on the ground
+    const g = this.raycastGround(0, 0);
+    if (g) this.focus.copy(g);
+    else this.focus.set(this.camera.position.x, 0, this.camera.position.z);
+
+    // shadow frustum follows the view
+    const ext = Math.max(18, Math.min(46, this.camera.position.distanceTo(this.focus) * 0.95));
+    const sc = this.dirLight.shadow.camera;
+    if (Math.abs(sc.right - ext) > 1) {
+      sc.left = -ext;
+      sc.right = ext;
+      sc.top = ext;
+      sc.bottom = -ext;
+      sc.updateProjectionMatrix();
     }
-    for (const t of this.torches) {
-      if (t.torchLight) {
-        t.torchLight.intensity = 2.8 + Math.random() * 0.8 + Math.sin(this.clock * 8 + t.position.x) * 0.35;
-      }
-      if (t.flame) {
-        t.flame.scale.setScalar(0.9 + Math.random() * 0.25);
-      }
+    // snap to texels to stop shadow shimmer while panning
+    const texel = (ext * 2) / this.dirLight.shadow.mapSize.x;
+    const fx = Math.round(this.focus.x / texel) * texel;
+    const fz = Math.round(this.focus.z / texel) * texel;
+    this.dirLight.target.position.set(fx, 0, fz);
+    this.dirLight.position.set(fx + 18, 52, fz + 22);
+
+    // Dungeon Heart — double "lub-dub" beat that races as it is hurt
+    if (this.heart.visible) {
+      const rate = 1.1 + (1 - this.heartHealth) * 1.6;
+      const ph = (time * rate) % 1;
+      const beat =
+        Math.exp(-Math.pow((ph - 0.08) / 0.05, 2)) + 0.6 * Math.exp(-Math.pow((ph - 0.3) / 0.06, 2));
+      const s = 1 + beat * 0.11;
+      this.heartCore.scale.set(s, 1 + beat * 0.07, s);
+      this.heartCore.rotation.y = time * 0.25;
+      this.heartCore.position.y = 1.15 + Math.sin(time * 1.3) * 0.04;
+      const mat = this.heartCore.material as THREE.MeshStandardMaterial;
+      mat.emissiveIntensity = (0.9 + beat * 2.6) * (0.5 + 0.5 * this.heartHealth);
+      this.heartLight.intensity = (22 + beat * 34) * (0.45 + 0.55 * this.heartHealth);
     }
-    for (let i = this.fxGroup.children.length - 1; i >= 0; i--) {
-      const c = this.fxGroup.children[i] as THREE.Object3D & {
-        _fxStart?: number;
-        _fxLife?: number;
-        _vx?: number;
-        _vy?: number;
-        _vz?: number;
-        _fxFloat?: boolean;
-      };
-      if (c._fxStart !== undefined && c._fxLife !== undefined) {
-        const age = this.clock - c._fxStart;
-        const life = c._fxLife;
-        if (age > life) {
-          this.disposeFxChild(c);
-          this.fxGroup.remove(c);
-        } else if ((c as THREE.Mesh).material) {
-          const mat = (c as THREE.Mesh).material as THREE.MeshBasicMaterial;
-          const t = age / life;
-          if (mat.opacity !== undefined) mat.opacity = Math.max(0, 1 - t * t);
-          const floaty = !!(c as { _fxFloat?: boolean })._fxFloat;
-          if (c._vx !== undefined) {
-            c.position.x += (c._vx ?? 0) * dt;
-            c.position.y += (c._vy ?? 0) * dt;
-            c.position.z += (c._vz ?? 0) * dt;
-            c._vy = (c._vy ?? 0) - (floaty ? 1.2 : 6) * dt;
-            if (floaty) {
-              // Soft expand then shrink for screenshot readability
-              const s = 1 + Math.sin(t * Math.PI) * 0.45;
-              c.scale.setScalar(s);
-              c.rotation.y += dt * 2;
-            } else {
-              c.rotation.x += dt * 4;
-              c.rotation.z += dt * 3;
-            }
-          } else {
-            c.position.y += dt * 1.5;
+
+    for (const d of this.doors.values()) {
+      let want = d.open ? 1.7 : 0;
+      if (!d.open) {
+        for (const a of this.actors) {
+          if ((a.x - d.wx) ** 2 + (a.z - d.wz) ** 2 < 2.6 * 2.6) {
+            want = 1.55;
+            break;
           }
         }
+      }
+      d.angle += (want - d.angle) * Math.min(1, dt * 7);
+      d.left.rotation.y = d.angle;
+      d.right.rotation.y = -d.angle;
+    }
+    for (const s of this.sentries.values()) {
+      if (s.aimT > 0) {
+        s.aimT -= dt;
+        let dy = s.aim - s.head.rotation.y;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        s.head.rotation.y += dy * Math.min(1, dt * 12);
+      } else {
+        s.head.rotation.y += Math.sin(time * 0.7 + s.phase) * dt * 0.9;
+      }
+    }
+
+    this.lavaMat.uniforms.uTime.value = time;
+    this.portalMat.uniforms.uTime.value = time;
+    this.waterNormal.offset.set(time * 0.012, time * 0.02);
+    this.markMat.opacity = 0.22 + 0.1 * Math.sin(time * 4);
+    if (this.cursor.visible) {
+      const s = 1 + Math.sin(time * 5) * 0.03;
+      this.cursor.scale.set(s, 1, s);
+    }
+    this.gradePass.uniforms.uTime.value = time;
+    this.gradePass.uniforms.uDanger.value = this.heartHealth < 0.5 ? (0.5 - this.heartHealth) * 2 : 0;
+
+    this.updateLights(dt);
+    this.ambientFx(dt);
+    this.fx.update(dt);
+
+    // adaptive quality
+    if (!this.qualityLocked && dt > 0) {
+      this.frameAvg += (dt * 1000 - this.frameAvg) * 0.05;
+      if (this.clock > 4 && this.frameAvg > 38) {
+        this.slowTime += dt;
+        if (this.slowTime > 3) {
+          this.slowTime = 0;
+          this.frameAvg = 20;
+          this.degrade();
+        }
+      } else {
+        this.slowTime = Math.max(0, this.slowTime - dt);
       }
     }
   }
@@ -960,16 +1175,12 @@ export class DungeonRenderer {
   render(): void {
     if (this.contextLost) return;
     try {
-      if (this.useComposer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
+      if (this.useComposer) this.composer.render();
+      else this.renderer.render(this.scene, this.camera);
       this.renderFails = 0;
     } catch (err) {
       this.renderFails++;
       console.error('[underkeep] render failed', err);
-      // Fall back to direct render (skip bloom) after first failure
       this.useComposer = false;
       try {
         this.renderer.render(this.scene, this.camera);
@@ -981,14 +1192,5 @@ export class DungeonRenderer {
         }
       }
     }
-  }
-
-  raycastGround(nx: number, ny: number): THREE.Vector3 | null {
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const hit = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(plane, hit)) return hit;
-    return null;
   }
 }

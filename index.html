@@ -21,11 +21,17 @@
       <div id="select-marquee" class="hidden" aria-hidden="true"></div>
       <div id="hud">
         <div id="hud-top">
-          <div class="stat" id="stat-gold"><span class="label">Gold</span><span class="value" id="gold-value">0</span></div>
+          <div class="stat" id="stat-gold"><span class="label">Gold</span><span class="value"><span id="gold-value">0</span><span id="gold-cap" class="cap"></span></span></div>
           <div class="stat" id="stat-mana"><span class="label">Mana</span><span class="value" id="mana-value">0</span><div class="bar"><div id="mana-bar"></div></div></div>
           <div class="stat" id="stat-workers"><span class="label">Scrabblers</span><span class="value" id="workers-value">0</span></div>
           <div class="stat" id="stat-creatures"><span class="label">Minions</span><span class="value" id="creatures-value">0</span></div>
+          <div class="stat" id="stat-heart" title="Dungeon Heart health — if it falls, you lose"><span class="label">Heart</span><span class="value heart-icon">♥</span><div class="bar"><div id="heart-bar"></div></div></div>
+          <div class="stat" id="stat-wave" title="Time until the next hero wave"><span class="label">Next wave</span><span class="value" id="wave-value">—</span></div>
           <div class="stat" id="stat-objective"><span class="label">Mission</span><span class="value" id="objective-value">—</span></div>
+          <div class="time-controls">
+            <button type="button" id="btn-pause" title="Pause (Z)">II</button>
+            <button type="button" id="btn-speed" title="Game speed (X)">1×</button>
+          </div>
           <button type="button" id="btn-new-game" class="hud-new-game" title="Clear save and start a new dungeon">New Game</button>
         </div>
 
@@ -55,8 +61,8 @@
         <div id="build-sheet" class="sheet" hidden>
           <div class="sheet-head"><span>Build</span><button type="button" class="sheet-close" data-close="build" aria-label="Close">✕</button></div>
           <div class="sheet-grid">
-            <button class="tool room-tool" data-tool="treasury" title="Treasury — 50 gold">💰 Treasury<span class="cost">50g</span></button>
-            <button class="tool room-tool" data-tool="lair" title="Lair — 100 gold">🛏 Lair<span class="cost">100g</span></button>
+            <button class="tool room-tool" data-tool="treasury" title="Treasury (5) — 50 gold. Each tile stores +450 gold">💰 Treasury<span class="cost">50g</span></button>
+            <button class="tool room-tool" data-tool="lair" title="Lair (6) — 100 gold. One bed per tile; beds cap your minions">🛏 Lair<span class="cost">100g</span></button>
             <button class="tool room-tool" data-tool="hatchery" title="Hatchery — 150 gold">🍗 Hatchery<span class="cost">150g</span></button>
             <button class="tool room-tool" data-tool="training" title="Training Room — 200 gold (unlocked)">⚔ Training<span class="cost">200g</span></button>
             <button class="tool room-tool" data-tool="library" title="Library — 250 gold">📚 Library<span class="cost">250g</span></button>
@@ -68,8 +74,8 @@
             <button class="tool room-tool" data-tool="graveyard" title="Graveyard — 250 gold (raise Bonewretches)">🪦 Graveyard<span class="cost">250g</span></button>
             <button class="tool room-tool" data-tool="temple" title="Temple — 300 gold (prayer mood buff / talisman)">🛕 Temple<span class="cost">300g</span></button>
             <button class="tool room-tool" data-tool="combatPit" title="Combat Pit — 350 gold (train past level 4)">⚔ Combat Pit<span class="cost">350g</span></button>
-            <button class="tool room-tool" data-tool="door" title="Wooden Door — 75 gold (or Workshop kit)">🚪 Door<span class="cost">75g</span></button>
-            <button class="tool room-tool" data-tool="sentry" title="Sentry Trap — 150 gold">🏹 Sentry<span class="cost">150g</span></button>
+            <button class="tool room-tool" data-tool="door" title="Wooden Door (O) — 75 gold or a Workshop kit. Minions pass; heroes must break it">🚪 Door<span class="cost">75g</span></button>
+            <button class="tool room-tool" data-tool="sentry" title="Sentry Turret (F) — 150 gold. Shoots heroes in sight">🏹 Sentry<span class="cost">150g</span></button>
             <button class="tool room-tool" data-tool="rally" title="Rally Flag — 40 gold (call to arms)">🚩 Rally<span class="cost">40g</span></button>
             <button class="tool room-tool" data-tool="bridgeWood" title="Wooden Bridge — 60 gold (over lava/water)">🌉 Wood Bridge<span class="cost">60g</span></button>
             <button class="tool room-tool" data-tool="bridgeStone" title="Stone Bridge — 120 gold (over lava/water)">🪨 Stone Bridge<span class="cost">120g</span></button>

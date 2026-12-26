@@ -27,6 +27,7 @@ export class Grid {
           trap: TrapType.None,
           rally: false,
           explored: false,
+          doorHp: 0,
         });
       }
     }
@@ -301,27 +302,86 @@ export class Grid {
 
   isDiggable(x: number, y: number): boolean {
     const t = this.get(x, y);
-    if (!t || t.fortified) return false;
+    // Fortified walls can still be dug out by the Keeper's own workers — just slowly
+    if (!t) return false;
     return t.kind === TileKind.Earth || t.kind === TileKind.Gold;
   }
 
-  countClaimed(): number {
-    let n = 0;
+  /* ---- per-frame census (rooms are queried dozens of times a frame by the job AI) ---- */
+  private censusValid = false;
+  private roomCounts: number[] = [];
+  private roomLists: Tile[][] = [];
+  private claimedCount = 0;
+  private largestCache = new Map<number, number>();
+
+  /** Recount rooms / claimed land. Call once per frame and after bulk edits. */
+  recount(): void {
+    const counts: number[] = [];
+    const lists: Tile[][] = [];
+    let claimed = 0;
     for (const t of this.tiles) {
-      if (t.kind === TileKind.Claimed || t.kind === TileKind.Heart) n++;
+      if (t.kind === TileKind.Claimed || t.kind === TileKind.Heart) claimed++;
+      if (t.room !== RoomType.None) {
+        counts[t.room] = (counts[t.room] ?? 0) + 1;
+        (lists[t.room] ??= []).push(t);
+      }
     }
-    return n;
+    this.roomCounts = counts;
+    this.roomLists = lists;
+    this.claimedCount = claimed;
+    this.largestCache.clear();
+    this.censusValid = true;
+  }
+
+  countClaimed(): number {
+    if (!this.censusValid) this.recount();
+    return this.claimedCount;
   }
 
   countRoom(room: RoomType): number {
-    let n = 0;
-    for (const t of this.tiles) if (t.room === room) n++;
-    return n;
+    if (!this.censusValid) this.recount();
+    return this.roomCounts[room] ?? 0;
+  }
+
+  /** Tiles of a room type (from the last census — do not mutate). */
+  roomTiles(room: RoomType): readonly Tile[] {
+    if (!this.censusValid) this.recount();
+    return this.roomLists[room] ?? [];
+  }
+
+  /** Straight-line visibility between two tiles (no solid tile in between). */
+  hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
+    let x = Math.round(x0);
+    let y = Math.round(y0);
+    const ex = Math.round(x1);
+    const ey = Math.round(y1);
+    const dx = Math.abs(ex - x);
+    const dy = Math.abs(ey - y);
+    const sx = x < ex ? 1 : -1;
+    const sy = y < ey ? 1 : -1;
+    let err = dx - dy;
+    let guard = 0;
+    while ((x !== ex || y !== ey) && guard++ < 64) {
+      const e2 = err * 2;
+      if (e2 > -dy) {
+        err -= dy;
+        x += sx;
+      }
+      if (e2 < dx) {
+        err += dx;
+        y += sy;
+      }
+      if ((x !== ex || y !== ey) && this.isSolid(x, y)) return false;
+    }
+    return true;
   }
 
   /** Largest 4-connected contiguous block of a room type. */
   largestContiguousRoom(room: RoomType): number {
     if (room === RoomType.None) return 0;
+    if (!this.censusValid) this.recount();
+    const cached = this.largestCache.get(room);
+    if (cached !== undefined) return cached;
     const seen = new Set<string>();
     let best = 0;
     for (const start of this.tiles) {
@@ -344,6 +404,7 @@ export class Grid {
       }
       if (size > best) best = size;
     }
+    this.largestCache.set(room, best);
     return best;
   }
 
@@ -494,7 +555,60 @@ export class Grid {
     return !!t && t.explored;
   }
 
-  /** A* pathfinding on walkable tiles (goal may be diggable solid when explicitly targeted). */
+  // --- A* scratch buffers (reused: pathfinding runs many times per second) ---
+  private pfG: Float32Array | null = null;
+  private pfCame: Int32Array | null = null;
+  private pfStamp: Int32Array | null = null;
+  private pfClosed: Int32Array | null = null;
+  private pfRun = 0;
+  private heapKeys: number[] = [];
+  private heapF: number[] = [];
+
+  private heapPush(k: number, f: number): void {
+    const keys = this.heapKeys;
+    const fs = this.heapF;
+    let i = keys.length;
+    keys.push(k);
+    fs.push(f);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (fs[p] <= f) break;
+      keys[i] = keys[p];
+      fs[i] = fs[p];
+      i = p;
+    }
+    keys[i] = k;
+    fs[i] = f;
+  }
+
+  private heapPop(): number {
+    const keys = this.heapKeys;
+    const fs = this.heapF;
+    const top = keys[0];
+    const lk = keys.pop()!;
+    const lf = fs.pop()!;
+    const n = keys.length;
+    if (n > 0) {
+      let i = 0;
+      for (;;) {
+        let c = i * 2 + 1;
+        if (c >= n) break;
+        if (c + 1 < n && fs[c + 1] < fs[c]) c++;
+        if (fs[c] >= lf) break;
+        keys[i] = keys[c];
+        fs[i] = fs[c];
+        i = c;
+      }
+      keys[i] = lk;
+      fs[i] = lf;
+    }
+    return top;
+  }
+
+  /**
+   * A* pathfinding on walkable tiles (goal may be diggable solid when explicitly targeted).
+   * `forHero` treats closed doors as walls; `ignoreDoors` lets a hero plan THROUGH them (to batter them down).
+   */
   findPath(
     sx: number,
     sy: number,
@@ -502,68 +616,98 @@ export class Grid {
     gy: number,
     opts?: { forHero?: boolean; allowHazard?: boolean }
   ): Vec2[] | null {
+    sx = Math.round(sx);
+    sy = Math.round(sy);
+    gx = Math.round(gx);
+    gy = Math.round(gy);
     if (!this.inBounds(sx, sy) || !this.inBounds(gx, gy)) return null;
     if (sx === gx && sy === gy) return [{ x: gx, y: gy }];
-
-    const key = (x: number, y: number) => y * this.width + x;
-    const open: { x: number; y: number; f: number }[] = [{ x: sx, y: sy, f: 0 }];
-    const came = new Map<number, number>();
-    const gScore = new Map<number, number>();
-    gScore.set(key(sx, sy), 0);
-    const closed = new Set<number>();
-    const h = (x: number, y: number) => Math.abs(x - gx) + Math.abs(y - gy);
+    const W = this.width;
+    const n = W * this.height;
+    if (!this.pfG || this.pfG.length !== n) {
+      this.pfG = new Float32Array(n);
+      this.pfCame = new Int32Array(n);
+      this.pfStamp = new Int32Array(n);
+      this.pfClosed = new Int32Array(n);
+      this.pfRun = 0;
+    }
+    const g = this.pfG;
+    const came = this.pfCame!;
+    const stamp = this.pfStamp!;
+    const closed = this.pfClosed!;
+    const run = ++this.pfRun;
     const forHero = !!opts?.forHero;
     const allowHazard = !!opts?.allowHazard;
-    const passable = (nx: number, ny: number): boolean => {
-      if (forHero && this.blocksHero(nx, ny)) return false;
-      if (this.isWalkable(nx, ny, { allowHazard })) return true;
-      // Allow stepping onto diggable goal only (stand-in for adjacent jobs uses walkable goals)
-      if (nx === gx && ny === gy && this.isDiggable(nx, ny)) return true;
-      if (nx === gx && ny === gy && (nx === this.heartPos.x && ny === this.heartPos.y)) return true;
-      return false;
-    };
-    const stepCost = (nx: number, ny: number): number => {
-      const t = this.get(nx, ny);
-      if (!t) return 1;
-      if (t.kind === TileKind.Lava) return 4; // slow / discourage
-      if (t.kind === TileKind.Water) return 3;
-      return 1;
-    };
-
+    const goalKey = gy * W + gx;
+    const goalTile = this.tiles[goalKey];
+    const goalOk =
+      goalTile.kind === TileKind.Earth || goalTile.kind === TileKind.Gold
+        ? true
+        : goalTile.kind === TileKind.Heart;
+    this.heapKeys.length = 0;
+    this.heapF.length = 0;
+    const startKey = sy * W + sx;
+    g[startKey] = 0;
+    stamp[startKey] = run;
+    came[startKey] = -1;
+    this.heapPush(startKey, 0);
+    const DX = [1, -1, 0, 0];
+    const DY = [0, 0, 1, -1];
     let guard = 0;
-    while (open.length && guard++ < 5000) {
-      open.sort((a, b) => a.f - b.f);
-      const cur = open.shift()!;
-      const ck = key(cur.x, cur.y);
-      if (closed.has(ck)) continue;
-      closed.add(ck);
-      if (cur.x === gx && cur.y === gy) {
-        const path: Vec2[] = [{ x: gx, y: gy }];
+    while (this.heapKeys.length && guard++ < 6000) {
+      const ck = this.heapPop();
+      if (closed[ck] === run) continue;
+      closed[ck] = run;
+      if (ck === goalKey) {
+        const path: Vec2[] = [];
         let k = ck;
-        while (came.has(k)) {
-          const prev = came.get(k)!;
-          path.push({ x: prev % this.width, y: Math.floor(prev / this.width) });
-          k = prev;
+        while (k !== -1) {
+          path.push({ x: k % W, y: (k / W) | 0 });
+          k = came[k];
         }
         path.reverse();
         return path;
       }
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        const nx = cur.x + dx;
-        const ny = cur.y + dy;
-        if (!this.inBounds(nx, ny) || !passable(nx, ny)) continue;
-        const nk = key(nx, ny);
-        if (closed.has(nk)) continue;
-        const tent = (gScore.get(ck) ?? Infinity) + stepCost(nx, ny);
-        if (tent < (gScore.get(nk) ?? Infinity)) {
-          came.set(nk, ck);
-          gScore.set(nk, tent);
-          open.push({ x: nx, y: ny, f: tent + h(nx, ny) });
+      const cx = ck % W;
+      const cy = (ck / W) | 0;
+      const cg = g[ck];
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + DX[d];
+        const ny = cy + DY[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= this.height) continue;
+        const nk = ny * W + nx;
+        if (closed[nk] === run) continue;
+        const t = this.tiles[nk];
+        let cost = 1;
+        if (nk === goalKey && goalOk) {
+          cost = 1;
+        } else {
+          if (t.fortified) continue;
+          const k = t.kind;
+          if (
+            k === TileKind.Dirt ||
+            k === TileKind.Claimed ||
+            k === TileKind.Heart ||
+            k === TileKind.BridgeWood ||
+            k === TileKind.BridgeStone
+          ) {
+            cost = 1;
+          } else if (allowHazard && k === TileKind.Lava) {
+            cost = 4;
+          } else if (allowHazard && k === TileKind.Water) {
+            cost = 3;
+          } else {
+            continue;
+          }
+          // Heroes can batter closed doors down, but would rather walk around
+          if (forHero && t.door === DoorState.Closed) cost += 9;
+        }
+        const tent = cg + cost;
+        if (stamp[nk] !== run || tent < g[nk]) {
+          stamp[nk] = run;
+          g[nk] = tent;
+          came[nk] = ck;
+          this.heapPush(nk, tent + Math.abs(nx - gx) + Math.abs(ny - gy));
         }
       }
     }

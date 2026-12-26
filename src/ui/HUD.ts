@@ -45,6 +45,18 @@ export class HUD {
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
+  onPause: (() => void) | null = null;
+  onSpeed: (() => void) | null = null;
+  private heartBar: HTMLElement | null = null;
+  private heartStat: HTMLElement | null = null;
+  private waveEl: HTMLElement | null = null;
+  private waveStat: HTMLElement | null = null;
+  private goldCapEl: HTMLElement | null = null;
+  private pauseBtn: HTMLElement | null = null;
+  private speedBtn: HTMLElement | null = null;
+  private lastHeart = -1;
+  private lastWave = '';
+  private lastCap = -1;
 
   constructor() {
     this.goldEl = document.getElementById('gold-value')!;
@@ -76,6 +88,15 @@ export class HUD {
     this.minimapCtx = this.minimap?.getContext('2d') ?? null;
     this.objectiveEl = document.getElementById('objective-value');
     this.kitsValueEl = document.getElementById('kits-value');
+    this.heartBar = document.getElementById('heart-bar');
+    this.heartStat = document.getElementById('stat-heart');
+    this.waveEl = document.getElementById('wave-value');
+    this.waveStat = document.getElementById('stat-wave');
+    this.goldCapEl = document.getElementById('gold-cap');
+    this.pauseBtn = document.getElementById('btn-pause');
+    this.speedBtn = document.getElementById('btn-speed');
+    this.pauseBtn?.addEventListener('click', () => this.onPause?.());
+    this.speedBtn?.addEventListener('click', () => this.onSpeed?.());
     this.createWorkerBtn = document.getElementById('btn-create-worker')
       ?? (document.querySelector('.spell[data-spell="createWorker"]') as HTMLElement | null);
     this.rosterSheet = document.getElementById('roster-sheet');
@@ -360,6 +381,41 @@ export class HUD {
   }
 
 
+  setHeart(frac: number): void {
+    const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
+    const pct = Math.round(f * 100);
+    if (pct === this.lastHeart) return;
+    this.lastHeart = pct;
+    if (this.heartBar) this.heartBar.style.width = `${pct}%`;
+    this.heartStat?.classList.toggle('danger', f < 0.4);
+  }
+
+  setWave(text: string, danger: boolean): void {
+    const key = text + (danger ? '!' : '');
+    if (key === this.lastWave) return;
+    this.lastWave = key;
+    if (this.waveEl) this.waveEl.textContent = text;
+    this.waveStat?.classList.toggle('danger', danger);
+  }
+
+  setGoldCap(cap: number): void {
+    if (cap === this.lastCap) return;
+    this.lastCap = cap;
+    if (this.goldCapEl) this.goldCapEl.textContent = `/ ${Math.floor(cap)}`;
+  }
+
+  setTimeState(paused: boolean, speed: number): void {
+    if (this.pauseBtn) {
+      this.pauseBtn.textContent = paused ? '▶' : 'II';
+      this.pauseBtn.classList.toggle('active', paused);
+    }
+    if (this.speedBtn) {
+      this.speedBtn.textContent = `${speed}×`;
+      this.speedBtn.classList.toggle('active', speed > 1);
+    }
+    document.body.classList.toggle('paused', paused);
+  }
+
   setObjective(text: string): void {
     if (this.objectiveEl) this.objectiveEl.textContent = text;
   }
@@ -503,10 +559,16 @@ export const MENTOR_LINES = {
   moodLow: "A minion's mood is crumbling. Beds, food, and space — or they may leave.",
   sluggishDig: "Sluggish claws… mood is dragging the dig.",
   leaveThreat: "A minion threatens to leave the Underkeep…",
-  doorBuilt: "A wooden door bars the corridor. Heroes hate hinges.",
-  doorOpen: "Door swings open — minions pass; heroes still hesitate if you close it again.",
-  doorClosed: "Door sealed. Heroes bounce. Creatures can pry it open.",
-  sentryBuilt: "Sentry trap armed. Heroes who tread here learn about arrows.",
+  doorBuilt: "A wooden door bars the corridor. Your minions slip through; heroes must batter it down.",
+  doorOpen: "Door propped open — anyone may pass, heroes included.",
+  doorClosed: "Door barred. Heroes will have to hack through it.",
+  doorBattered: "Heroes are hacking at a door! It will not hold forever.",
+  doorSmashed: "A door splinters! The heroes are through.",
+  treasuryFull: "The vaults overflow, Keeper. Build more Treasury tiles to hold your gold.",
+  heartAlarm: "The Dungeon Heart is under attack!",
+  lairCap: "No free beds — the Portal sends no one. Enlarge the Lair to house more minions.",
+  champion: "A Champion leads the final assault. Break them, and the realm is yours.",
+  sentryBuilt: "Sentry turret armed. It will shoot any hero it can see.",
   sentryFire: "Twang! The Sentry greets a hero with sharp hospitality.",
   guardBuilt: "Guard Room raised. Fighters will hold the line when idle.",
   rallyPlanted: "Rally flag planted! Call to arms — minions hold this tile.",

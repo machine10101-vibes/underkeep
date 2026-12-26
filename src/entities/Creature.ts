@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Grid } from '../game/Grid';
+import { CreatureRig, RigAction } from '../rendering/creatureRigs';
 import {
   CREATURE_STATS,
   CreatureKind,
@@ -59,7 +60,7 @@ export class Creature {
   alive = true;
 
   mesh: THREE.Group;
-  private bobPhase: number;
+  readonly rig: CreatureRig;
   digAnim = 0;
   /** Peck/bob phase while eating at Hatchery. */
   eatAnim = 0;
@@ -70,7 +71,7 @@ export class Creature {
   /** Smooth facing yaw (radians, Y axis). */
   facing = 0;
   private facingTarget = 0;
-  /** Optional pickaxe sub-mesh for dig swing (set by visual). */
+  /** Legacy hooks (old meshes exposed these); the rig animates tools itself now. */
   pickaxe: THREE.Object3D | null = null;
   selectRing: THREE.Object3D | null = null;
   /** Assigned Lair bed tile key "x,y" or null. */
@@ -79,7 +80,17 @@ export class Creature {
   tintPulse = 0;
   /** 'heal' green / 'feast' warm / null. */
   tintMode: 'heal' | 'feast' | null = null;
-  private tintBase = new Map<THREE.Material, { emissive: THREE.Color; intensity: number }>();
+  /** Seconds until this creature may re-plan a path (throttles A*). */
+  repathTimer = 0;
+  /** Hero only: closed door tile currently being battered. */
+  doorTarget: Vec2 | null = null;
+  /** Seconds of "recently in combat" — keeps the HP bar up. */
+  combatTimer = 0;
+  private lastSync = -1;
+  private lastWx = 0;
+  private lastWz = 0;
+  private moveSpeed = 0;
+  private disposed = false;
 
   constructor(kind: CreatureKind, tileX: number, tileY: number, grid: Grid) {
     this.id = nextId++;
@@ -96,12 +107,17 @@ export class Creature {
     const w = grid.tileToWorld(tileX, tileY);
     this.wx = w.x;
     this.wz = w.z;
-    this.bobPhase = Math.random() * Math.PI * 2;
-    this.mesh = new THREE.Group(); // filled by renderer
+    this.lastWx = w.x;
+    this.lastWz = w.z;
+    this.facing = Math.random() * Math.PI * 2;
+    this.facingTarget = this.facing;
+    this.rig = new CreatureRig(kind);
+    this.mesh = this.rig.root;
+    this.syncMesh(0);
   }
 
-  setMesh(mesh: THREE.Group): void {
-    this.mesh = mesh;
+  /** Kept for callers that used to inject a mesh; the rig owns the visual now. */
+  setMesh(_mesh: THREE.Group): void {
     this.syncMesh(0);
   }
 
@@ -119,115 +135,112 @@ export class Creature {
     if (!Number.isFinite(this.y)) this.y = 0;
   }
 
+  /** True while standing at the job site (path finished). */
+  private atJobSite(): boolean {
+    return this.pathIndex >= this.path.length;
+  }
+
+  private currentAction(moving: boolean): RigAction {
+    if (this.held) return 'held';
+    if (this.knockedOut) return 'ko';
+    if (this.isPrisoner) return 'prisoner';
+    if (this.stunTimer > 0) return 'stunned';
+    if (moving) return 'walk';
+    const here = this.atJobSite();
+    switch (this.job) {
+      case JobType.Dig:
+      case JobType.Mine:
+        return here ? 'dig' : 'idle';
+      case JobType.Claim:
+      case JobType.Fortify:
+      case JobType.Craft:
+        return here ? 'work' : 'idle';
+      case JobType.Research:
+        return here ? 'cast' : 'idle';
+      case JobType.Sleep:
+        return here ? 'sleep' : 'idle';
+      case JobType.Eat:
+        return here ? 'eat' : 'idle';
+      case JobType.Pray:
+        return here ? 'pray' : 'idle';
+      default:
+        return 'idle';
+    }
+  }
+
   syncMesh(time: number): void {
     try {
       this.clampStats();
-      if (!this.mesh) return;
-      this.mesh.visible = true;
-      const wx = Number.isFinite(this.wx) ? this.wx : 0;
-      const wz = Number.isFinite(this.wz) ? this.wz : 0;
-      if (this.held) {
-        // DK2-like: creature dangles with the Hand cursor
-        const bob = Math.sin(time * 10 + this.bobPhase) * 0.08;
-        this.mesh.position.set(wx, 1.35 + bob, wz);
-        this.mesh.rotation.x = 0.15;
-        this.mesh.rotation.z = Math.sin(time * 6) * 0.2;
-        if (this.selectRing) {
-          this.selectRing.visible = true;
-          this.selectRing.rotation.z = time * 3;
+      let dt = this.lastSync < 0 ? 0 : time - this.lastSync;
+      if (!(dt > 0) || dt > 0.25) dt = dt > 0.25 ? 0.05 : 0;
+      this.lastSync = time;
+      if (dt > 0) {
+        const d = Math.hypot(this.wx - this.lastWx, this.wz - this.lastWz);
+        const inst = this.held ? 0 : d / dt;
+        this.moveSpeed += (inst - this.moveSpeed) * Math.min(1, dt * 14);
+        // smooth facing
+        let df = this.facingTarget - this.facing;
+        while (df > Math.PI) df -= Math.PI * 2;
+        while (df < -Math.PI) df += Math.PI * 2;
+        this.facing += df * Math.min(1, 11 * dt);
+        if (this.tintPulse > 0) {
+          this.tintPulse = Math.max(0, this.tintPulse - dt);
+          if (this.tintPulse <= 0) this.tintMode = null;
         }
-        if (this.pickaxe) this.pickaxe.visible = false;
-        return;
-      }
-      if (this.knockedOut || this.isPrisoner) {
-        const bob = Math.sin(time * 1.5 + this.bobPhase) * 0.01;
-        this.mesh.position.set(wx, 0.08 + bob, wz);
-        this.mesh.rotation.x = 0.05;
-        this.mesh.rotation.z = this.knockedOut ? 1.35 : 0.55;
-        if (this.selectRing) {
-          this.selectRing.visible = this.selected || this.knockedOut;
-          this.selectRing.rotation.z = time * 1.2;
+        if (this.combatTimer > 0) this.combatTimer -= dt;
+        // sparring in the Training Room / Combat Pit: throw a swing now and then
+        if (this.job === JobType.Train && this.atJobSite() && this.moveSpeed < 0.3) {
+          this.digAnim += dt;
+          if (this.digAnim > 0.9) {
+            this.digAnim = 0;
+            this.rig.triggerAttack();
+          }
         }
-        if (this.pickaxe) this.pickaxe.visible = false;
-        return;
       }
-    const digging = this.job === JobType.Dig || this.job === JobType.Mine || this.job === JobType.Claim || this.job === JobType.Fortify;
-    const sleeping = this.job === JobType.Sleep;
-    const eating = this.job === JobType.Eat;
-    if (eating) this.eatAnim += 0.35;
-    const bob =
-      this.kind === CreatureKind.Skitterwing
-        ? Math.sin(time * 6 + this.bobPhase) * 0.25 + 0.4
-        : digging
-          ? Math.sin(time * 14 + this.bobPhase) * 0.06
-          : sleeping
-            ? Math.sin(time * 2 + this.bobPhase) * 0.02
-            : eating
-              ? Math.sin(this.eatAnim * 14 + this.bobPhase) * 0.1
-              : Math.sin(time * 8 + this.bobPhase) * 0.04;
-    const yOff = sleeping ? 0.12 : eating ? 0.05 + Math.abs(Math.sin(this.eatAnim * 14)) * 0.08 : 0;
-    this.mesh.position.set(this.wx, bob + yOff, this.wz);
-    // Smooth Y facing — avoid lookAt snap/jitter
-    let face = this.facing;
-    let d = this.facingTarget - face;
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
-    face += d * Math.min(1, 10 * (1 / 60)); // ~frame-rate independent-ish; dt applied in move
-    this.facing = face;
-    this.mesh.rotation.y = this.facing;
-    if (this.stunTimer > 0) {
-      this.mesh.rotation.z = Math.sin(time * 20) * 0.3;
-    } else if (sleeping) {
-      this.mesh.rotation.z = 0.35;
-      this.mesh.rotation.x = 0.05;
-    } else if (eating) {
-      // Brief peck/bob pose while feasting
-      this.mesh.rotation.x = Math.sin(this.eatAnim * 14) * 0.35;
-      this.mesh.rotation.z = Math.sin(this.eatAnim * 10) * 0.12;
-    } else {
-      this.mesh.rotation.z = 0;
-      this.mesh.rotation.x = 0;
-    }
-    if (this.pickaxe) {
-      const swinging = this.job === JobType.Dig || this.job === JobType.Mine;
-      if (swinging) {
-        // Large arm+tool arc — readable from overview camera
-        this.digAnim += 0.45;
-        const wave = Math.sin(this.digAnim * 11);
-        this.pickaxe.rotation.x = -0.9 + wave * 1.35;
-        this.pickaxe.rotation.z = 0.15 + wave * 0.55;
-        this.pickaxe.rotation.y = wave * 0.25;
-        this.pickaxe.visible = true;
-      } else if (digging) {
-        this.digAnim += 0.2;
-        const wave = Math.sin(this.digAnim * 8);
-        this.pickaxe.rotation.x = -0.55 + wave * 0.5;
-        this.pickaxe.rotation.z = 0.15 + wave * 0.2;
-        this.pickaxe.rotation.y = 0;
-        this.pickaxe.visible = true;
-      } else {
-        this.pickaxe.rotation.x = -0.45;
-        this.pickaxe.rotation.z = 0.2;
-        this.pickaxe.rotation.y = 0;
-        this.pickaxe.visible = this.isWorker;
-      }
-    }
-    if (this.selectRing) {
-      this.selectRing.visible = digging || this.held || this.selected;
-      this.selectRing.rotation.z = time * 1.5;
-    }
-    if (this.tintPulse > 0) {
-      this.tintPulse = Math.max(0, this.tintPulse - 1 / 60);
-      if (this.tintPulse <= 0) this.tintMode = null;
-    }
-    this.applyTintVisual();
+      this.lastWx = this.wx;
+      this.lastWz = this.wz;
+      const root = this.rig.root;
+      root.visible = true;
+      root.position.x = this.wx;
+      root.position.z = this.wz;
+      root.rotation.y = this.facing;
+      const moving = this.moveSpeed > 0.35 && !this.held;
+      this.rig.update({
+        action: this.currentAction(moving),
+        time,
+        dt,
+        moveSpeed: this.moveSpeed,
+        selected: this.selected || this.held,
+        showHp: this.hp < this.maxHp - 0.5 || this.selected || this.held || this.combatTimer > 0 || this.level > 1,
+        hpFrac: this.hp / this.maxHp,
+        level: this.level,
+        tint: this.tintPulse > 0 ? this.tintMode : null,
+        carrying: this.goldCarried > 0,
+        hostile: this.isHero && !this.isPrisoner,
+      });
     } catch (err) {
       console.warn('[underkeep] syncMesh failed', err);
     }
   }
 
+  /** Play a weapon swing / shot. */
+  attackAnim(): void {
+    this.combatTimer = 4;
+    try { this.rig.triggerAttack(); } catch { /* ignore */ }
+  }
 
-  /** Brief screen-friendly mesh tint while healing (green) or eating (warm). */
+  /** Flash + recoil when struck. */
+  hitAnim(): void {
+    this.combatTimer = 4;
+    try { this.rig.triggerHit(); } catch { /* ignore */ }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    try { this.rig.dispose(); } catch { /* ignore */ }
+  }
+
   /** Dig/work multiplier from mood (≈0.5–1.2). */
   workEfficiency(): number {
     const mood = Number.isFinite(this.mood) ? Math.max(0, Math.min(100, this.mood)) : 50;
@@ -240,46 +253,6 @@ export class Creature {
   pulseTint(mode: 'heal' | 'feast', seconds = 0.85): void {
     this.tintMode = mode;
     this.tintPulse = Math.max(this.tintPulse, seconds);
-  }
-
-  private applyTintVisual(): void {
-    if (!this.mesh) return;
-    try {
-    const mats: THREE.MeshStandardMaterial[] = [];
-    this.mesh.traverse((o) => {
-      const m = (o as THREE.Mesh).material;
-      if (!m) return;
-      if (Array.isArray(m)) {
-        for (const mm of m) if (mm instanceof THREE.MeshStandardMaterial) mats.push(mm);
-      } else if (m instanceof THREE.MeshStandardMaterial) {
-        mats.push(m);
-      }
-    });
-    for (const mat of mats) {
-      if (!this.tintBase.has(mat)) {
-        this.tintBase.set(mat, {
-          emissive: mat.emissive.clone(),
-          intensity: mat.emissiveIntensity,
-        });
-      }
-      const base = this.tintBase.get(mat)!;
-      if (this.tintPulse > 0 && this.tintMode) {
-        const pulse = 0.55 + 0.45 * Math.sin(this.tintPulse * 14);
-        if (this.tintMode === 'heal') {
-          mat.emissive.setRGB(0.15 * pulse, 0.95 * pulse, 0.45 * pulse);
-          mat.emissiveIntensity = Math.max(base.intensity, 0.85 + pulse * 0.7);
-        } else {
-          mat.emissive.setRGB(1.0 * pulse, 0.55 * pulse, 0.12 * pulse);
-          mat.emissiveIntensity = Math.max(base.intensity, 0.9 + pulse * 0.75);
-        }
-      } else {
-        mat.emissive.copy(base.emissive);
-        mat.emissiveIntensity = base.intensity;
-      }
-    }
-    } catch (err) {
-      console.warn('[underkeep] tint failed', err);
-    }
   }
 
   tilePos(): Vec2 {
@@ -320,11 +293,6 @@ export class Creature {
     this.wx += (dx / dist) * step;
     this.wz += (dz / dist) * step;
     this.faceToward(w.x, w.z);
-    // Smooth facing in sync with dt
-    let d = this.facingTarget - this.facing;
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
-    this.facing += d * Math.min(1, 12 * dt);
     // update tile occupancy approx
     const tp = grid.worldToTile(this.wx, this.wz);
     if (grid.inBounds(tp.x, tp.y)) {

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Underkeep — creature rig viewer (dev)</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0c0a0e; overflow: hidden; }
+      canvas { display: block; width: 100vw; height: 100vh; }
+      #info { position: fixed; left: 8px; top: 6px; color: #cbb; font: 12px/1.4 monospace; white-space: pre; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="info"></div>
+    <script type="module" src="./rigs-main.ts"></script>
+  </body>
+</html>

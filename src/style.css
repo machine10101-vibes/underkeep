@@ -555,3 +555,28 @@ html, body, #app {
   .roster-sheet { max-height: 45vh; }
   .roster-row { font-size: 11px; grid-template-columns: 1.1fr 0.8fr 0.65fr 0.65fr; padding: 6px 8px; }
 }
+
+/* --- Heart, wave timer, time controls --- */
+.stat .value .cap { font-size: 11px; font-weight: 500; color: #a08050; margin-left: 3px; text-shadow: none; }
+#stat-heart .heart-icon { color: #ff4a5a; text-shadow: 0 0 10px rgba(255, 40, 60, 0.75); line-height: 1; animation: heart-beat 1.6s ease-in-out infinite; }
+#heart-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #a01020, #ff5060); box-shadow: 0 0 6px #ff3040; transition: width 0.25s; }
+#stat-heart.danger .heart-icon { animation-duration: 0.55s; }
+#stat-heart.danger .label, #stat-wave.danger .label { color: #ff7060; }
+#stat-wave.danger .value { color: #ff6a50; text-shadow: 0 0 10px rgba(255, 60, 30, 0.8); animation: wave-flash 0.9s ease-in-out infinite; }
+#stat-wave .value { font-variant-numeric: tabular-nums; }
+@keyframes heart-beat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.28); } 24% { transform: scale(1); } 36% { transform: scale(1.18); } 48% { transform: scale(1); } }
+@keyframes wave-flash { 50% { opacity: 0.55; } }
+.time-controls { display: flex; gap: 4px; margin-left: 6px; }
+.time-controls button {
+  pointer-events: auto; min-width: 34px; height: 30px; padding: 0 8px;
+  background: rgba(30, 18, 10, 0.85); color: #e8c890; border: 1px solid #6a4020; border-radius: 6px;
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.time-controls button:hover { border-color: #f0a040; color: #fff0c8; }
+.time-controls button.active { background: #6a3010; border-color: #f0a040; color: #fff0c8; box-shadow: 0 0 10px rgba(240, 140, 40, 0.5); }
+body.paused #game-canvas { filter: saturate(0.55) brightness(0.8); }
+@media (max-width: 820px) {
+  .time-controls button { min-width: 28px; height: 26px; padding: 0 5px; font-size: 11px; }
+  #stat-objective { display: none; }
+}
+#stat-gold .value { white-space: nowrap; }

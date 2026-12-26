@@ -1,4 +1,4 @@
-import { CreatureKind, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2 } from './types';
+import { CreatureKind, DOOR_MAX_HP, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2 } from './types';
 
 export const SAVE_KEY = 'underkeep-save-v1';
 
@@ -31,6 +31,12 @@ export interface SavedCreature {
   sleepNeed: number;
   trainNeed: number;
   isHero: boolean;
+  mood?: number;
+  knockedOut?: boolean;
+  isPrisoner?: boolean;
+  convertProgress?: number;
+  hasTalisman?: boolean;
+  damage?: number;
 }
 
 export interface SaveData {
@@ -51,6 +57,7 @@ export interface SaveData {
     trap?: TrapType;
     rally?: boolean;
     explored?: boolean;
+    doorHp?: number;
   }>;
   gold: number;
   mana: number;
@@ -75,6 +82,9 @@ export interface SaveData {
   doorKits?: number;
   sentryKits?: number;
   goldEver?: number;
+  heartHp?: number;
+  corpses?: Array<{ x: number; y: number; timer: number; fromHero: boolean }>;
+  nextKitIsDoor?: boolean;
 }
 
 function finiteNum(n: unknown): n is number {
@@ -224,6 +234,7 @@ export function packTiles(tiles: Tile[]): SaveData['tiles'] {
     trap: t.trap ?? TrapType.None,
     rally: !!t.rally,
     explored: !!t.explored,
+    doorHp: t.doorHp || 0,
   }));
 }
 
@@ -245,5 +256,6 @@ export function unpackTiles(gridTiles: Tile[], packed: SaveData['tiles']): void 
     t.rally = !!p.rally;
     // Missing explored (pre-6.5 saves): leave false; caller reseeds from territory
     t.explored = p.explored === undefined ? false : !!p.explored;
+    t.doorHp = t.door !== DoorState.None ? (p.doorHp && p.doorHp > 0 ? p.doorHp : DOOR_MAX_HP) : 0;
   }
 }

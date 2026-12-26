@@ -1,50 +1,203 @@
 import { SpellId, ToolMode } from '../game/types';
+import {
+  ATTRACTION,
+  BUILD_GROUPS,
+  BUILD_TOOLS,
+  CONTROLS,
+  PRIMARY_TOOLS,
+  SPELLS,
+  WORKER_SPELL,
+  spellDef,
+  toolDef,
+} from './catalog';
+import { icon } from './icons';
 
-const ROOM_TOOLS: ToolMode[] = ['treasury', 'lair', 'hatchery', 'training', 'library', 'guard', 'workshop', 'prison', 'torture', 'graveyard', 'temple', 'combatPit', 'casino', 'door', 'sentry', 'spike', 'rally', 'bridgeWood', 'bridgeStone', 'sell'];
+export { MENTOR_LINES } from './mentorLines';
+
+export type Speed = 0 | 1 | 2 | 3;
+export type SheetId = 'build' | 'spells' | 'roster';
+export type CameraAction = 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
+export type QualityId = 'low' | 'medium' | 'high';
+
+export interface HoverInfo {
+  title: string;
+  tags?: string[];
+  hint?: string;
+  tone?: 'ok' | 'bad' | 'warn' | 'spell';
+}
+
+export interface MissionStep {
+  label: string;
+  done: boolean;
+  active?: boolean;
+  note?: string;
+}
+
+export interface MissionState {
+  steps: MissionStep[];
+  wavesCleared: number;
+  wavesTotal: number;
+  gold: number;
+  goldGoal: number;
+}
+
+export interface AlertOpts {
+  kind: 'danger' | 'warn' | 'good' | 'info';
+  text: string;
+  icon?: string;
+  /** Tile to jump to when the card is clicked. */
+  x?: number;
+  y?: number;
+  ttl?: number;
+}
+
+export interface InspectorAction {
+  id: string;
+  label: string;
+  icon: string;
+  disabled?: boolean;
+  title?: string;
+}
+
+export interface InspectorData {
+  kind: string;
+  job: string;
+  hp: number;
+  maxHp: number;
+  hunger: number;
+  tired: number;
+  mood: number;
+  efficiency: number;
+  held?: boolean;
+  worker?: boolean;
+  /** Hide the need bars (heroes). */
+  noNeeds?: boolean;
+  /** Hide every bar — the panel is describing a room or tile, not a creature. */
+  noBars?: boolean;
+  icon?: string;
+  tone?: 'friend' | 'foe' | 'room';
+  facts?: Array<[string, string]>;
+  note?: string;
+  actions?: InspectorAction[];
+}
+
+export interface RosterRow {
+  id: number;
+  name: string;
+  job: string;
+  hp: number;
+  maxHp: number;
+  mood: number;
+  knockedOut?: boolean;
+  worker?: boolean;
+  selected?: boolean;
+}
+
+export interface SpellState {
+  cost: number;
+  affordable: boolean;
+  /** Why the spell cannot be cast at all right now (shown in the tooltip). */
+  locked?: string | null;
+  /** 0..1 of the cooldown still to run. */
+  cooldown?: number;
+  cooldownText?: string;
+}
+
+export interface BuildState {
+  gold: number;
+  prices: Partial<Record<ToolMode, number>>;
+  kits: { door: number; sentry: number; spike: number };
+}
+
+export interface AttractRow {
+  key: string;
+  here: number;
+  arrived: boolean;
+  ready: boolean;
+}
+
+export interface MinimapDot {
+  x: number;
+  y: number;
+  type: 'worker' | 'minion' | 'hero' | 'prisoner' | 'selected';
+}
+
+export interface MinimapOpts {
+  width: number;
+  height: number;
+  heartX: number;
+  heartY: number;
+  portalX: number;
+  portalY: number;
+  gateX?: number;
+  gateY?: number;
+  kindAt: (x: number, y: number) => number;
+  exploredAt: (x: number, y: number) => boolean;
+  roomAt?: (x: number, y: number) => number;
+  claimedPortalAt?: (x: number, y: number) => boolean;
+  markAt?: (x: number, y: number) => number;
+  fortifiedAt?: (x: number, y: number) => boolean;
+  dots?: MinimapDot[];
+  /** Camera footprint on the ground, in (fractional) tile coordinates. */
+  view?: Array<{ x: number; y: number }>;
+  /** Redraw the terrain layer too (otherwise only dots and the view box move). */
+  terrain?: boolean;
+  heartAlarm?: boolean;
+}
+
+export interface OverlayExtra {
+  tone?: 'brief' | 'win' | 'lose' | 'warn';
+  stats?: Array<[string, string]>;
+  bullets?: string[];
+}
+
+interface TipContent {
+  title: string;
+  key?: string;
+  body?: string;
+  tip?: string;
+  cost?: string;
+  warn?: string;
+}
+
+const ROOM_TOOL_IDS = new Set<ToolMode>(BUILD_TOOLS.map((t) => t.id));
+
+function esc(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'));
+}
+
+function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+function setText(el: HTMLElement | null, text: string): void {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+function setWidth(el: HTMLElement | null, pct: number): void {
+  if (!el) return;
+  const v = `${Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0)).toFixed(1)}%`;
+  if (el.style.width !== v) el.style.width = v;
+}
+
+const MINIMAP_ROOM_COLORS: Record<number, string> = {
+  1: '#d8a838', // Treasury
+  2: '#7c5aa0', // Lair
+  3: '#c8b050', // Hatchery
+  4: '#b86a3c', // Training
+  5: '#6a5ad0', // Library
+  6: '#a050ff', // Portal
+  7: '#5a80c8', // Guard
+  8: '#8a8a96', // Workshop
+  9: '#58687a', // Prison
+  10: '#b04848', // Torture
+  11: '#5a9a6a', // Graveyard
+  12: '#d8dcf0', // Temple
+  13: '#c89048', // Combat Pit
+  14: '#3f9a5c', // Wagerden
+};
 
 export class HUD {
-  private goldEl: HTMLElement;
-  private manaEl: HTMLElement;
-  private manaBar: HTMLElement;
-  private workersEl: HTMLElement;
-  private creaturesEl: HTMLElement;
-  private mentorEl: HTMLElement;
-  private mentorText: HTMLElement;
-  private tooltipEl: HTMLElement;
-  private overlay: HTMLElement;
-  private overlayTitle: HTMLElement;
-  private overlayMsg: HTMLElement;
-  private buildSheet: HTMLElement;
-  private spellsSheet: HTMLElement;
-  private btnBuild: HTMLElement | null;
-  private btnSpells: HTMLElement | null;
-  private mentorTimer = 0;
-  private mentorQueue: string[] = [];
-  private inspectorEl: HTMLElement;
-  private inspName: HTMLElement;
-  private inspJob: HTMLElement;
-  private inspHp: HTMLElement;
-  private inspHpBar: HTMLElement;
-  private inspHunger: HTMLElement;
-  private inspTired: HTMLElement;
-  private inspMood: HTMLElement;
-  private inspMoodBar: HTMLElement;
-  private inspEfficiency: HTMLElement;
-  private minimap: HTMLCanvasElement | null;
-  private minimapCtx: CanvasRenderingContext2D | null;
-  private objectiveEl: HTMLElement | null;
-  private kitsValueEl: HTMLElement | null;
-  private createWorkerBtn: HTMLElement | null;
-  private rosterSheet: HTMLElement | null;
-  private rosterList: HTMLElement | null;
-  private btnRoster: HTMLElement | null;
-  private goldCapEl: HTMLElement | null;
-  private heartEl: HTMLElement | null;
-  private heartBar: HTMLElement | null;
-  private paydayEl: HTMLElement | null;
-  private inspHungerRow: HTMLElement | null;
-  private inspTiredRow: HTMLElement | null;
-
   onToolChange: ((tool: ToolMode) => void) | null = null;
   onSpell: ((spell: SpellId) => void) | null = null;
   onOverlayContinue: (() => void) | null = null;
@@ -52,121 +205,370 @@ export class HUD {
   onInspectorClose: (() => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
   onToggleMute: (() => void) | null = null;
-  onSpeed: ((speed: 0 | 1 | 2 | 3) => void) | null = null;
+  onSpeed: ((speed: Speed) => void) | null = null;
   onMinimap: ((tileX: number, tileY: number) => void) | null = null;
+  onCamera: ((action: CameraAction) => void) | null = null;
+  onInspectorAction: ((action: string) => void) | null = null;
+  onAlertClick: ((tileX: number, tileY: number) => void) | null = null;
+  /** A menu, help sheet, log or briefing card opened or closed — the game holds the clock while one is up. */
+  onModalChange: ((open: boolean) => void) | null = null;
+  onQuality: ((q: QualityId) => void) | null = null;
+  onCycle: ((which: 'workers' | 'minions') => void) | null = null;
+  onRosterOpen: (() => void) | null = null;
+
+  private goldEl = byId('gold-value');
+  private goldCapEl = byId('gold-cap');
+  private goldBar = byId('gold-bar');
+  private manaEl = byId('mana-value');
+  private manaCapEl = byId('mana-cap');
+  private manaBar = byId('mana-bar');
+  private heartEl = byId('heart-value');
+  private heartBar = byId('heart-bar');
+  private heartChip = byId('stat-heart');
+  private goldChip = byId('stat-gold');
+  private paydayEl = byId('payday-value');
+  private paydayDueEl = byId('payday-due');
+  private paydayBar = byId('payday-bar');
+  private paydayChip = byId('stat-payday');
+  private workersEl = byId('workers-value');
+  private creaturesEl = byId('creatures-value');
+  private mentorEl = byId('mentor')!;
+  private mentorText = byId('mentor-text')!;
+  private tooltipEl = byId('tooltip')!;
+  private hoverEl = byId('hover-info')!;
+  private overlay = byId('overlay')!;
+  private overlayTitle = byId('overlay-title')!;
+  private overlayMsg = byId('overlay-msg')!;
+  private overlayExtra = byId('overlay-extra');
+  private waveEl = byId('wave-line');
+  private waveText = byId('wave-text');
+  private objectiveEl = byId('objective-value');
+  private missionBody = byId('mission-body');
+  private alertsEl = byId('alerts');
+  private inspectorEl = byId('inspector')!;
+  private rosterList = byId('roster-list');
+  private attractList = byId('attract-list');
+  private tipEl = byId('hud-tip');
+  private placeTag = byId('place-tag');
+  private minimap = byId<HTMLCanvasElement>('minimap');
+  private minimapCtx: CanvasRenderingContext2D | null = null;
+  private mapBase: HTMLCanvasElement | null = null;
   private mapLayout: { gw: number; gh: number; cell: number; ox: number; oy: number } | null = null;
+  private mapDragging = false;
+
+  private mentorTimer = 0;
+  private mentorQueue: string[] = [];
+  private log: string[] = [];
+  private activeTool: ToolMode = 'select';
+  private speed: Speed = 1;
+  private openSheet: SheetId | null = null;
+  private openModal: 'menu' | 'help' | 'log' | null = null;
+  private tipTarget: HTMLElement | null = null;
+  private tipAcc = 0;
+  private alertSeen = new Map<string, number>();
+  private clock = 0;
+  private missionKey = '';
+  private hoverKey = '';
+  private inspKey = '';
+  private rosterKey = '';
+  private attractKey = '';
+  private buildKey = '';
+  private spellStates = new Map<SpellId, SpellState>();
+  private spellEls = new Map<SpellId, HTMLButtonElement[]>();
+  private toolEls: HTMLButtonElement[] = [];
+  private buildState: BuildState = { gold: 0, prices: {}, kits: { door: 0, sentry: 0, spike: 0 } };
+  private stats = {
+    gold: 0, goldCap: 1000, mana: 0, maxMana: 100, heartHp: 500, heartMax: 500,
+    paydayIn: 0, paydayDue: 0, workers: 0, minions: 0, portalCap: 0, workerCost: 150,
+  };
+  private muted = false;
+  private waveMode = '';
 
   constructor() {
-    this.goldEl = document.getElementById('gold-value')!;
-    this.manaEl = document.getElementById('mana-value')!;
-    this.manaBar = document.getElementById('mana-bar')!;
-    this.workersEl = document.getElementById('workers-value')!;
-    this.creaturesEl = document.getElementById('creatures-value')!;
-    this.mentorEl = document.getElementById('mentor')!;
-    this.mentorText = document.getElementById('mentor-text')!;
-    this.tooltipEl = document.getElementById('tooltip')!;
-    this.overlay = document.getElementById('overlay')!;
-    this.overlayTitle = document.getElementById('overlay-title')!;
-    this.overlayMsg = document.getElementById('overlay-msg')!;
-    this.buildSheet = document.getElementById('build-sheet')!;
-    this.spellsSheet = document.getElementById('spells-sheet')!;
-    this.btnBuild = document.getElementById('btn-build');
-    this.btnSpells = document.getElementById('btn-spells');
-    this.inspectorEl = document.getElementById('inspector')!;
-    this.inspName = document.getElementById('insp-name')!;
-    this.inspJob = document.getElementById('insp-job')!;
-    this.inspHp = document.getElementById('insp-hp')!;
-    this.inspHpBar = document.getElementById('insp-hp-bar')!;
-    this.inspHunger = document.getElementById('insp-hunger')!;
-    this.inspTired = document.getElementById('insp-tired')!;
-    this.inspMood = document.getElementById('insp-mood')!;
-    this.inspMoodBar = document.getElementById('insp-mood-bar')!;
-    this.inspEfficiency = document.getElementById('insp-efficiency')!;
-    this.minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
     this.minimapCtx = this.minimap?.getContext('2d') ?? null;
-    this.objectiveEl = document.getElementById('objective-value');
-    this.kitsValueEl = document.getElementById('kits-value');
-    this.createWorkerBtn = document.getElementById('btn-create-worker')
-      ?? (document.querySelector('.spell[data-spell="createWorker"]') as HTMLElement | null);
-    this.rosterSheet = document.getElementById('roster-sheet');
-    this.rosterList = document.getElementById('roster-list');
-    this.btnRoster = document.getElementById('btn-roster');
-    this.goldCapEl = document.getElementById('gold-cap');
-    this.heartEl = document.getElementById('heart-value');
-    this.heartBar = document.getElementById('heart-bar');
-    this.paydayEl = document.getElementById('payday-value');
-    this.inspHungerRow = document.getElementById('insp-hunger-row');
-    this.inspTiredRow = document.getElementById('insp-tired-row');
-    document.getElementById('insp-close')?.addEventListener('click', () => {
+    this.decorate();
+    this.buildToolbar();
+    this.buildBuildPanel();
+    this.buildSpells();
+    this.buildHelp();
+    this.bindChrome();
+    this.bindMinimap();
+    this.bindTips();
+    this.setActiveTool('select');
+    this.setSpeed(1);
+    // Small screens start with the checklist folded away — the map needs the room
+    if (this.isCompact()) {
+      byId('mission')?.classList.add('collapsed');
+      byId('mission-head')?.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  /* ------------------------------------------------------------ building */
+
+  /** Drop icons into the static chrome. */
+  private decorate(): void {
+    document.querySelectorAll<HTMLElement>('[data-ic]').forEach((el) => {
+      el.innerHTML = icon(el.dataset.ic || '');
+    });
+    const speedIcons = ['pause', 'play', 'fast', 'faster'];
+    document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((b) => {
+      b.innerHTML = icon(speedIcons[Number(b.dataset.speed) || 0]);
+    });
+    const put = (id: string, name: string) => {
+      const el = byId(id);
+      if (el) el.innerHTML = icon(name);
+    };
+    put('btn-log', 'log');
+    put('btn-help', 'help');
+    put('btn-mute', 'soundOn');
+    put('btn-menu', 'menu');
+    put('mm-home', 'home');
+    put('mm-rot-l', 'rotL');
+    put('mm-rot-r', 'rotR');
+    put('mm-zoom-in', 'plus');
+    put('mm-zoom-out', 'minus');
+    put('insp-close', 'close');
+    put('mentor-dismiss', 'close');
+    put('help-close', 'close');
+    put('log-close', 'close');
+    document.querySelectorAll<HTMLElement>('.sheet-close').forEach((b) => (b.innerHTML = icon('close')));
+  }
+
+  private toolButton(id: ToolMode): string {
+    const d = toolDef(id);
+    if (!d) return '';
+    return (
+      `<button type="button" class="tbtn tool" data-tool="${d.id}" data-tip="tool:${d.id}" aria-label="${esc(d.name)}">` +
+      `<span class="tbtn-ic">${icon(d.icon)}</span>` +
+      `<span class="tbtn-label">${esc(d.name)}</span>` +
+      (d.key ? `<kbd>${esc(d.key)}</kbd>` : '') +
+      `</button>`
+    );
+  }
+
+  private buildToolbar(): void {
+    const bar = byId('toolbar');
+    if (!bar) return;
+    let html = '<div class="tb-seg">';
+    for (const t of PRIMARY_TOOLS) html += this.toolButton(t.id);
+    html += '</div><div class="tb-seg">';
+    html +=
+      `<button type="button" class="tbtn spell worker-btn" id="btn-create-worker" data-spell="createWorker" data-tip="spell:createWorker" aria-label="Create Scrabbler">` +
+      `<span class="tbtn-ic">${icon(WORKER_SPELL.icon)}</span><span class="tbtn-label">Scrabbler</span>` +
+      `<span class="price gold" id="worker-cost">150</span><kbd>Q</kbd></button>`;
+    html += '</div><div class="tb-seg">';
+    html +=
+      `<button type="button" class="tbtn sheet-toggle" id="btn-build" data-sheet="build" data-tip="sheet:build" aria-expanded="false">` +
+      `<span class="tbtn-ic">${icon('build')}</span><span class="tbtn-label">Build</span><kbd>Tab</kbd></button>` +
+      `<button type="button" class="tbtn sheet-toggle only-compact" id="btn-spells" data-sheet="spells" data-tip="sheet:spells" aria-expanded="false">` +
+      `<span class="tbtn-ic">${icon('spells')}</span><span class="tbtn-label">Spells</span></button>` +
+      `<button type="button" class="tbtn sheet-toggle" id="btn-roster" data-sheet="roster" data-tip="sheet:roster" aria-expanded="false">` +
+      `<span class="tbtn-ic">${icon('roster')}</span><span class="tbtn-label">Creatures</span><kbd>L</kbd></button>`;
+    html += '</div>';
+    bar.innerHTML = html;
+  }
+
+  private buildBuildPanel(): void {
+    const body = byId('build-body');
+    if (!body) return;
+    let html = '';
+    for (const g of BUILD_GROUPS) {
+      html += `<div class="build-group"><h3>${esc(g.name)}</h3><div class="build-cards">`;
+      for (const t of BUILD_TOOLS.filter((x) => x.group === g.id)) {
+        html +=
+          `<button type="button" class="card tool room-tool" data-tool="${t.id}" data-tip="tool:${t.id}">` +
+          `<span class="card-ic">${icon(t.icon)}</span>` +
+          `<span class="card-name">${esc(t.name)}</span>` +
+          `<span class="price gold" data-price="${t.id}">${t.cost ?? ''}</span>` +
+          `<span class="card-kit" data-kit="${t.id}" hidden></span>` +
+          (t.key ? `<kbd>${esc(t.key)}</kbd>` : '') +
+          `</button>`;
+      }
+      html += '</div></div>';
+    }
+    body.innerHTML = html;
+  }
+
+  private spellButton(id: SpellId): string {
+    const d = spellDef(id);
+    if (!d) return '';
+    return (
+      `<button type="button" class="sbtn spell" data-spell="${d.id}" data-tip="spell:${d.id}" aria-label="${esc(d.name)}">` +
+      `<span class="sbtn-ic">${icon(d.icon)}</span>` +
+      `<span class="sbtn-cd"></span>` +
+      `<span class="sbtn-lock">${icon('lock')}</span>` +
+      `<span class="price mana" data-spell-cost="${d.id}"></span>` +
+      `<kbd>${esc(d.key)}</kbd>` +
+      `<span class="sbtn-name">${esc(d.name)}</span>` +
+      `</button>`
+    );
+  }
+
+  private buildSpells(): void {
+    const html = SPELLS.map((s) => this.spellButton(s.id)).join('');
+    const dock = byId('spell-dock');
+    const sheet = byId('spells-body');
+    if (dock) dock.innerHTML = html;
+    if (sheet) sheet.innerHTML = html;
+    document.querySelectorAll<HTMLButtonElement>('.spell[data-spell]').forEach((b) => {
+      const id = b.dataset.spell as SpellId;
+      const list = this.spellEls.get(id) ?? [];
+      list.push(b);
+      this.spellEls.set(id, list);
+    });
+    this.toolEls = Array.from(document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]'));
+  }
+
+  private buildHelp(): void {
+    const body = byId('help-body');
+    if (!body) return;
+    let html = '<div class="help-grid">';
+    for (const sec of CONTROLS) {
+      html += `<div class="help-sec"><h3>${esc(sec.title)}</h3>`;
+      for (const [k, v] of sec.rows) html += `<div class="help-row"><kbd>${esc(k)}</kbd><span>${esc(v)}</span></div>`;
+      html += '</div>';
+    }
+    html += '</div><div class="help-sec"><h3>Spells</h3><div class="help-keys">';
+    html += `<span><kbd>Q</kbd>${esc(WORKER_SPELL.name)}</span>`;
+    for (const s of SPELLS) html += `<span><kbd>${esc(s.key)}</kbd>${esc(s.name)}</span>`;
+    html += '</div></div><div class="help-sec"><h3>Rooms &amp; defences</h3><div class="help-keys">';
+    for (const t of BUILD_TOOLS) if (t.key) html += `<span><kbd>${esc(t.key)}</kbd>${esc(t.name)}</span>`;
+    html += '</div></div>';
+    body.innerHTML = html;
+  }
+
+  /* -------------------------------------------------------------- wiring */
+
+  private bindChrome(): void {
+    const hud = byId('hud');
+    hud?.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      const tool = t.closest<HTMLElement>('.tool[data-tool]');
+      if (tool) {
+        const id = tool.dataset.tool as ToolMode;
+        // Clicking the tool you already hold puts it down again.
+        const next: ToolMode = id === this.activeTool && id !== 'select' ? 'select' : id;
+        this.setActiveTool(next);
+        this.onToolChange?.(next);
+        if (ROOM_TOOL_IDS.has(id) && this.isCompact()) this.closeSheet('build');
+        return;
+      }
+      const spell = t.closest<HTMLElement>('.spell[data-spell]');
+      if (spell) {
+        const id = spell.dataset.spell as SpellId;
+        this.onSpell?.(id);
+        if (id !== 'createWorker') this.closeSheet('spells');
+        return;
+      }
+      const toggle = t.closest<HTMLElement>('[data-sheet]');
+      if (toggle) {
+        this.toggleSheet(toggle.dataset.sheet as SheetId);
+        return;
+      }
+      const close = t.closest<HTMLElement>('.sheet-close');
+      if (close) {
+        this.closeSheet(close.dataset.close as SheetId);
+        return;
+      }
+      const tab = t.closest<HTMLElement>('.tab[data-tab]');
+      if (tab) {
+        this.setRosterTab(tab.dataset.tab === 'portal' ? 'portal' : 'roster');
+        return;
+      }
+      const row = t.closest<HTMLElement>('.roster-row');
+      if (row) {
+        this.onRosterSelect?.(Number(row.dataset.id));
+        if (this.isCompact()) this.closeSheet('roster');
+        return;
+      }
+      const act = t.closest<HTMLElement>('[data-insp]');
+      if (act && !(act as HTMLButtonElement).disabled) {
+        this.onInspectorAction?.(act.dataset.insp || '');
+        return;
+      }
+      const alert = t.closest<HTMLElement>('.alert');
+      if (alert) {
+        if (alert.dataset.x && alert.dataset.y) this.onAlertClick?.(Number(alert.dataset.x), Number(alert.dataset.y));
+        alert.remove();
+      }
+    });
+
+    byId('insp-close')?.addEventListener('click', () => {
       this.hideInspector();
       this.onInspectorClose?.();
     });
-
-    document.querySelectorAll('.tool').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tool = (btn as HTMLElement).dataset.tool as ToolMode;
-        this.setActiveTool(tool);
-        this.onToolChange?.(tool);
-        if (ROOM_TOOLS.includes(tool)) this.closeSheets();
-      });
-    });
-    document.querySelectorAll('.spell').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const spell = (btn as HTMLElement).dataset.spell as SpellId;
-        this.onSpell?.(spell);
-        if (
-          spell === 'speed' ||
-          spell === 'lightning' ||
-          spell === 'possess' ||
-          spell === 'sight' ||
-          spell === 'callToArms' ||
-          spell === 'caveIn' ||
-          spell === 'summon' ||
-          spell === 'reveal' ||
-          spell === 'muster'
-        ) {
-          this.closeSheet('spells');
-        }
-      });
-    });
-    document.getElementById('overlay-btn')!.addEventListener('click', () => {
+    byId('overlay-btn')?.addEventListener('click', () => {
       this.hideOverlay();
       this.onOverlayContinue?.();
     });
-    document.getElementById('overlay-btn-secondary')?.addEventListener('click', () => {
+    byId('overlay-btn-secondary')?.addEventListener('click', () => {
       this.hideOverlay();
       this.onNewGame?.();
     });
-    document.getElementById('btn-new-game')?.addEventListener('click', () => {
+    byId('btn-new-game')?.addEventListener('click', () => {
+      this.closeModal();
       this.onNewGame?.();
     });
-
-    this.btnBuild?.addEventListener('click', () => this.toggleSheet('build'));
-    this.btnSpells?.addEventListener('click', () => this.toggleSheet('spells'));
-    this.btnRoster?.addEventListener('click', () => this.toggleSheet('roster'));
-    // Desktop sheet toggles share the same sheets
-    document.getElementById('btn-build-desktop')?.addEventListener('click', () => this.toggleSheet('build'));
-    document.getElementById('btn-spells-desktop')?.addEventListener('click', () => this.toggleSheet('spells'));
-    document.getElementById('btn-roster-desktop')?.addEventListener('click', () => this.toggleSheet('roster'));
-
-    document.querySelectorAll('.sheet-close').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const which = (btn as HTMLElement).dataset.close;
-        if (which === 'build' || which === 'spells' || which === 'roster') this.closeSheet(which as 'build' | 'spells' | 'roster');
+    byId('mentor-dismiss')?.addEventListener('click', () => this.dismissMentor());
+    byId('btn-mute')?.addEventListener('click', () => this.onToggleMute?.());
+    byId('btn-menu')?.addEventListener('click', () => this.toggleMenu());
+    byId('btn-help')?.addEventListener('click', () => this.toggleHelp());
+    byId('btn-log')?.addEventListener('click', () => this.toggleLog());
+    byId('menu-resume')?.addEventListener('click', () => this.closeModal());
+    byId('menu-help')?.addEventListener('click', () => this.setModal('help'));
+    byId('help-close')?.addEventListener('click', () => this.closeModal());
+    byId('log-close')?.addEventListener('click', () => this.closeModal());
+    byId('btn-studio')?.addEventListener('click', () => this.closeModal());
+    byId('menu-fullscreen')?.addEventListener('click', () => {
+      try {
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else void document.documentElement.requestFullscreen();
+      } catch {
+        /* fullscreen is optional */
+      }
+      this.closeModal();
+    });
+    document.querySelectorAll<HTMLElement>('#menu-quality button').forEach((b) => {
+      b.addEventListener('click', () => {
+        const q = b.dataset.q as QualityId;
+        this.setQuality(q);
+        this.onQuality?.(q);
       });
     });
-    document.getElementById('mentor-dismiss')?.addEventListener('click', () => this.dismissMentor());
-    document.getElementById('btn-mute')?.addEventListener('click', () => this.onToggleMute?.());
-    document.querySelectorAll('#speed-bar button').forEach((btn) => {
+    // Click the dim backdrop to close a modal.
+    for (const id of ['menu', 'help', 'log']) {
+      byId(id)?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) this.closeModal();
+      });
+    }
+    document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const speed = Number((btn as HTMLElement).dataset.speed);
-        if (speed === 0 || speed === 1 || speed === 2 || speed === 3) this.onSpeed?.(speed);
+        const s = Number(btn.dataset.speed);
+        if (s === 0 || s === 1 || s === 2 || s === 3) this.onSpeed?.(s);
       });
     });
-    this.minimap?.addEventListener('click', (e) => {
+    byId('stat-workers')?.addEventListener('click', () => this.onCycle?.('workers'));
+    byId('stat-creatures')?.addEventListener('click', () => this.onCycle?.('minions'));
+    byId('stat-heart')?.addEventListener('click', () => this.onCamera?.('home'));
+    byId('mission-head')?.addEventListener('click', () => {
+      const m = byId('mission');
+      if (!m) return;
+      const collapsed = m.classList.toggle('collapsed');
+      byId('mission-head')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+    const cam: Array<[string, CameraAction]> = [
+      ['mm-home', 'home'], ['mm-rot-l', 'rotL'], ['mm-rot-r', 'rotR'], ['mm-zoom-in', 'zoomIn'], ['mm-zoom-out', 'zoomOut'],
+    ];
+    for (const [id, action] of cam) byId(id)?.addEventListener('click', () => this.onCamera?.(action));
+    hud?.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private bindMinimap(): void {
+    const canvas = this.minimap;
+    if (!canvas) return;
+    const at = (e: PointerEvent) => {
       const layout = this.mapLayout;
-      const canvas = this.minimap;
-      if (!layout || !canvas) return;
+      if (!layout) return;
       const rect = canvas.getBoundingClientRect();
       const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
       const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
@@ -174,181 +576,448 @@ export class HUD {
       const y = Math.floor((py - layout.oy) / layout.cell);
       if (x < 0 || y < 0 || x >= layout.gw || y >= layout.gh) return;
       this.onMinimap?.(x, y);
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      this.mapDragging = true;
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      at(e);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (this.mapDragging) at(e);
+    });
+    const end = (e: PointerEvent) => {
+      this.mapDragging = false;
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+  }
+
+  /* ------------------------------------------------------------ tooltips */
+
+  private bindTips(): void {
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
+      const el = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-tip]') ?? null;
+      if (el === this.tipTarget) return;
+      this.tipTarget = el;
+      this.renderTip();
+    });
+    document.addEventListener('pointerdown', () => {
+      this.tipTarget = null;
+      this.renderTip();
     });
   }
 
-  setSpeed(speed: 0 | 1 | 2 | 3): void {
-    document.querySelectorAll('#speed-bar button').forEach((btn) => {
-      const n = Number((btn as HTMLElement).dataset.speed);
-      btn.classList.toggle('active', n === speed);
+  private tipFor(key: string): TipContent | null {
+    const s = this.stats;
+    if (key.startsWith('tool:')) {
+      const id = key.slice(5) as ToolMode;
+      const d = toolDef(id);
+      if (!d) return null;
+      const price = this.buildState.prices[id] ?? d.cost;
+      const kit = id === 'door' ? this.buildState.kits.door : id === 'sentry' ? this.buildState.kits.sentry : id === 'spike' ? this.buildState.kits.spike : 0;
+      let cost = price != null ? `${price} gold${d.per ? ` per ${d.per}` : ''}` : undefined;
+      if (kit > 0) cost = `Free — ${kit} kit${kit === 1 ? '' : 's'} in stock`;
+      const short = price != null && kit <= 0 && this.buildState.gold < price;
+      return {
+        title: d.name,
+        key: d.key,
+        body: d.desc,
+        tip: d.area ? `${d.tip ? d.tip + ' ' : ''}Drag to lay out several tiles at once.` : d.tip,
+        cost,
+        warn: short ? `You have ${Math.floor(this.buildState.gold)} gold.` : undefined,
+      };
+    }
+    if (key.startsWith('spell:')) {
+      const id = key.slice(6) as SpellId;
+      const d = spellDef(id);
+      if (!d) return null;
+      const st = this.spellStates.get(id);
+      const unit = id === 'createWorker' ? 'gold' : 'mana';
+      const costN = id === 'createWorker' ? s.workerCost : st?.cost;
+      let warn: string | undefined;
+      if (st?.locked) warn = st.locked;
+      else if (st?.cooldownText) warn = st.cooldownText;
+      else if (st && !st.affordable) warn = `Not enough ${unit}.`;
+      return {
+        title: d.name,
+        key: d.key,
+        body: d.desc,
+        tip: d.targeted ? `${d.tip ? d.tip + ' ' : ''}Click the spell, then click the map. Right-click cancels.` : d.tip,
+        cost: costN != null ? `${costN} ${unit}` : undefined,
+        warn,
+      };
+    }
+    switch (key) {
+      case 'gold':
+        return {
+          title: 'Gold',
+          body: `${Math.floor(s.gold)} of ${Math.floor(s.goldCap)} stored.`,
+          tip: 'Dig gold seams and Scrabblers will haul it home. Each Treasury tile holds 200 more.',
+          warn: s.gold >= s.goldCap ? 'The vault is full — build more Treasury.' : undefined,
+        };
+      case 'mana':
+        return {
+          title: 'Mana',
+          body: `${Math.floor(s.mana)} of ${Math.floor(s.maxMana)}.`,
+          tip: 'Regenerates on its own. Claimed land and Temples raise the ceiling.',
+        };
+      case 'heart':
+        return {
+          title: 'Dungeon Heart',
+          key: 'Home',
+          body: `${Math.ceil(s.heartHp)} of ${Math.ceil(s.heartMax)} health.`,
+          tip: 'If the Heart is destroyed, the Underkeep falls. Click to look at it.',
+        };
+      case 'payday':
+        return {
+          title: 'Payday',
+          body: s.paydayDue > 0 ? `${s.paydayDue} gold due in ${Math.ceil(s.paydayIn)}s.` : `Next payday in ${Math.ceil(s.paydayIn)}s. Nobody is owed yet.`,
+          tip: 'Minions are paid from the vault. Unpaid minions sulk — and may walk out.',
+          warn: s.paydayDue > s.gold ? 'You cannot cover the next payday.' : undefined,
+        };
+      case 'workers':
+        return { title: 'Scrabblers', body: `${s.workers} at work.`, tip: 'Click to jump to the next one.' };
+      case 'minions':
+        return {
+          title: 'Minions',
+          body: s.portalCap > 0 ? `${s.minions} of the ${s.portalCap} the Portal will hold.` : `${s.minions}. Claim the Portal to attract more.`,
+          tip: 'Click to jump to the next one. Open Creatures to see who else would come.',
+        };
+      case 'speed0':
+        return { title: 'Pause', key: 'Space', body: 'Freeze the dungeon. You can still tag tiles and look around.' };
+      case 'speed1':
+        return { title: 'Normal speed', key: '−', body: 'Run the clock at its normal pace.' };
+      case 'speed2':
+        return { title: 'Double speed', key: '=', body: 'Twice as fast.' };
+      case 'speed3':
+        return { title: 'Triple speed', body: 'For when the digging drags.' };
+      case 'log':
+        return { title: 'Message log', body: 'Everything the Mentor has told you.' };
+      case 'help':
+        return { title: 'Controls', key: 'F1', body: 'Every key and click.' };
+      case 'mute':
+        return { title: this.muted ? 'Sound is off' : 'Sound is on', body: 'Click to toggle.' };
+      case 'menu':
+        return { title: 'Menu', key: 'Esc', body: 'Pause, graphics, new game.' };
+      case 'mmHome':
+        return { title: 'Centre on the Heart', key: 'Home' };
+      case 'mmRotL':
+        return { title: 'Rotate left', key: ',' };
+      case 'mmRotR':
+        return { title: 'Rotate right', key: '.' };
+      case 'mmZoomIn':
+        return { title: 'Zoom in', key: 'Wheel' };
+      case 'mmZoomOut':
+        return { title: 'Zoom out', key: 'Wheel' };
+      case 'sheet:build':
+        return { title: 'Build', key: 'Tab', body: 'Rooms, doors, traps and bridges.' };
+      case 'sheet:spells':
+        return { title: 'Spells', body: 'Spend mana on the Keeper\'s magic.' };
+      case 'sheet:roster':
+        return { title: 'Creatures', key: 'L', body: 'Everyone in your service, and who else the Portal could bring.' };
+      default:
+        return null;
+    }
+  }
+
+  private renderTip(): void {
+    const tip = this.tipEl;
+    if (!tip) return;
+    const el = this.tipTarget;
+    const content = el && el.isConnected ? this.tipFor(el.dataset.tip || '') : null;
+    if (!el || !content) {
+      if (!tip.hidden) tip.hidden = true;
+      return;
+    }
+    const html =
+      `<div class="tip-head"><b>${esc(content.title)}</b>${content.key ? `<kbd>${esc(content.key)}</kbd>` : ''}</div>` +
+      (content.body ? `<p>${esc(content.body)}</p>` : '') +
+      (content.tip ? `<p class="tip-sub">${esc(content.tip)}</p>` : '') +
+      (content.cost ? `<p class="tip-cost">${esc(content.cost)}</p>` : '') +
+      (content.warn ? `<p class="tip-warn">${esc(content.warn)}</p>` : '');
+    if (tip.dataset.html !== html) {
+      tip.dataset.html = html;
+      tip.innerHTML = html;
+    }
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let x = r.left + r.width / 2 - tw / 2;
+    x = Math.max(8, Math.min(vw - tw - 8, x));
+    let y = r.top - th - 10;
+    if (y < 8) y = Math.min(vh - th - 8, r.bottom + 10);
+    tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  /* -------------------------------------------------------------- sheets */
+
+  private isCompact(): boolean {
+    return window.matchMedia?.('(max-width: 900px), (pointer: coarse)').matches ?? false;
+  }
+
+  private sheetEl(which: SheetId): HTMLElement | null {
+    return byId(which === 'build' ? 'build-sheet' : which === 'spells' ? 'spells-sheet' : 'roster-sheet');
+  }
+
+  toggleSheet(which: SheetId): void {
+    if (this.openSheet === which) this.closeSheet(which);
+    else this.showSheet(which);
+  }
+
+  showSheet(which: SheetId): void {
+    for (const id of ['build', 'spells', 'roster'] as SheetId[]) {
+      const el = this.sheetEl(id);
+      const on = id === which;
+      if (el) el.hidden = !on;
+      const btn = byId(`btn-${id}`);
+      btn?.classList.toggle('open', on);
+      btn?.setAttribute('aria-expanded', on ? 'true' : 'false');
+    }
+    this.openSheet = which;
+    document.body.classList.add('sheet-open');
+    if (which === 'roster') this.onRosterOpen?.();
+  }
+
+  closeSheet(which: SheetId): void {
+    const el = this.sheetEl(which);
+    if (el) el.hidden = true;
+    const btn = byId(`btn-${which}`);
+    btn?.classList.remove('open');
+    btn?.setAttribute('aria-expanded', 'false');
+    if (this.openSheet === which) {
+      this.openSheet = null;
+      document.body.classList.remove('sheet-open');
+    }
+  }
+
+  /** Close whatever panel is open. Returns true if something was closed. */
+  closePanels(): boolean {
+    if (this.openModal) {
+      this.closeModal();
+      return true;
+    }
+    if (this.openSheet) {
+      this.closeSheet(this.openSheet);
+      return true;
+    }
+    return false;
+  }
+
+  openRoster(): void {
+    this.showSheet('roster');
+  }
+
+  toggleRoster(): void {
+    this.toggleSheet('roster');
+  }
+
+  toggleBuild(): void {
+    this.toggleSheet('build');
+  }
+
+  isRosterOpen(): boolean {
+    return this.openSheet === 'roster';
+  }
+
+  private setRosterTab(tab: 'roster' | 'portal'): void {
+    document.querySelectorAll<HTMLElement>('#roster-sheet .tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
+    if (this.attractList) this.attractList.hidden = tab !== 'portal';
+  }
+
+  /* -------------------------------------------------------------- modals */
+
+  private setModal(which: 'menu' | 'help' | 'log' | null): void {
+    const was = this.isModalOpen();
+    this.openModal = which;
+    for (const id of ['menu', 'help', 'log']) byId(id)?.classList.toggle('hidden', id !== which);
+    if (which === 'log') this.renderLog();
+    const now = this.isModalOpen();
+    if (was !== now) this.onModalChange?.(now);
+  }
+
+  closeModal(): void {
+    this.setModal(null);
+  }
+
+  toggleMenu(): void {
+    this.setModal(this.openModal === 'menu' ? null : 'menu');
+  }
+
+  toggleHelp(): void {
+    this.setModal(this.openModal === 'help' ? null : 'help');
+  }
+
+  toggleLog(): void {
+    this.setModal(this.openModal === 'log' ? null : 'log');
+  }
+
+  /** True while a menu, the help sheet, the log or the briefing/end card covers the map. */
+  isModalOpen(): boolean {
+    return this.openModal !== null || this.isOverlayOpen();
+  }
+
+  isOverlayOpen(): boolean {
+    return !this.overlay.classList.contains('hidden');
+  }
+
+  setQuality(q: QualityId): void {
+    document.querySelectorAll<HTMLElement>('#menu-quality button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.q === q);
+    });
+  }
+
+  private renderLog(): void {
+    const body = byId('log-body');
+    if (!body) return;
+    if (!this.log.length) {
+      body.innerHTML = '<p class="log-empty">Nothing yet. The dark is patient.</p>';
+      return;
+    }
+    body.innerHTML = this.log
+      .slice()
+      .reverse()
+      .map((l) => `<p>${esc(l)}</p>`)
+      .join('');
+  }
+
+  /* --------------------------------------------------------------- state */
+
+  setSpeed(speed: Speed): void {
+    this.speed = speed;
+    document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.speed) === speed);
     });
     document.body.classList.toggle('paused', speed === 0);
   }
 
+  getSpeed(): Speed {
+    return this.speed;
+  }
+
   setWaveLine(text: string, mode: 'calm' | 'soon' | 'fight' | 'paused'): void {
-    const el = document.getElementById('wave-line');
-    if (!el) return;
-    el.textContent = text;
-    el.dataset.mode = mode;
+    setText(this.waveText, text);
+    if (this.waveEl && this.waveMode !== mode) {
+      this.waveMode = mode;
+      this.waveEl.dataset.mode = mode;
+    }
   }
 
   setMuted(muted: boolean): void {
-    const btn = document.getElementById('btn-mute');
+    this.muted = muted;
+    const btn = byId('btn-mute');
     if (!btn) return;
-    btn.textContent = muted ? '🔇' : '🔊';
-    btn.title = muted ? 'Sound off — click to unmute' : 'Sound on — click to mute';
+    btn.innerHTML = icon(muted ? 'soundOff' : 'soundOn');
+    btn.classList.toggle('off', muted);
     btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
   }
 
   setSpellArmed(spell: SpellId, armed: boolean): void {
-    document.querySelectorAll(`.spell[data-spell="${spell}"]`).forEach((btn) => {
-      btn.classList.toggle('armed', armed);
-    });
+    for (const b of this.spellEls.get(spell) ?? []) b.classList.toggle('armed', armed);
   }
 
-  /** Viewport-space combat / bounty text. Capped so a brawl can't leak DOM nodes. */
-  spawnFloater(x: number, y: number, text: string, color: string): void {
-    const root = document.getElementById('floaters');
-    if (!root) return;
-    while (root.childElementCount > 26) root.firstElementChild?.remove();
-    const el = document.createElement('div');
-    el.className = 'floater';
-    el.textContent = text;
-    el.style.left = `${x + (Math.random() - 0.5) * 14}px`;
-    el.style.top = `${y}px`;
-    el.style.color = color;
-    root.appendChild(el);
-    window.setTimeout(() => el.remove(), 900);
-  }
-
-  private sheetButtons(which: 'build' | 'spells' | 'roster'): HTMLElement[] {
-    const ids =
-      which === 'build'
-        ? ['btn-build', 'btn-build-desktop']
-        : which === 'spells'
-          ? ['btn-spells', 'btn-spells-desktop']
-          : ['btn-roster', 'btn-roster-desktop'];
-    return ids.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
-  }
-
-  private sheetEl(which: 'build' | 'spells' | 'roster'): HTMLElement | null {
-    if (which === 'build') return this.buildSheet;
-    if (which === 'spells') return this.spellsSheet;
-    return this.rosterSheet;
-  }
-
-  private toggleSheet(which: 'build' | 'spells' | 'roster'): void {
-    const sheet = this.sheetEl(which);
-    if (!sheet) return;
-    const open = sheet.hasAttribute('hidden');
-    for (const w of ['build', 'spells', 'roster'] as const) {
-      if (w === which) continue;
-      this.sheetEl(w)?.setAttribute('hidden', '');
-      for (const b of this.sheetButtons(w)) {
-        b.classList.remove('active');
-        b.setAttribute('aria-expanded', 'false');
-      }
-    }
-    if (open) {
-      sheet.removeAttribute('hidden');
-      for (const b of this.sheetButtons(which)) {
-        b.classList.add('active');
-        b.setAttribute('aria-expanded', 'true');
-      }
-    } else {
-      sheet.setAttribute('hidden', '');
-      for (const b of this.sheetButtons(which)) {
-        b.classList.remove('active');
-        b.setAttribute('aria-expanded', 'false');
-      }
+  setSpellAffordable(spell: SpellId, ok: boolean): void {
+    for (const b of this.spellEls.get(spell) ?? []) {
+      if (b.classList.contains('short') === ok) b.classList.toggle('short', !ok);
     }
   }
 
-  private closeSheet(which: 'build' | 'spells' | 'roster'): void {
-    const sheet = this.sheetEl(which);
-    sheet?.setAttribute('hidden', '');
-    for (const b of this.sheetButtons(which)) {
-      b.classList.remove('active');
-      b.setAttribute('aria-expanded', 'false');
-    }
-  }
-
-  private closeSheets(): void {
-    this.closeSheet('build');
-    this.closeSheet('spells');
-    this.closeSheet('roster');
-  }
-
-  openRoster(): void {
-    this.toggleSheet('roster');
-  }
-
-  isRosterOpen(): boolean {
-    return !!this.rosterSheet && !this.rosterSheet.hasAttribute('hidden');
-  }
-
-  updateRoster(
-    rows: Array<{
-      id: number;
-      name: string;
-      job: string;
-      hp: number;
-      maxHp: number;
-      mood: number;
-      knockedOut?: boolean;
-    }>
-  ): void {
-    if (!this.rosterList) return;
-    this.rosterList.innerHTML = '';
-    if (!rows.length) {
-      const empty = document.createElement('div');
-      empty.className = 'roster-hint';
-      empty.textContent = 'No minions yet — dig to the Portal and claim it.';
-      this.rosterList.appendChild(empty);
+  /** Price, lock and cooldown for one spell button. */
+  setSpellState(spell: SpellId, st: SpellState): void {
+    const prev = this.spellStates.get(spell);
+    this.spellStates.set(spell, st);
+    const cd = Math.max(0, Math.min(1, st.cooldown ?? 0));
+    const step = (v: number | undefined) => Math.round(Math.max(0, Math.min(1, v ?? 0)) * 60);
+    if (
+      prev &&
+      prev.cost === st.cost &&
+      prev.affordable === st.affordable &&
+      (prev.locked ?? null) === (st.locked ?? null) &&
+      step(prev.cooldown) === step(cd)
+    ) {
       return;
     }
-    for (const r of rows) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'roster-row';
-      btn.setAttribute('role', 'listitem');
-      btn.dataset.id = String(r.id);
-      if (r.knockedOut) btn.classList.add('ko');
-      if (r.hp < r.maxHp * 0.4) btn.classList.add('hurt');
-      btn.innerHTML =
-        `<span class="r-name">${r.name}</span>` +
-        `<span class="r-job">${r.job}</span>` +
-        `<span class="r-hp">${Math.floor(r.hp)}/${Math.floor(r.maxHp)}</span>` +
-        `<span class="r-mood">${Math.floor(r.mood)}</span>`;
-      btn.addEventListener('click', () => {
-        this.onRosterSelect?.(r.id);
-        this.closeSheet('roster');
-      });
-      this.rosterList.appendChild(btn);
+    for (const b of this.spellEls.get(spell) ?? []) {
+      b.classList.toggle('short', !st.affordable);
+      b.classList.toggle('locked', !!st.locked);
+      b.classList.toggle('cooling', cd > 0);
+      b.style.setProperty('--cd', `${(cd * 360).toFixed(0)}deg`);
+      setText(b.querySelector<HTMLElement>('[data-spell-cost]'), String(st.cost));
     }
+    if (spell === 'createWorker') this.setWorkerCost(st.cost);
+  }
+
+  /** Gold on hand, live prices and kit stock — greys out what cannot be afforded. */
+  setBuildState(st: BuildState): void {
+    this.buildState = st;
+    const key = `${Math.floor(st.gold / 5)}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
+    if (key === this.buildKey) return;
+    this.buildKey = key;
+    for (const t of BUILD_TOOLS) {
+      const price = st.prices[t.id] ?? t.cost ?? 0;
+      const kit = t.id === 'door' ? st.kits.door : t.id === 'sentry' ? st.kits.sentry : t.id === 'spike' ? st.kits.spike : 0;
+      const short = kit <= 0 && st.gold < price;
+      document.querySelectorAll<HTMLElement>(`.card[data-tool="${t.id}"]`).forEach((card) => {
+        card.classList.toggle('short', short);
+        const p = card.querySelector<HTMLElement>('[data-price]');
+        if (p) {
+          setText(p, String(price));
+          p.classList.toggle('free', kit > 0);
+        }
+        const k = card.querySelector<HTMLElement>('[data-kit]');
+        if (k) {
+          k.hidden = kit <= 0;
+          setText(k, kit > 0 ? `kit ×${kit}` : '');
+        }
+      });
+    }
+    const total = st.kits.door + st.kits.sentry + st.kits.spike;
+    setText(
+      byId('build-kits'),
+      total > 0 ? `Workshop kits — ${st.kits.door} door · ${st.kits.sentry} sentry · ${st.kits.spike} spike` : ''
+    );
+  }
+
+  setKits(doorKits: number, sentryKits: number, spikeKits = 0): void {
+    const k = this.buildState.kits;
+    if (k.door === doorKits && k.sentry === sentryKits && k.spike === spikeKits) return;
+    this.setBuildState({ ...this.buildState, kits: { door: doorKits, sentry: sentryKits, spike: spikeKits } });
+  }
+
+  setWorkerCost(cost: number): void {
+    this.stats.workerCost = cost;
+    setText(byId('worker-cost'), String(cost));
   }
 
   setActiveTool(tool: ToolMode): void {
-    document.querySelectorAll('.tool').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.tool === tool);
-    });
-    if (ROOM_TOOLS.includes(tool)) {
-      this.btnBuild?.classList.add('active');
-    } else if (tool === 'select' || tool === 'dig' || tool === 'claim' || tool === 'fortify') {
-      this.btnBuild?.classList.remove('active');
-    }
+    this.activeTool = tool;
+    for (const b of this.toolEls) b.classList.toggle('active', b.dataset.tool === tool);
+    byId('btn-build')?.classList.toggle('active', ROOM_TOOL_IDS.has(tool));
+    document.body.dataset.tool = tool;
   }
 
   updateStats(gold: number, mana: number, maxMana: number, workers: number, creatures: number): void {
     const g = Number.isFinite(gold) ? Math.max(0, gold) : 0;
     const mm = Number.isFinite(maxMana) && maxMana > 0 ? maxMana : 1;
     const m = Number.isFinite(mana) ? Math.max(0, Math.min(mm, mana)) : 0;
-    this.goldEl.textContent = String(Math.floor(g));
-    this.manaEl.textContent = `${Math.floor(m)}/${Math.floor(mm)}`;
-    const manaPct = Math.max(0, Math.min(100, (m / mm) * 100));
-    this.manaBar.style.width = `${Number.isFinite(manaPct) ? manaPct : 0}%`;
-    this.workersEl.textContent = String(Math.max(0, workers | 0));
-    this.creaturesEl.textContent = String(Math.max(0, creatures | 0));
+    const s = this.stats;
+    s.gold = g;
+    s.mana = m;
+    s.maxMana = mm;
+    s.workers = Math.max(0, workers | 0);
+    s.minions = Math.max(0, creatures | 0);
+    setText(this.goldEl, String(Math.floor(g)));
+    setText(this.manaEl, String(Math.floor(m)));
+    setText(this.manaCapEl, `/${Math.floor(mm)}`);
+    setWidth(this.manaBar, (m / mm) * 100);
+    setText(this.workersEl, String(s.workers));
   }
 
   updateKeepVitals(opts: {
@@ -359,43 +1028,75 @@ export class HUD {
     paydayDue: number;
     portalCount: number;
     portalCap: number;
+    paydayEvery?: number;
   }): void {
-    if (this.goldCapEl) {
-      this.goldCapEl.textContent = `/${Math.floor(opts.goldCap)}`;
-    }
-    if (this.heartEl) {
-      this.heartEl.textContent = `${Math.max(0, Math.ceil(opts.heartHp))}`;
-    }
-    if (this.heartBar) {
-      const pct = opts.heartMax > 0 ? Math.max(0, Math.min(100, (opts.heartHp / opts.heartMax) * 100)) : 0;
-      this.heartBar.style.width = `${pct}%`;
-    }
-    if (this.paydayEl) {
-      const secs = Math.max(0, Math.ceil(opts.paydayIn));
-      this.paydayEl.textContent = opts.paydayDue > 0 ? `${secs}s · ${opts.paydayDue}g` : `${secs}s`;
-    }
-    if (opts.portalCap > 0) {
-      this.creaturesEl.textContent = `${Math.max(0, opts.portalCount | 0)}/${opts.portalCap}`;
-    }
+    const s = this.stats;
+    s.goldCap = opts.goldCap;
+    s.heartHp = opts.heartHp;
+    s.heartMax = opts.heartMax;
+    s.paydayIn = opts.paydayIn;
+    s.paydayDue = opts.paydayDue;
+    s.portalCap = opts.portalCap;
+    s.minions = Math.max(0, opts.portalCount | 0);
+    setText(this.goldCapEl, `/${Math.floor(opts.goldCap)}`);
+    setWidth(this.goldBar, opts.goldCap > 0 ? (s.gold / opts.goldCap) * 100 : 0);
+    this.goldChip?.classList.toggle('full', s.gold >= opts.goldCap - 0.5);
+    setText(this.heartEl, String(Math.max(0, Math.ceil(opts.heartHp))));
+    const hpPct = opts.heartMax > 0 ? (opts.heartHp / opts.heartMax) * 100 : 0;
+    setWidth(this.heartBar, hpPct);
+    this.heartChip?.classList.toggle('low', hpPct < 50);
+    const secs = Math.max(0, Math.ceil(opts.paydayIn));
+    setText(this.paydayEl, `${secs}s`);
+    setText(this.paydayDueEl, opts.paydayDue > 0 ? `${opts.paydayDue}g due` : 'Payday');
+    const every = opts.paydayEvery && opts.paydayEvery > 0 ? opts.paydayEvery : 48;
+    setWidth(this.paydayBar, (1 - opts.paydayIn / every) * 100);
+    this.paydayChip?.classList.toggle('short', opts.paydayDue > s.gold && opts.paydayDue > 0);
+    setText(this.creaturesEl, opts.portalCap > 0 ? `${s.minions}/${opts.portalCap}` : String(s.minions));
   }
 
-  setSpellAffordable(spell: SpellId, ok: boolean): void {
-    document.querySelectorAll(`.spell[data-spell="${spell}"]`).forEach((el) => {
-      (el as HTMLButtonElement).disabled = !ok;
-    });
+  setObjective(text: string): void {
+    setText(this.objectiveEl, text);
+  }
+
+  setMission(m: MissionState): void {
+    if (!this.missionBody) return;
+    const key = JSON.stringify(m.steps) + `|${m.wavesCleared}|${m.wavesTotal}|${Math.floor(m.gold / 10)}`;
+    if (key === this.missionKey) return;
+    this.missionKey = key;
+    let html = '<ol class="steps">';
+    for (const s of m.steps) {
+      html +=
+        `<li class="${s.done ? 'done' : s.active ? 'active' : ''}"><span class="tick"></span>` +
+        `<span class="step-label">${esc(s.label)}</span>${s.note ? `<span class="step-note">${esc(s.note)}</span>` : ''}</li>`;
+    }
+    html += '</ol><div class="goal"><div class="goal-row"><span>Raids broken</span><span class="pips">';
+    for (let i = 0; i < m.wavesTotal; i++) html += `<i class="${i < m.wavesCleared ? 'on' : ''}"></i>`;
+    html += '</span></div>';
+    const pct = m.goldGoal > 0 ? Math.max(0, Math.min(100, (m.gold / m.goldGoal) * 100)) : 0;
+    html +=
+      `<div class="goal-row"><span>or hoard</span><span class="goal-num">${Math.floor(m.gold)} / ${m.goldGoal}</span></div>` +
+      `<div class="meter gold"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
+    this.missionBody.innerHTML = html;
+  }
+
+  /* -------------------------------------------------------------- mentor */
+
+  private remember(line: string): void {
+    if (!line || this.log[this.log.length - 1] === line) return;
+    this.log.push(line);
+    if (this.log.length > 80) this.log.shift();
   }
 
   say(line: string): void {
     this.mentorQueue.push(line);
+    if (this.mentorQueue.length > 6) this.mentorQueue.splice(0, this.mentorQueue.length - 6);
     if (this.mentorTimer <= 0) this.popMentor();
   }
 
-  /** Immediate mentor toast — preempts queue (slap feedback must be conclusive). */
+  /** Immediate mentor toast — preempts the queue (slap feedback must be conclusive). */
   sayNow(line: string): void {
     this.mentorQueue.length = 0;
-    this.mentorText.textContent = line;
-    this.mentorEl.classList.add('visible');
-    this.mentorTimer = 3.8;
+    this.showMentor(line);
   }
 
   dismissMentor(): void {
@@ -404,80 +1105,191 @@ export class HUD {
     this.mentorEl.classList.remove('visible');
   }
 
+  private showMentor(line: string): void {
+    this.remember(line);
+    this.mentorText.textContent = line;
+    this.mentorEl.classList.add('visible');
+    this.mentorTimer = Math.max(3.2, Math.min(7, 1.6 + line.length * 0.045));
+  }
+
   private popMentor(): void {
     const line = this.mentorQueue.shift();
     if (!line) {
       this.mentorEl.classList.remove('visible');
       return;
     }
-    this.mentorText.textContent = line;
-    this.mentorEl.classList.add('visible');
-    this.mentorTimer = 3.8;
+    this.showMentor(line);
   }
+
+  /* --------------------------------------------------------------- hover */
 
   setTooltip(text: string): void {
+    const key = `t|${text}`;
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
     this.tooltipEl.textContent = text;
+    this.hoverEl.dataset.tone = '';
+    this.hoverEl.classList.toggle('show', !!text);
   }
 
+  /** Structured line about whatever is under the pointer. */
+  setHoverInfo(info: HoverInfo | null): void {
+    if (!info) {
+      if (this.hoverKey !== '') {
+        this.hoverKey = '';
+        this.hoverEl.classList.remove('show');
+      }
+      return;
+    }
+    const key = `${info.title}|${(info.tags ?? []).join('|')}|${info.hint ?? ''}|${info.tone ?? ''}`;
+    if (key === this.hoverKey) return;
+    this.hoverKey = key;
+    let html = `<b>${esc(info.title)}</b>`;
+    for (const t of info.tags ?? []) html += `<span class="tag">${esc(t)}</span>`;
+    if (info.hint) html += `<em>${esc(info.hint)}</em>`;
+    this.tooltipEl.innerHTML = html;
+    this.hoverEl.dataset.tone = info.tone ?? '';
+    this.hoverEl.classList.add('show');
+  }
+
+  /** Small label that rides the pointer while a room is being dragged out. */
+  showPlaceTag(clientX: number, clientY: number, text: string, ok: boolean): void {
+    const el = this.placeTag;
+    if (!el) return;
+    setText(el, text);
+    el.classList.toggle('bad', !ok);
+    el.hidden = false;
+    el.style.transform = `translate(${Math.round(clientX + 18)}px, ${Math.round(clientY + 18)}px)`;
+  }
+
+  hidePlaceTag(): void {
+    if (this.placeTag && !this.placeTag.hidden) this.placeTag.hidden = true;
+  }
+
+  /* -------------------------------------------------------------- alerts */
+
+  pushAlert(a: AlertOpts): void {
+    const root = this.alertsEl;
+    if (!root) return;
+    const last = this.alertSeen.get(a.text);
+    if (last !== undefined && this.clock - last < 6) return;
+    this.alertSeen.set(a.text, this.clock);
+    while (root.childElementCount >= 4) root.firstElementChild?.remove();
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `alert alert-${a.kind}`;
+    if (a.x !== undefined && a.y !== undefined) {
+      el.dataset.x = String(a.x);
+      el.dataset.y = String(a.y);
+      el.classList.add('jump');
+    }
+    const fallback = a.kind === 'danger' ? 'hero' : a.kind === 'good' ? 'minions' : a.kind === 'warn' ? 'payday' : 'log';
+    el.innerHTML = `<span class="alert-ic">${icon(a.icon ?? fallback)}</span><span class="alert-text">${esc(a.text)}</span>`;
+    root.appendChild(el);
+    const ttl = (a.ttl ?? 8) * 1000;
+    window.setTimeout(() => {
+      el.classList.add('out');
+      window.setTimeout(() => el.remove(), 320);
+    }, ttl);
+  }
+
+  /** Viewport-space combat / bounty text. Capped so a brawl can't leak DOM nodes. */
+  spawnFloater(x: number, y: number, text: string, color: string): void {
+    const root = byId('floaters');
+    if (!root) return;
+    while (root.childElementCount > 26) root.firstElementChild?.remove();
+    const el = document.createElement('div');
+    el.className = 'floater';
+    el.textContent = text;
+    el.style.left = `${x + (Math.random() - 0.5) * 14}px`;
+    el.style.top = `${y}px`;
+    el.style.color = color;
+    root.appendChild(el);
+    window.setTimeout(() => el.remove(), 1000);
+  }
+
+  /* ----------------------------------------------------------- per-frame */
+
   update(dt: number): void {
+    this.clock += dt;
     if (this.mentorTimer > 0) {
       this.mentorTimer -= dt;
       if (this.mentorTimer <= 0) this.popMentor();
     }
+    if (this.tipTarget) {
+      this.tipAcc += dt;
+      if (this.tipAcc > 0.3) {
+        this.tipAcc = 0;
+        this.renderTip();
+      }
+    }
   }
 
+  /* ----------------------------------------------------------- inspector */
 
-  showInspector(data: {
-    kind: string;
-    job: string;
-    hp: number;
-    maxHp: number;
-    hunger: number;
-    tired: number;
-    mood: number;
-    efficiency: number;
-    held?: boolean;
-    worker?: boolean;
-  }): void {
+  showInspector(data: InspectorData): void {
     try {
-    const clamp01 = (n: number, lo: number, hi: number, fb = lo) => {
-      if (!Number.isFinite(n)) return fb;
-      return Math.max(lo, Math.min(hi, n));
-    };
-    const maxHp = clamp01(data.maxHp, 1, 9999, 1);
-    const hp = clamp01(data.hp, 0, maxHp, 0);
-    const hunger = clamp01(data.hunger, 0, 100, 0);
-    const tired = clamp01(data.tired, 0, 100, 0);
-    const mood = clamp01(data.mood, 0, 100, 50);
-    // efficiency may be 0–1.2 fraction OR already a percent — normalize to fraction
-    let eff = Number.isFinite(data.efficiency) ? data.efficiency : 0.85;
-    if (eff > 1.5) eff = eff / 100;
-    eff = clamp01(eff, 0, 1.2, 0.85);
-    const effPct = Math.round(eff * 100);
+      const clamp = (n: number, lo: number, hi: number, fb = lo) => (Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb);
+      const maxHp = clamp(data.maxHp, 1, 99999, 1);
+      const hp = clamp(data.hp, 0, maxHp, 0);
+      const hunger = clamp(data.hunger, 0, 100, 0);
+      const tired = clamp(data.tired, 0, 100, 0);
+      const mood = clamp(data.mood, 0, 100, 50);
+      let eff = Number.isFinite(data.efficiency) ? data.efficiency : 0.85;
+      if (eff > 1.5) eff = eff / 100;
+      eff = clamp(eff, 0, 1.2, 0.85);
 
-    this.inspName.textContent = data.held ? `${data.kind} (held)` : data.kind;
-    this.inspJob.textContent = data.job || 'Idle';
-    this.inspHp.textContent = `${Math.ceil(hp)}/${Math.ceil(maxHp)}`;
-    const hpPct = clamp01((hp / maxHp) * 100, 0, 100, 0);
-    this.inspHpBar.style.width = `${hpPct}%`;
-    if (data.worker) {
-      this.inspHunger.textContent = 'None';
-      this.inspTired.textContent = 'None';
-      this.inspHungerRow?.classList.add('insp-na');
-      this.inspTiredRow?.classList.add('insp-na');
-    } else {
-      this.inspHunger.textContent = `${Math.floor(hunger)}`;
-      this.inspTired.textContent = `${Math.floor(tired)}`;
-      this.inspHungerRow?.classList.remove('insp-na');
-      this.inspTiredRow?.classList.remove('insp-na');
-    }
-    const moodLabel =
-      mood >= 75 ? 'Happy' : mood >= 50 ? 'Content' : mood >= 30 ? 'Grumpy' : mood >= 15 ? 'Angry' : 'Leaving?';
-    this.inspMood.textContent = `${Math.floor(mood)} · ${moodLabel}`;
-    this.inspMoodBar.style.width = `${clamp01(mood, 0, 100, 0)}%`;
-    // Always visible Efficiency: N%
-    this.inspEfficiency.textContent = `${effPct}%`;
-    this.inspectorEl.classList.remove('hidden');
+      const root = this.inspectorEl;
+      root.dataset.tone = data.tone ?? 'friend';
+      root.classList.toggle('no-bars', !!data.noBars);
+      root.classList.toggle('no-needs', !!data.noNeeds || !!data.worker);
+      const ic = byId('insp-ic');
+      const icName = data.icon ?? 'minions';
+      if (ic && ic.dataset.name !== icName) {
+        ic.dataset.name = icName;
+        ic.innerHTML = icon(icName);
+      }
+      setText(byId('insp-name'), data.held ? `${data.kind} · held` : data.kind);
+      setText(byId('insp-job'), data.job || 'Idle');
+
+      if (!data.noBars) {
+        setText(byId('insp-hp'), `${Math.ceil(hp)}/${Math.ceil(maxHp)}`);
+        setWidth(byId('insp-hp-bar'), (hp / maxHp) * 100);
+        byId('insp-hp-bar')?.classList.toggle('low', hp / maxHp < 0.35);
+        setText(byId('insp-hunger'), String(Math.floor(hunger)));
+        setWidth(byId('insp-hunger-bar'), hunger);
+        setText(byId('insp-tired'), String(Math.floor(tired)));
+        setWidth(byId('insp-tired-bar'), tired);
+        const moodLabel =
+          mood >= 75 ? 'Happy' : mood >= 50 ? 'Content' : mood >= 30 ? 'Grumpy' : mood >= 15 ? 'Angry' : 'Leaving?';
+        setText(byId('insp-mood'), moodLabel);
+        setWidth(byId('insp-mood-bar'), mood);
+        byId('insp-mood-bar')?.classList.toggle('low', mood < 30);
+      }
+
+      const facts: Array<[string, string]> = data.noBars || data.tone === 'foe' ? [] : [['Efficiency', `${Math.round(eff * 100)}%`]];
+      for (const f of data.facts ?? []) facts.push(f);
+      const key = JSON.stringify([facts, data.note ?? '', data.actions ?? []]);
+      if (key !== this.inspKey) {
+        this.inspKey = key;
+        const fEl = byId('insp-facts');
+        if (fEl) {
+          fEl.innerHTML =
+            facts.map(([k, v]) => `<div class="fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
+            (data.note ? `<p class="insp-note">${esc(data.note)}</p>` : '');
+        }
+        const aEl = byId('insp-actions');
+        if (aEl) {
+          aEl.innerHTML = (data.actions ?? [])
+            .map(
+              (a) =>
+                `<button type="button" data-insp="${esc(a.id)}"${a.disabled ? ' disabled' : ''}${a.title ? ` title="${esc(a.title)}"` : ''}>` +
+                `${icon(a.icon)}<span>${esc(a.label)}</span></button>`
+            )
+            .join('');
+        }
+      }
+      root.classList.remove('hidden');
     } catch (err) {
       console.warn('[underkeep] showInspector failed', err);
       try { this.inspectorEl.classList.add('hidden'); } catch { /* ignore */ }
@@ -485,135 +1297,202 @@ export class HUD {
   }
 
   hideInspector(): void {
-    this.inspectorEl.classList.add('hidden');
+    if (!this.inspectorEl.classList.contains('hidden')) this.inspectorEl.classList.add('hidden');
   }
 
+  /* -------------------------------------------------------------- roster */
 
-  setObjective(text: string): void {
-    if (this.objectiveEl) this.objectiveEl.textContent = text;
-  }
-
-  setKits(doorKits: number, sentryKits: number, spikeKits = 0): void {
-    if (this.kitsValueEl) this.kitsValueEl.textContent = `D${doorKits} · S${sentryKits} · P${spikeKits}`;
-  }
-
-  setWorkerCost(cost: number): void {
-    if (!this.createWorkerBtn) return;
-    const label = this.createWorkerBtn.classList.contains('tool') || true;
-    // Keep emoji; show cost for desktop primary bar
-    if (this.createWorkerBtn.id === 'btn-create-worker' || (this.createWorkerBtn.textContent || '').includes('Worker')) {
-      this.createWorkerBtn.textContent = `✨ Worker ${cost}g`;
+  updateRoster(rows: RosterRow[]): void {
+    const list = this.rosterList;
+    if (!list) return;
+    if (!rows.length) {
+      if (this.rosterKey !== 'empty') {
+        this.rosterKey = 'empty';
+        list.innerHTML = '<div class="roster-empty">No creatures yet — dig to the Portal and claim it.</div>';
+      }
+      return;
     }
-    this.createWorkerBtn.title = `Create Scrabbler (Q) — ${cost} gold (cost scales)`;
-    void label;
+    const idKey = rows.map((r) => r.id).join(',');
+    if (idKey !== this.rosterKey) {
+      // Membership changed: rebuild the rows once, then only patch values (keeps hover and focus).
+      this.rosterKey = idKey;
+      list.innerHTML = rows
+        .map(
+          (r) =>
+            `<button type="button" class="roster-row" role="listitem" data-id="${r.id}">` +
+            `<span class="r-ic">${icon(r.worker ? 'dig' : 'minions')}</span>` +
+            `<span class="r-main"><span class="r-name"></span><span class="r-job"></span></span>` +
+            `<span class="r-bars"><span class="meter hp"><i></i></span><span class="meter mood"><i></i></span></span>` +
+            `</button>`
+        )
+        .join('');
+    }
+    const els = list.children;
+    for (let i = 0; i < rows.length && i < els.length; i++) {
+      const r = rows[i];
+      const el = els[i] as HTMLElement;
+      el.classList.toggle('ko', !!r.knockedOut);
+      el.classList.toggle('hurt', r.hp < r.maxHp * 0.4);
+      el.classList.toggle('sel', !!r.selected);
+      setText(el.querySelector<HTMLElement>('.r-name'), r.name);
+      setText(el.querySelector<HTMLElement>('.r-job'), r.job);
+      setWidth(el.querySelector<HTMLElement>('.meter.hp i'), (r.hp / Math.max(1, r.maxHp)) * 100);
+      const mood = el.querySelector<HTMLElement>('.meter.mood i');
+      setWidth(mood, r.worker ? 0 : r.mood);
+      mood?.classList.toggle('low', r.mood < 30);
+    }
   }
 
-  /** Draw explored/claimed overview with Heart + buried Portal markers. */
-  drawMinimap(opts: {
-    width: number;
-    height: number;
-    heartX: number;
-    heartY: number;
-    portalX: number;
-    portalY: number;
-    gateX?: number;
-    gateY?: number;
-    kindAt: (x: number, y: number) => number;
-    exploredAt: (x: number, y: number) => boolean;
-    roomAt: (x: number, y: number) => number;
-    claimedPortalAt?: (x: number, y: number) => boolean;
-  }): void {
+  /** "Who will come" — which Portal creatures have arrived, are ready, or still want something. */
+  setAttraction(rows: AttractRow[]): void {
+    const list = this.attractList;
+    if (!list) return;
+    const key = JSON.stringify(rows);
+    if (key === this.attractKey) return;
+    this.attractKey = key;
+    list.innerHTML = ATTRACTION.map((a) => {
+      const r = rows.find((x) => x.key === a.key);
+      const state = r?.arrived ? 'here' : r?.ready ? 'ready' : 'wants';
+      const status = r?.arrived ? `${r.here} in the keep` : r?.ready ? 'On its way' : 'Wants more';
+      return (
+        `<div class="attract ${state}"><span class="r-ic">${icon(r?.arrived ? 'minions' : r?.ready ? 'portal' : 'lock')}</span>` +
+        `<span class="r-main"><span class="r-name">${esc(a.name)} <small>${esc(a.role)}</small></span>` +
+        `<span class="r-job">${esc(a.needs)}</span></span><span class="attract-state">${esc(status)}</span></div>`
+      );
+    }).join('');
+  }
+
+  /* ------------------------------------------------------------- minimap */
+
+  /** Overview of the dungeon: terrain layer cached, creatures and camera box drawn over it. */
+  drawMinimap(opts: MinimapOpts): void {
     const canvas = this.minimap;
     const ctx = this.minimapCtx;
     if (!canvas || !ctx) return;
     const W = canvas.width;
     const H = canvas.height;
-    ctx.fillStyle = '#0a0806';
-    ctx.fillRect(0, 0, W, H);
     const gw = opts.width;
     const gh = opts.height;
-    const cell = Math.min(W / gw, H / gh);
-    const ox = (W - gw * cell) / 2;
-    const oy = (H - gh * cell) / 2;
+    const cell = Math.max(1, Math.floor(Math.min(W / gw, H / gh)));
+    const ox = Math.floor((W - cell * gw) / 2);
+    const oy = Math.floor((H - cell * gh) / 2);
     this.mapLayout = { gw, gh, cell, ox, oy };
-    for (let y = 0; y < gh; y++) {
-      for (let x = 0; x < gw; x++) {
-        if (!opts.exploredAt(x, y)) continue;
-        const kind = opts.kindAt(x, y);
-        const room = opts.roomAt(x, y);
-        let color = '#3a3028'; // dirt / generic explored
-        // TileKind: Rock=0 Earth=1 Gold=2 Dirt=3 Claimed=4 Heart=5 Wall=6 Lava=7 Water=8 BridgeWood=9 BridgeStone=10
-        if (kind === 0) color = '#1a1820';
-        else if (kind === 1) color = '#4a3828';
-        else if (kind === 2) color = '#c0a020';
-        else if (kind === 3) color = '#5a4838';
-        else if (kind === 4) color = '#7a6848';
-        else if (kind === 5) color = '#e04020';
-        else if (kind === 6) color = '#686060';
-        else if (kind === 7) color = '#e05010';
-        else if (kind === 8) color = '#2060a0';
-        else if (kind === 9 || kind === 10) color = '#8a7050';
-        else if (kind === 11) color = '#40e0c0'; // Gem
-        else if (kind === 12) color = '#d0dcff'; // Hero Gate
-        if (kind === 4 && room === 8) color = '#a07840'; // Workshop
-        if (kind === 4 && room === 7) color = '#607080'; // Guard
-        if (kind === 4 && room === 9) color = '#506070'; // Prison
-        if (kind === 4 && room === 10) color = '#a04050'; // Torture
-        if (kind === 4 && room === 11) color = '#406850'; // Graveyard
-        if (kind === 4 && room === 12) color = '#c0a040'; // Temple
-        if (kind === 4 && room === 13) color = '#a04030'; // Combat Pit
-        if (kind === 4 && room === 14) color = '#c060a0'; // Wagerden
-        if (room === 6) color = kind === 4 ? '#c080ff' : '#4a2080'; // Portal
-        ctx.fillStyle = color;
-        ctx.fillRect(ox + x * cell, oy + y * cell, Math.max(1, cell), Math.max(1, cell));
+
+    let terrain = opts.terrain !== false;
+    if (!this.mapBase) {
+      this.mapBase = document.createElement('canvas');
+      this.mapBase.width = W;
+      this.mapBase.height = H;
+      terrain = true;
+    }
+    if (terrain) {
+      const b = this.mapBase.getContext('2d');
+      if (b) {
+        b.fillStyle = '#07060a';
+        b.fillRect(0, 0, W, H);
+        for (let y = 0; y < gh; y++) {
+          for (let x = 0; x < gw; x++) {
+            const kind = opts.kindAt(x, y);
+            const explored = opts.exploredAt(x, y);
+            const solid = kind === 0 || kind === 1 || kind === 2 || kind === 11 || kind === 6;
+            if (!explored && !solid) continue;
+            let col: string;
+            if (kind === 0) col = '#23232e';
+            else if (kind === 1) col = opts.fortifiedAt?.(x, y) ? '#6a4436' : '#33221c';
+            else if (kind === 6) col = '#6a4436';
+            else if (kind === 2) col = '#c89a2e';
+            else if (kind === 11) col = '#4a86d8';
+            else if (kind === 3) col = '#5a4638';
+            else if (kind === 4) col = MINIMAP_ROOM_COLORS[opts.roomAt?.(x, y) ?? 0] ?? '#8a7a68';
+            else if (kind === 5) col = '#ff3838';
+            else if (kind === 7) col = '#e2521c';
+            else if (kind === 8) col = '#2c6a86';
+            else if (kind === 9 || kind === 10) col = '#9a7a50';
+            else if (kind === 12) col = '#e8e8ff';
+            else col = '#33221c';
+            b.fillStyle = col;
+            b.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+            const mark = opts.markAt?.(x, y) ?? 0;
+            if (mark) {
+              b.fillStyle = mark === 1 ? 'rgba(255,150,40,0.85)' : mark === 2 ? 'rgba(90,160,255,0.85)' : 'rgba(170,190,220,0.7)';
+              b.fillRect(ox + x * cell + 1, oy + y * cell + 1, Math.max(1, cell - 2), Math.max(1, cell - 2));
+            }
+          }
+        }
       }
     }
-    // DK2 map shadow — the buried Portal reads even through fog
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const px = opts.portalX + dx;
-        const py = opts.portalY + dy;
-        if (px < 0 || py < 0 || px >= gw || py >= gh) continue;
-        const claimed = opts.claimedPortalAt?.(px, py);
-        ctx.fillStyle = claimed ? '#c080ff' : '#2a1048';
-        ctx.fillRect(ox + px * cell, oy + py * cell, Math.max(1, cell), Math.max(1, cell));
-      }
-    }
-    // Heart marker (pulsing ring)
-    const hx = ox + (opts.heartX + 0.5) * cell;
-    const hy = oy + (opts.heartY + 0.5) * cell;
-    ctx.strokeStyle = '#ff6040';
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(this.mapBase, 0, 0);
+
+    const cx = (x: number) => ox + (x + 0.5) * cell;
+    const cy = (y: number) => oy + (y + 0.5) * cell;
+    const pulse = 0.5 + 0.5 * Math.sin(this.clock * 5);
+
+    // Heart
     ctx.lineWidth = 2;
+    ctx.strokeStyle = opts.heartAlarm ? `rgba(255,${Math.round(80 + 140 * pulse)},80,1)` : '#ffd0a0';
     ctx.beginPath();
-    ctx.arc(hx, hy, Math.max(3, cell * 1.1), 0, Math.PI * 2);
+    ctx.arc(cx(opts.heartX), cy(opts.heartY), cell * (opts.heartAlarm ? 1.6 + pulse : 1.4), 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#ff3020';
-    ctx.beginPath();
-    ctx.arc(hx, hy, Math.max(1.5, cell * 0.45), 0, Math.PI * 2);
-    ctx.fill();
-    if (opts.portalX > 0 || opts.portalY > 0) {
-      const px = ox + (opts.portalX + 0.5) * cell;
-      const py = oy + (opts.portalY + 0.5) * cell;
-      ctx.strokeStyle = '#a060ff';
+    // Portal
+    if (opts.portalX || opts.portalY) {
+      ctx.strokeStyle = '#c090ff';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(px, py, Math.max(2.5, cell * 1.35), 0, Math.PI * 2);
+      ctx.arc(cx(opts.portalX), cy(opts.portalY), cell * 1.5, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if ((opts.gateX ?? 0) > 0 || (opts.gateY ?? 0) > 0) {
-      const gx = ox + ((opts.gateX ?? 0) + 0.5) * cell;
-      const gy = oy + ((opts.gateY ?? 0) + 0.5) * cell;
-      ctx.strokeStyle = '#d0dcff';
+    // Hero Gate
+    if (opts.gateX !== undefined && opts.gateY !== undefined && opts.exploredAt(opts.gateX, opts.gateY)) {
+      ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(gx - cell * 0.7, gy - cell * 0.7, cell * 1.4, cell * 1.4);
+      const s = cell * 2.4;
+      ctx.strokeRect(cx(opts.gateX) - s / 2, cy(opts.gateY) - s / 2, s, s);
+    }
+    // Creatures
+    for (const d of opts.dots ?? []) {
+      const r = d.type === 'hero' ? cell * 0.75 : d.type === 'selected' ? cell * 0.7 : cell * 0.55;
+      ctx.fillStyle =
+        d.type === 'hero' ? '#ff4a4a' : d.type === 'worker' ? '#ffe9a8' : d.type === 'prisoner' ? '#9aa4b4' : d.type === 'selected' ? '#ffffff' : '#7dff8a';
+      ctx.beginPath();
+      ctx.arc(cx(d.x), cy(d.y), Math.max(1.6, r), 0, Math.PI * 2);
+      ctx.fill();
+      if (d.type === 'hero') {
+        ctx.strokeStyle = `rgba(255,90,90,${0.35 + 0.5 * pulse})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx(d.x), cy(d.y), r + 2 + pulse * 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // Camera footprint
+    const v = opts.view;
+    if (v && v.length >= 3) {
+      ctx.strokeStyle = 'rgba(255,236,190,0.9)';
+      ctx.fillStyle = 'rgba(255,236,190,0.07)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      v.forEach((p, i) => {
+        const px = ox + p.x * cell;
+        const py = oy + p.y * cell;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
     }
   }
 
-  showOverlay(title: string, msg: string, btn = 'Continue', secondaryBtn?: string): void {
+  /* ------------------------------------------------------------- overlay */
+
+  showOverlay(title: string, msg: string, btn = 'Continue', secondaryBtn?: string, extra?: OverlayExtra): void {
+    const was = this.isModalOpen();
     this.overlayTitle.textContent = title;
     this.overlayMsg.textContent = msg;
-    document.getElementById('overlay-btn')!.textContent = btn;
-    const sec = document.getElementById('overlay-btn-secondary');
+    const primary = byId('overlay-btn');
+    if (primary) primary.textContent = btn;
+    const sec = byId('overlay-btn-secondary');
     if (sec) {
       if (secondaryBtn) {
         sec.textContent = secondaryBtn;
@@ -622,198 +1501,27 @@ export class HUD {
         sec.classList.add('hidden');
       }
     }
+    if (this.overlayExtra) {
+      let html = '';
+      if (extra?.bullets?.length) {
+        html += '<ul class="overlay-bullets">' + extra.bullets.map((b) => `<li>${esc(b)}</li>`).join('') + '</ul>';
+      }
+      if (extra?.stats?.length) {
+        html +=
+          '<div class="overlay-stats">' +
+          extra.stats.map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('') +
+          '</div>';
+      }
+      this.overlayExtra.innerHTML = html;
+    }
+    this.overlay.dataset.tone = extra?.tone ?? '';
     this.overlay.classList.remove('hidden');
+    if (!was) this.onModalChange?.(true);
   }
 
   hideOverlay(): void {
+    if (this.overlay.classList.contains('hidden')) return;
     this.overlay.classList.add('hidden');
+    if (!this.isModalOpen()) this.onModalChange?.(false);
   }
 }
-
-export const MENTOR_LINES = {
-  start: "A Portal sleeps in the rock. Dig to it. Claim it. Then the hungry things will come.",
-  portalCannotBuild: "Portals cannot be built. Dig to the gateway buried in the earth and claim it.",
-  portalCannotSell: "The Portal cannot be sold or destroyed. It is a wound in the world, not a floor tile.",
-  gateCannotSell: "The Hero Gate is not yours to sell. Meet them in front of it.",
-  heroGate: "Heroes pour through the Hero Gate. It is the mouth of every raid.",
-  cleft: "This is the Cleft. The Hero Gate stands east of the Heart. The north is shut.",
-  stair: "This is the Stair. The Hero Gate stands south of the Heart. The north is shut.",
-  waveShape: "They come in %p.",
-  flank: "A flanker peels off the Hero Gate. They are not in the formation.",
-  portalClaimed: "The Portal is yours. Beds and chickens decide who crosses. No Lair, and the veil stays shut.",
-  portalSack: "Back through the veil. Wasteful — but the Portal does not argue.",
-  needLair: "They will not come without a bed. Raise a Lair.",
-  biggerLair: "Your creatures need a bigger Lair. The Portal waits.",
-  resume: "Welcome back, Keeper. Your dungeon endures — dig on.",
-  newGame: "A fresh Underkeep. The old one is dust.",
-  firstGold: "Ah, glittering greed. Stockpile it — Scrabblers don't dig for free forever.",
-  firstRoom: "A room! How civilized. Your minions prefer beds to sleeping in the mud.",
-  needGold: "The Treasury is too light. You need %g gold.",
-  cannotDig: "That rock laughs at your marks. Earth, gold, and gem seams only.",
-  cannotClaim: "Only freshly dug dirt can be claimed.",
-  cannotFortify: "Fortify soft earth beside your land — never gold, never rock.",
-  cannotRoom: "Rooms sit on claimed flagstones that are still empty.",
-  marksFirst: "Your marks come first. Scrabblers drop chores and go to the tagged earth.",
-  digTaggedOnly: "Scrabblers chip only what you tag. Mark a path of earth if the block is buried.",
-  portal: "The Portal hums. Hungry things beyond the veil hear its song.",
-  skitterwing: "A Skitterwing flutters in. Fragile, but it sees what you cannot.",
-  rattlekin: "Rattlekin arrive — bony enthusiasm and questionable hygiene.",
-  emberling: "An Emberling. Do try not to burn down your own treasury.",
-  gravemage: "A Gravemage darkens the Portal. Point them at the Library — research feeds your spells.",
-  forgebrute: "A Forgebrute shoulders into the Workshop. The anvil is theirs — doors, sentries, and, once the Library tempers the ore, spike plates.",
-  ironhide: "An Ironhide fills the Portal. Slow, hungry, and almost impossible to walk past. Heroes will hit the wall first.",
-  forgeWork: "The Forgebrute has the bench. Scrabblers can keep digging.",
-  tempered: "Research rank 2. The Forgebrute can hammer spike plates.",
-  scholarship: "Research rank 3 — Dread Scholarship. Every mana spell costs a fifth less.",
-  researchCapped: "The Library has nothing left to teach. Rank 4 holds.",
-  graveRite: "Research rank 4 — Grave Rite. A Nightleech standing in the Graveyard drinks their wounds shut.",
-  ironhideStomp: "The Ironhide plants a foot. That hero is not going anywhere for a moment.",
-  researchHeal: "Library research unlocks Heal! Mend your bruised nightmares.",
-  researchDone: "Research rank %r complete. Spells grow sharper in the dark.",
-  levelUp: "Training pays off — a minion levels up!",
-  heroes: "Heroes at the gate! How quaint. Show them the meaning of Underkeep.",
-  worker: "Another Scrabbler clawed into being. Point it at dirt and watch miracles.",
-  heartHurt: "Your Heart bleeds! Protect it, or this story ends poorly.",
-  win: "The heroes fall. The dark endures. For now.",
-  lose: "The Heart is silent. The Underkeep… underwhelms.",
-  slap: "A firm slap. Back to work!",
-  slapAlt: "A firm slap. Morale through violence — classic.",
-  speed: "Haste, my little nightmares. The clock is cruel.",
-  lightning: "Heaven's temper, redirected. Delightful.",
-  heal: "Green fire stitches flesh. The Library earns its keep.",
-  claim: "Claimed land feeds your mana. Ambition has a wattage.",
-  lairBuilt: "A Lair. Beds for the weary and the wounded. Capacity equals tiles.",
-  lairUse: "Minions claim their bedrolls. Tired claws seek the Lair.",
-  bedClaim: "A minion claims a Lair bed.",
-  lairResting: "A minion is resting in the Lair…",
-  lairFull: "Every bed is taken. Expand the Lair or expect cranky minions.",
-  hatcheryBuilt: "A Hatchery. Nest-food grows while you scheme — hungry mouths will come.",
-  hatcheryUse: "Feast! The Hatchery soothes rumbling guts. Work resumes after.",
-  feasting: "Feasting at the Hatchery.",
-  hatcheryHungry: "The nests are bare. Wait for more Hatchery food… or build more nests.",
-  pickUp: "Into the Hand. Drop them where the work is — or slap sense into them.",
-  drop: "Back on their feet. Back to the dirt.",
-  moodLow: "A minion's mood is crumbling. Beds, food, and space — or they may leave.",
-  sluggishDig: "Sluggish claws… mood is dragging the dig.",
-  leaveThreat: "A minion threatens to leave the Underkeep…",
-  doorBuilt: "A wooden door bars the corridor. Your own will shoulder it. It shuts behind them.",
-  doorOpen: "Latched open. Heroes will stroll through. Close it if you want the wood to matter.",
-  doorSwing: "A minion shoulders the door. It will shut once the tile is empty.",
-  doorClosed: "Door sealed. Heroes bounce. Creatures can pry it open.",
-  sentryBuilt: "Sentry trap armed. Heroes who tread here learn about arrows.",
-  sentryFire: "Twang! The Sentry greets a hero with sharp hospitality.",
-  guardBuilt: "Guard Room raised. Fighters will hold the line when idle.",
-  rallyPlanted: "Rally flag planted! Call to arms — minions hold this tile.",
-  rallyCleared: "Rally flag struck. Back to ordinary scheming.",
-  groupSelect: "Squad marked. Shift-click or drag-box to gather more — then click a tile to attack-move.",
-  attackMove: "Attack-move! Selected fighters advance and engage.",
-  attackHero: "Hunt them down! Fighters surge toward the heroes.",
-  fog: "Beyond the torchlight — unexplored dark. Dig and claim to push the fog back.",
-  autoFortify: "Mark earth with Fortify if you want the walls reinforced. Scrabblers will not brick them on their own.",
-  autoClaim: "Scrabblers claim freshly dug earth on their own. Gold borders mean the land is yours.",
-  lava: "Lava! It cooks the careless. Emberlings laugh; Scrabblers refuse the path — build a bridge.",
-  bridgeWood: "Wooden planks over the fire. Crude, fragrant, and gloriously flammable.",
-  bridgeStone: "Stone bridge — heavier gold, steadier nerves. The lava still sulks beneath.",
-  possess: "Possession! Ride a minion's senses. WASD to steer, Esc to return to the Keeper throne.",
-  possessArm: "Choose a vessel. Click any living minion to Possess them.",
-  possessEnd: "Back in the Keeper's seat. The vessel blinks, confused but intact.",
-  payday: "Payday! %g gold leaves the Treasury — wages keep moods from mutiny.",
-  paydayFail: "Payday short %g gold (owed %d). Moods crash. Mint gold or expect desertions.",
-  paydaySulk: "The purse was short. They will not train, pray, or gamble until the next wage.",
-  paydayWalkout: "%n walked out. A second empty purse, and they were done.",
-  heroesSoon: "Footsteps in the dark… heroes approach. Mark walls, set traps, rally fighters.",
-  heroesImminent: "Steel at the gate! Heroes arrive any moment.",
-  heroEngage: "Heroes clash with your minions — doors and traps earn their keep.",
-  heroDown: "A hero falls. The Underkeep drinks deep.",
-  workshopBuilt: "Workshop raised! A Forgebrute will claim the bench. Until then, Scrabblers craft door and Sentry kits — or pay less gold.",
-  craftKit: "Workshop finished a %k kit. Place it free from Build.",
-  craftBusy: "Scrabblers hammer in the Workshop. Kits will stack for doors and traps.",
-  missionBrief: "Mission: Survive %w hero waves — or amass %g gold in the Treasury. Protect the Heart.",
-  waveCleared: "Wave %n cleared! Steel will return — prepare for wave %next of %w.",
-  winWaves: "All hero waves broken. The Underkeep endures!",
-  winGold: "Treasury overflows! Gold wins the day — heroes be damned.",
-  workerSpawn: "Scrabbler forged for %g gold. Next costs %n. Point it at dirt!",
-  prisonBuilt: "Prison raised! Knocked-out heroes can be dragged in — or drop them yourself.",
-  tortureBuilt: "Torture Chamber humming. A Thornwitch in the room converts prisoners faster.",
-  graveyardBuilt: "Graveyard consecrated. Starved captives rise as Bonewretches. Six tiles, and hero corpses rise as Nightleeches.",
-  templeBuilt: "Temple raised. Its stones raise your mana ceiling, and prayer wards the Heart.",
-  templeWard: "The Temple drinks the blow. Prayer soaks part of every strike on the Heart.",
-  ransomPaid: "The captive's purse is empty. %g gold, and not a coin more. Torture them if you want a minion.",
-  confess: "The captive breaks. The next raid waits %s seconds longer.",
-  ransomFull: "The Treasury cannot hold the ransom. Spend gold, or the captive keeps it.",
-  heroKnocked: "Hero knocked out! Drag them to Prison before they fade.",
-  prisonerHeld: "Captive secured in the Prison. Starve them… or convert them.",
-  converting: "Conversion underway — the hero's will cracks.",
-  converted: "A Thornwitch joins your roster. Loyalty tastes like iron.",
-  boneRaised: "A Bonewretch claws up from the Graveyard. Fearless bones.",
-  nightleech: "A Nightleech drinks its way out of a hero's grave. No wage. It wants blood.",
-  witchTorment: "The Thornwitch has the chamber. Conversion will not be gentle.",
-  pitSpar: "Two minions share the pit. The blows come faster.",
-  pitBlood: "Bloodied. The pit's latest lesson rides in their next strikes.",
-  starvedBones: "The prisoner starved — bones claim them for the dark.",
-  roomSizeBonus: "Room size %n · +%p% efficiency",
-  combatPitBuilt: "Combat Pit ready. Veterans past training level 4 fight for glory here.",
-  praying: "A minion kneels in the Temple. Mood climbs with the incense.",
-  prayerBuff: "Prayer buff granted — claws steadier, spirits higher.",
-  talismanGift: "A talisman forms in the Temple haze. Keep them close.",
-  combatLevelUp: "%n rises to Combat Pit level %l!",
-  fleeLair: "Wounded minions flee toward the Lair!",
-  dragWounded: "Scrabblers drag the wounded home to their beds.",
-  allyKnocked: "A minion collapses! Scrabblers can haul them to a Lair bed.",
-  sellRoom: "Sold for %g gold. The flagstones remember nothing.",
-  cannotSell: "Nothing to sell — rooms and doors only, never the Heart.",
-  workerRefund: "The Heart reclaims a Scrabbler. %g gold returns to the vault.",
-  slapWork: "A sting of purpose. The Scrabbler digs harder.",
-  slapWitch: "The Thornwitch smiles. Pain is a language she speaks.",
-  slapAnger: "That minion did not enjoy the Hand. Mood sours.",
-  sightArm: "Sight of Evil armed — click the dark to peel the fog.",
-  sightCast: "The veil lifts. What was hidden now belongs to you.",
-  callToArms: "Call to Arms! Fighters muster to the banner.",
-  gemSeam: "A gem seam! It never runs dry — haul until the vault groans.",
-  treasuryFull: "The vault is full. Build more Treasury, or gold stays in their claws.",
-  trainGold: "Training costs gold. Empty coffers mean idle claws.",
-  portalFull: "The Portal is crowded. Sack a minion, or find another gateway.",
-  casinoBuilt: "Wagerden opens. Idle minions will gamble their moods into shape.",
-  gambling: "Dice clatter in the Wagerden. Fortune is a cheap friend.",
-  wagerDry: "The tables are dry. No stake, no dice. Fill the Treasury.",
-  wagerFull: "The Treasury cannot hold a win. Spend gold, or the Wagerden stays shut.",
-  heartDefend: "Scrabblers defend the Heart! Even workers have teeth when home burns.",
-  caveInArm: "Cave-In armed. Click earth, a gold seam, or a fortified wall. It crushes friend and foe — and buries the seam.",
-  caveIn: "The ceiling answers. Heroes learn what 'unsupported' means.",
-  caveInFriendly: "Cave-In lands — and some of yours were standing under it. Aim better, Keeper.",
-  caveInEmpty: "Stone crashes down on empty floor. Dramatic. Wasteful. Still satisfying.",
-  caveInGold: "The seam collapses! A handful of gold spills free. The rest is buried forever.",
-  spikeBuilt: "Spike plate set. Heroes can cross it — once, painfully, and then again.",
-  spikeFire: "Spikes bite. They'll reset. Heroes rarely do.",
-  summon: "The Ashreaver answers. Horns, hunger, and a fear that slows the righteous.",
-  summonLocked: "The Ashreaver will not come. Research in the Library, or raise a Temple, then call again.",
-  summonWaiting: "The Ashreaver still licks its wounds. Give it a moment.",
-  summonBusy: "One Ashreaver is already loose. That is plenty.",
-  championWave: "Wave 3 — Sir Brightbane leads the charge. He is not here to negotiate.",
-  championDown: "Sir Brightbane falls. The bounty is obscene. Drink it in.",
-  rivalAnger: "Your minions recognize their hero-kin. They are furious — and they hit harder for it.",
-  fearAura: "The Ashreaver's presence drags heroes' feet. Press them.",
-  bounty: "A hero's purse is yours. +%g gold.",
-  revealArm: "Sight armed. Click the dark — fog peels back in a wide ring. Rock does not.",
-  reveal: "The veil thins. Gold and corridors you had not earned yet are suddenly obvious.",
-  revealEmpty: "Nothing new in that ring. The dark there is already yours.",
-  muster: "Muster! Forks drop, beds empty, and your minions surge toward the intruders.",
-  musterNone: "Muster finds no one standing. Build a Portal, or wake the ones you have.",
-  wardShatter: "Brightbane's ward shatters. Now he can bleed.",
-  enrage: "Sir Brightbane enrages! He is faster, crueler, and done with mercy.",
-  paused: "Time holds. Look around, place your marks — the dungeon waits.",
-  speedUp: "The clock leans forward. Diggers, wages, and heroes all hurry.",
-  doorBash: "Heroes are pounding a door. Wood remembers every blow.",
-  doorSplinter: "The door splinters. One more push and the corridor is theirs.",
-  doorBroken: "The door gives way. They are inside.",
-  doorBrace: "Iron bands on the timber. That door will outlast their shoulders.",
-  braceMax: "That door is already bound in iron. Spend the gold elsewhere.",
-  findGold: "A purse in the spoil. Someone died rich and careless.",
-  findMana: "A shard of old mana in the dirt. The dungeon remembers its makers.",
-  findBlade: "An old blade in the rubble. Your fighter takes it — and keeps it.",
-  streak2: "Two heroes down in a breath. The dark is feasting.",
-  streak3: "A slaughter. The Treasury sings.",
-  lootStart: "An archer is in the Treasury. Light fingers. They mean to leave with your gold.",
-  lootEscape: "A hero slips out with the purse. The breach was the exit.",
-  lootRecover: "The purse tears. The gold rolls home.",
-};

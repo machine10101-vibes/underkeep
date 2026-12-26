@@ -15,7 +15,13 @@ export type SoundId =
   | 'summon'
   | 'trap'
   | 'win'
-  | 'lose';
+  | 'lose'
+  | 'click'
+  | 'build'
+  | 'deny'
+  | 'order'
+  | 'mark'
+  | 'alert';
 
 /**
  * Procedural keeper SFX — no asset files. Unlocks on the first gesture
@@ -81,7 +87,7 @@ export class KeeperAudio {
     if (!ctx || !this.master || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     const gap =
-      id === 'dig' ? 0.07 : id === 'hit' ? 0.04 : id === 'gold' ? 0.18 : id === 'heart' ? 0.45 : id === 'trap' ? 0.1 : 0;
+      id === 'dig' ? 0.07 : id === 'hit' ? 0.04 : id === 'gold' ? 0.18 : id === 'heart' ? 0.45 : id === 'trap' ? 0.1 : id === 'mark' ? 0.05 : id === 'deny' ? 0.25 : id === 'build' ? 0.06 : id === 'alert' ? 1.2 : 0;
     const prev = this.last.get(id) ?? -999;
     if (gap && now - prev < gap) return;
     this.last.set(id, now);
@@ -195,6 +201,29 @@ export class KeeperAudio {
       case 'lose':
         this.tone(392, t, 0.25, 'sine', 0.09, 196);
         this.tone(247, t + 0.2, 0.4, 'triangle', 0.07, 90);
+        break;
+      case 'click':
+        this.tone(660, t, 0.035, 'triangle', 0.05, 520);
+        break;
+      case 'mark':
+        this.tone(420, t, 0.04, 'triangle', 0.045, 560);
+        break;
+      case 'build':
+        this.burst(t, 0.05, 0.16, 520);
+        this.tone(196, t, 0.09, 'triangle', 0.09, 147);
+        this.tone(392, t + 0.05, 0.1, 'sine', 0.05);
+        break;
+      case 'deny':
+        this.tone(150, t, 0.09, 'square', 0.05, 110);
+        this.tone(120, t + 0.08, 0.11, 'square', 0.04, 90);
+        break;
+      case 'order':
+        this.tone(440, t, 0.06, 'triangle', 0.07);
+        this.tone(587, t + 0.05, 0.09, 'triangle', 0.06);
+        break;
+      case 'alert':
+        this.tone(740, t, 0.1, 'sine', 0.07);
+        this.tone(554, t + 0.12, 0.16, 'sine', 0.06);
         break;
       default:
         break;

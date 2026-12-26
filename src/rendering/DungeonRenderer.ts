@@ -183,6 +183,10 @@ export class DungeonRenderer {
 
   private markMesh: THREE.InstancedMesh;
   private markMat: THREE.MeshBasicMaterial;
+  private previewMesh!: THREE.InstancedMesh;
+  private previewMat!: THREE.MeshBasicMaterial;
+  private rangeRing!: THREE.Mesh;
+  private pings: Array<{ mesh: THREE.Mesh; t: number; life: number; size: number }> = [];
   private cursor: THREE.Mesh;
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
@@ -475,6 +479,64 @@ export class DungeonRenderer {
     this.keeperHand.visible = false;
     this.scene.add(this.selectRing, this.keeperHand, this.goldHoard);
 
+    // --- placement preview (rooms being dragged out)
+    const pgeo = new THREE.PlaneGeometry(TILE_SIZE * 0.94, TILE_SIZE * 0.94);
+    pgeo.rotateX(-Math.PI / 2);
+    this.previewMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.previewMesh = new THREE.InstancedMesh(pgeo, this.previewMat, 400);
+    this.previewMesh.count = 0;
+    this.previewMesh.frustumCulled = false;
+    this.previewMesh.renderOrder = 5;
+    this.scene.add(this.previewMesh);
+
+    // --- spell / trap range ring
+    const rgeo = new THREE.RingGeometry(0.965, 1, 72);
+    rgeo.rotateX(-Math.PI / 2);
+    this.rangeRing = new THREE.Mesh(
+      rgeo,
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.rangeRing.renderOrder = 5;
+    this.rangeRing.visible = false;
+    this.scene.add(this.rangeRing);
+
+    // --- order pings (expanding rings where the keeper clicked)
+    const ringGeo = new THREE.RingGeometry(0.78, 1, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          depthTest: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      mesh.renderOrder = 5;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.pings.push({ mesh, t: 0, life: 0, size: 1 });
+    }
+
     this.fx = new FxSystem(this.quality !== 'high');
     this.scene.add(this.fx.group);
 
@@ -530,6 +592,20 @@ export class DungeonRenderer {
     else if (this.quality === 'medium') this.quality = 'low';
     else return;
     console.warn('[underkeep] frame time high — graphics quality →', this.quality);
+    try {
+      this.buildComposer();
+    } catch (err) {
+      console.warn('[underkeep] composer rebuild failed', err);
+      this.quality = 'low';
+    }
+    this.applyQuality();
+  }
+
+  /** The player picked a graphics tier — hold it; no more automatic drops. */
+  setQuality(q: Quality): void {
+    this.qualityLocked = true;
+    if (q === this.quality) return;
+    this.quality = q;
     try {
       this.buildComposer();
     } catch (err) {
@@ -860,6 +936,63 @@ export class DungeonRenderer {
     (this.cursor.material as THREE.MeshBasicMaterial).color.setHex(color).multiplyScalar(1.6);
     this.handLight.position.set(wx, Math.max(h, 0) + 1.6, wz);
     this.handLight.intensity = 7;
+  }
+
+  /** Ghost tiles for a room being dragged out: green will be built, red will not. */
+  setPreview(cells: Array<{ x: number; y: number; ok: boolean }> | null): void {
+    const mesh = this.previewMesh;
+    if (!cells || !cells.length || !this.grid) {
+      if (mesh.count !== 0) mesh.count = 0;
+      return;
+    }
+    const d = this.dummy;
+    d.rotation.set(0, 0, 0);
+    d.scale.set(1, 1, 1);
+    const cap = mesh.instanceMatrix.count;
+    let i = 0;
+    for (const c of cells) {
+      if (i >= cap) break;
+      if (!this.grid.inBounds(c.x, c.y)) continue;
+      const w = this.grid.tileToWorld(c.x, c.y);
+      const h = this.heights[this.grid.idx(c.x, c.y)] || 0;
+      d.position.set(w.x, h + 0.1, w.z);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      if (c.ok) this.tmpColor.setRGB(0.35, 1.5, 0.5);
+      else this.tmpColor.setRGB(1.6, 0.22, 0.16);
+      mesh.setColorAt(i, this.tmpColor);
+      i++;
+    }
+    mesh.count = i;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Flat ring on the ground showing how far a spell or trap reaches. */
+  setRangeRing(wx: number, wz: number, radius: number, color: number, visible: boolean): void {
+    this.rangeRing.visible = visible;
+    if (!visible) return;
+    this.rangeRing.position.set(wx, 0.16, wz);
+    this.rangeRing.scale.set(radius, 1, radius);
+    (this.rangeRing.material as THREE.MeshBasicMaterial).color.setHex(color).multiplyScalar(1.5);
+  }
+
+  /** Expanding ring where an order landed. */
+  spawnPing(wx: number, wz: number, color: number, size = 1.5): void {
+    let slot = this.pings.find((p) => !p.mesh.visible);
+    if (!slot) slot = this.pings.reduce((a, b) => (a.t / a.life > b.t / b.life ? a : b));
+    let h = 0;
+    if (this.grid) {
+      const tp = this.grid.worldToTile(wx, wz);
+      if (this.grid.inBounds(tp.x, tp.y)) h = Math.max(0, this.heights[this.grid.idx(tp.x, tp.y)] || 0);
+    }
+    slot.t = 0;
+    slot.life = 0.6;
+    slot.size = size;
+    slot.mesh.visible = true;
+    slot.mesh.position.set(wx, h + 0.14, wz);
+    slot.mesh.scale.set(0.2, 1, 0.2);
+    (slot.mesh.material as THREE.MeshBasicMaterial).color.setHex(color).multiplyScalar(1.6);
   }
 
   setSelectRing(wx: number, wz: number, visible: boolean): void {
@@ -1338,6 +1471,24 @@ export class DungeonRenderer {
       (this.heartWardRing.material as THREE.MeshBasicMaterial).opacity = 0.5 + Math.sin(time * 3.2) * 0.3;
     }
     if (this.selectRing.visible) this.selectRing.rotation.z = time * 1.2;
+    if (this.previewMesh.count > 0) this.previewMat.opacity = 0.36 + 0.1 * Math.sin(time * 6);
+    if (this.rangeRing.visible) {
+      (this.rangeRing.material as THREE.MeshBasicMaterial).opacity = 0.6 + 0.25 * Math.sin(time * 4);
+      this.rangeRing.rotation.y = time * 0.25;
+    }
+    for (const p of this.pings) {
+      if (!p.mesh.visible) continue;
+      p.t += dt;
+      const k = p.t / p.life;
+      if (k >= 1) {
+        p.mesh.visible = false;
+        continue;
+      }
+      const e = 1 - (1 - k) * (1 - k);
+      const sc = 0.2 + e * p.size;
+      p.mesh.scale.set(sc, 1, sc);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.95;
+    }
 
     this.lavaMat.uniforms.uTime.value = time;
     this.portalMat.uniforms.uTime.value = time;

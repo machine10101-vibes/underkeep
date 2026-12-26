@@ -4,6 +4,8 @@ import { Creature } from '../entities/Creature';
 import { DungeonRenderer } from '../rendering/DungeonRenderer';
 import { combatHitColor } from '../rendering/creatureMotion';
 import { HUD, MENTOR_LINES } from '../ui/HUD';
+import type { CameraAction, HoverInfo, InspectorAction, MinimapDot, SpellState } from '../ui/HUD';
+import { BUILD_TOOLS, toolDef } from '../ui/catalog';
 import { ModelStudio } from '../ui/ModelStudio';
 import { Grid } from './Grid';
 import {
@@ -95,6 +97,71 @@ const DOOR_HP = 100;
 const DOOR_BRACE_COST = 45;
 const DOOR_BRACE_HEAL = 90;
 const DOOR_HP_CAP = 220;
+
+/** Tool hotkeys. Guard is Shift+G and Spikes Shift+K — plain G and K belong to Cave-In and Torture. */
+const TOOL_KEYS: Record<string, ToolMode> = {
+  '1': 'select',
+  '2': 'dig',
+  '3': 'claim',
+  '4': 'fortify',
+  '5': 'treasury',
+  '6': 'lair',
+  '7': 'hatchery',
+  '8': 'training',
+  '9': 'library',
+  u: 'workshop',
+  j: 'prison',
+  k: 'torture',
+  h: 'graveyard',
+  m: 'temple',
+  c: 'combatPit',
+  o: 'door',
+  f: 'sentry',
+  y: 'rally',
+  x: 'sell',
+  b: 'bridgeWood',
+  n: 'bridgeStone',
+};
+
+/** Tools that lay room floor — these drag out a rectangle. */
+const ROOM_BY_TOOL: Partial<Record<ToolMode, RoomType>> = {
+  treasury: RoomType.Treasury,
+  lair: RoomType.Lair,
+  hatchery: RoomType.Hatchery,
+  training: RoomType.Training,
+  library: RoomType.Library,
+  guard: RoomType.Guard,
+  workshop: RoomType.Workshop,
+  prison: RoomType.Prison,
+  torture: RoomType.Torture,
+  graveyard: RoomType.Graveyard,
+  temple: RoomType.Temple,
+  combatPit: RoomType.CombatPit,
+  casino: RoomType.Casino,
+};
+
+const ROOM_NAMES = ['', 'Treasury', 'Lair', 'Hatchery', 'Training Room', 'Library', 'Portal', 'Guard Room', 'Workshop', 'Prison', 'Torture Chamber', 'Graveyard', 'Temple', 'Combat Pit', 'Wagerden'];
+const ROOM_ICONS = ['', 'treasury', 'lair', 'hatchery', 'training', 'library', 'portal', 'guard', 'workshop', 'prison', 'torture', 'graveyard', 'temple', 'combatPit', 'casino'];
+const ROOM_TOOL_IDS: Array<ToolMode | null> = [null, 'treasury', 'lair', 'hatchery', 'training', 'library', null, 'guard', 'workshop', 'prison', 'torture', 'graveyard', 'temple', 'combatPit', 'casino'];
+
+const KIND_NAMES: Record<string, string> = {
+  scrabbler: 'Scrabbler',
+  skitterwing: 'Skitterwing',
+  rattlekin: 'Rattlekin',
+  emberling: 'Emberling',
+  gravemage: 'Gravemage',
+  thornwitch: 'Thornwitch',
+  bonewretch: 'Bonewretch',
+  nightleech: 'Nightleech',
+  forgebrute: 'Forgebrute',
+  ironhide: 'Ironhide',
+  hero_knight: 'Hero Knight',
+  hero_archer: 'Hero Archer',
+  ashreaver: 'Ashreaver',
+};
+
+/** How far from the map centre the camera may look, in world units. */
+const CAM_LIMIT_PAD = 2;
 
 function finiteSaveCount(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
@@ -237,21 +304,50 @@ export class Game {
   private graveRiteAcc = 0;
   private healUnlocked = false;
   private studio: ModelStudio | null = null;
+  /** A menu or briefing card is up — hold the clock without touching the chosen speed. */
+  private modalHold = false;
+  /** QA harnesses step the sim by hand and must not be held by the briefing card. */
+  private readonly qaRun = /[?&](smoke|audit|shot|pass)=/.test(location.search);
+  private lastPointer: { clientX: number; clientY: number } | null = null;
+  private hoverAcc = 0;
+  private uiAcc = 1;
+  private mapTerrainAcc = 1;
+  /** Where the camera is gliding to (minimap, alerts, focus keys). */
+  private camGoal: THREE.Vector3 | null = null;
+  private midPan: { x: number; y: number } | null = null;
+  /** Room being dragged out: first corner and the corner under the pointer. */
+  private placeStart: Vec2 | null = null;
+  private placeEnd: Vec2 | null = null;
+  /** Things the keeper clicked to read about: an invader, or a room / fixture tile. */
+  private inspectedHero: Creature | null = null;
+  private inspectedTile: Vec2 | null = null;
+  private cycleIdx = { workers: 0, minions: 0 };
+  private heartAlertAt = -99;
+  private vaultAlertAt = -99;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     // HUD first so New Game / sheets stay wired even if boot later fails
     this.hud = new HUD();
     this.marqueeEl = document.getElementById('select-marquee');
-    this.hud.onToolChange = (t) => {
-      this.tool = t;
-      if (t !== 'select') {
+    this.hud.onToolChange = (t) => this.setTool(t, false);
+    this.hud.onSpell = (s) => this.castSpell(s);
+    this.hud.onCamera = (a) => this.cameraAction(a);
+    this.hud.onInspectorAction = (a) => this.inspectorAction(a);
+    this.hud.onAlertClick = (x, y) => this.focusTile(x, y);
+    this.hud.onModalChange = (open) => {
+      this.modalHold = open && !this.qaRun;
+      if (open) {
+        this.keys.clear();
+        this.cancelPlacement();
         this.cancelBoxSelect();
       }
-      this.canvas.style.cursor = t === 'select' ? 'none' : 'crosshair';
-      if (t !== 'select') this.renderer.setKeeperHand(0, 0, false);
     };
-    this.hud.onSpell = (s) => this.castSpell(s);
+    this.hud.onQuality = (q) => {
+      try { this.renderer.setQuality(q); } catch (err) { console.warn('[underkeep] quality', err); }
+    };
+    this.hud.onCycle = (which) => this.cycleCreature(which);
+    this.hud.onRosterOpen = () => this.refreshRosterUi(true);
     this.hud.onOverlayContinue = () => {
       if (this.gameOver) {
         clearSave();
@@ -262,13 +358,17 @@ export class Game {
     this.hud.onInspectorClose = () => this.clearSelection();
     this.hud.onRosterSelect = (id) => this.focusCreatureById(id);
     this.hud.setMuted(this.audio.isMuted());
-    this.hud.onToggleMute = () => this.hud.setMuted(this.audio.toggleMute());
+    this.hud.onToggleMute = () => {
+      this.hud.setMuted(this.audio.toggleMute());
+      this.audio.play('click');
+    };
     this.hud.onSpeed = (s) => this.setSimSpeed(s);
     this.hud.onMinimap = (x, y) => this.focusMinimap(x, y);
     this.hud.setSpeed(1);
 
     this.grid = new Grid(40, 40);
     this.renderer = new DungeonRenderer(canvas);
+    this.hud.setQuality(this.renderer.quality);
     this.renderer.onContextLost = () => this.handleContextLost();
     this.renderer.onContextRestored = () => this.handleContextRestored();
     this.studio = new ModelStudio(canvas, this.renderer.renderer, this.renderer);
@@ -311,7 +411,16 @@ export class Game {
       paydayDue: this.paydayDueNow(),
       portalCount: this.attractedCount(),
       portalCap: this.portalCap(),
+      paydayEvery: PAYDAY_INTERVAL,
     });
+    try {
+      this.syncSpellHud();
+      this.syncSlowHud();
+      this.syncMissionHud();
+      this.updateMinimap(true);
+    } catch (err) {
+      console.warn('[underkeep] first HUD sync failed', err);
+    }
     this.markReady();
   }
 
@@ -414,6 +523,16 @@ export class Game {
     this.boxMoved = false;
     this.pendingPrimary = null;
     this.hideMarquee();
+    this.placeStart = null;
+    this.placeEnd = null;
+    this.inspectedHero = null;
+    this.inspectedTile = null;
+    this.camGoal = null;
+    this.midPan = null;
+    this.heartAlertAt = -99;
+    this.vaultAlertAt = -99;
+    this.rotPending = 0;
+    this.modalHold = false;
     this.heroWarn30 = false;
     this.heroWarn10 = false;
     this.heroEngageAnnounced = false;
@@ -523,10 +642,10 @@ export class Game {
     if (this.gameOver) {
       this.hud.showOverlay(
         this.won ? 'Victory' : 'Defeat',
-        (this.won ? MENTOR_LINES.win + ' The Underkeep stands.' : MENTOR_LINES.lose) +
-          ' ' +
-          this.sessionLine(),
-        'Try Again'
+        this.won ? MENTOR_LINES.win + ' The Underkeep stands.' : MENTOR_LINES.lose,
+        'Try Again',
+        undefined,
+        { tone: this.won ? 'win' : 'lose', stats: this.sessionStats() }
       );
     } else {
       this.hud.say(MENTOR_LINES.resume);
@@ -544,7 +663,7 @@ export class Game {
 
     const hw = this.grid.tileToWorld(this.grid.heartPos.x, this.grid.heartPos.y);
     this.camTarget.set(hw.x, 0, hw.z);
-    this.renderer.camera.position.set(hw.x + 6, 34, hw.z + 22);
+    this.renderer.camera.position.set(hw.x + 5, 28, hw.z + 19);
     this.renderer.camera.lookAt(this.camTarget);
 
     this.hud.say(MENTOR_LINES.start);
@@ -553,8 +672,18 @@ export class Game {
     if (showIntro) {
       this.hud.showOverlay(
         'Mission Briefing',
-        `You are the Keeper of the Underkeep. Dig to the Portal buried in the earth — creatures will not come until you claim it. Then raise Lair and Hatchery, and crush heroes. The Heart must not fall. Survive ${WIN_WAVES} waves — OR gather ${GOLD_WIN_THRESHOLD} gold.`,
-        'Begin'
+        'You are the Keeper of the Underkeep. The Heart beats at its centre, and it must not fall.',
+        'Begin',
+        undefined,
+        {
+          tone: 'brief',
+          bullets: [
+            'Tag earth with Dig and your Scrabblers will carve it out. Gold seams fill the vault.',
+            'A Portal sleeps in the rock. Dig to it and Claim it — nothing joins a keep without one.',
+            'Lay a Lair and a Hatchery so what arrives can sleep and eat. Then build what tempts stronger things.',
+            `Break ${WIN_WAVES} hero raids — or hoard ${GOLD_WIN_THRESHOLD} gold.`,
+          ],
+        }
       );
       this.hud.say(MENTOR_LINES.missionBrief.replace('%w', String(WIN_WAVES)).replace('%g', String(GOLD_WIN_THRESHOLD)));
     }
@@ -569,9 +698,10 @@ export class Game {
   private confirmNewGame(): void {
     this.hud.showOverlay(
       'New Game?',
-      'This clears your saved dungeon and starts fresh. Hard refresh will no longer restore the old map.',
+      'This clears your saved dungeon and digs a fresh one. The old keep cannot be brought back.',
       'Keep Playing',
-      'Erase & Restart'
+      'Erase & Restart',
+      { tone: 'warn' }
     );
     const prev = this.hud.onNewGame;
     const prevCont = this.hud.onOverlayContinue;
@@ -667,7 +797,7 @@ export class Game {
   }
 
   private saveNow(): void {
-    if (this.gameOver) return;
+    if (this.gameOver || this.saveHold) return;
     if (!this.isPlayableOrEnded()) return;
     writeSave(this.buildSave());
   }
@@ -930,120 +1060,19 @@ export class Game {
   }
 
   private bindInput(canvas: HTMLCanvasElement): void {
-    window.addEventListener('keydown', (e) => {
-      if (this.studio?.isOpen()) return;
-      this.keys.add(e.key.toLowerCase());
-      const key = e.key.toLowerCase();
-      if (e.shiftKey && !e.metaKey && !e.ctrlKey) {
-        if (key === 'h') {
-          e.preventDefault();
-          this.focusKeepPoint('heart');
-          return;
-        }
-        if (key === 'f') {
-          e.preventDefault();
-          this.focusKeepPoint('fight');
-          return;
-        }
-        if (key === 'o') {
-          e.preventDefault();
-          this.focusKeepPoint('portal');
-          return;
-        }
-      }
-      if (key === '0') {
-        e.preventDefault();
-        this.hud.sayNow(MENTOR_LINES.portalCannotBuild);
-        this.focusKeepPoint('portal');
-        return;
-      }
-      const map: Record<string, ToolMode> = {
-        '1': 'select',
-        '2': 'dig',
-        '3': 'claim',
-        '4': 'fortify',
-        '5': 'treasury',
-        '6': 'lair',
-        '7': 'hatchery',
-        '8': 'training',
-        '9': 'library',
-        g: 'guard',
-        u: 'workshop',
-        j: 'prison',
-        k: 'torture',
-        h: 'graveyard',
-        m: 'temple',
-        c: 'combatPit',
-        o: 'door',
-        f: 'sentry',
-        y: 'rally',
-        x: 'sell',
-      };
-      if (map[e.key]) {
-        this.tool = map[e.key];
-        this.hud.setActiveTool(this.tool);
-      }
-      if (e.key.toLowerCase() === 'q') this.castSpell('createWorker');
-      if (e.key.toLowerCase() === 'e') this.castSpell('speed');
-      if (e.key.toLowerCase() === 'r') this.castSpell('lightning');
-      if (e.key.toLowerCase() === 't') this.castSpell('heal');
-      if (e.key.toLowerCase() === 'p') this.castSpell('possess');
-      if (e.key.toLowerCase() === 'i') this.castSpell('sight');
-      if (e.key.toLowerCase() === 'z' && e.shiftKey) this.castSpell('summon');
-      else if (e.key.toLowerCase() === 'z') this.castSpell('callToArms');
-      if (e.key.toLowerCase() === 'g') this.castSpell('caveIn');
-      if (e.key === '\\') this.setSimSpeed(this.simSpeed === 0 ? 1 : 0);
-      if (e.key === '-' || e.key === '_') {
-        const order: Array<0 | 1 | 2 | 3> = [0, 1, 2, 3];
-        const i = Math.max(0, order.indexOf(this.simSpeed));
-        this.setSimSpeed(order[Math.max(0, i - 1)]);
-      }
-      if (e.key === '=' || e.key === '+') {
-        const order: Array<0 | 1 | 2 | 3> = [0, 1, 2, 3];
-        const i = Math.max(0, order.indexOf(this.simSpeed));
-        this.setSimSpeed(order[Math.min(3, i + 1)]);
-      }
-      if (e.key.toLowerCase() === 'b') {
-        this.tool = 'bridgeWood';
-        this.hud.setActiveTool(this.tool);
-      }
-      if (e.key.toLowerCase() === 'n') {
-        this.tool = 'bridgeStone';
-        this.hud.setActiveTool(this.tool);
-      }
-      if (e.key.toLowerCase() === ' ' && this.held) {
-        e.preventDefault();
-        this.dropHeld();
-      }
-      if (e.key === 'Escape') {
-        if (this.possessed) {
-          this.exitPossession();
-          return;
-        }
-        this.cancelBoxSelect();
-        this.clearSelection();
-        this.possessArmed = false;
-        this.sightArmed = false;
-        this.callArmed = false;
-        this.hud.setSpellArmed('sight', false);
-        this.hud.setSpellArmed('callToArms', false);
-        if (this.caveInArmed) {
-          this.caveInArmed = false;
-          this.hud.setSpellArmed('caveIn', false);
-          this.hud.say('Cave-In dispelled.');
-        }
-        if (this.revealArmed) {
-          this.revealArmed = false;
-          this.hud.setSpellArmed('reveal', false);
-          this.hud.say('Sight dispelled.');
-        }
-      }
-      if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey) {
-        this.refreshRosterUi(true);
-        this.hud.openRoster();
-      }
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.key.toLowerCase());
+      this.keys.delete(`code:${e.code}`);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.midPan = null;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 1) this.midPan = null;
+    });
+    canvas.addEventListener('auxclick', (e) => e.preventDefault());
     window.addEventListener('pointerdown', () => this.audio.unlock());
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1056,6 +1085,13 @@ export class Game {
     canvas.addEventListener('mousedown', (e) => {
       if (this.studio?.isOpen()) return;
       if (performance.now() < this.ignoreMouseUntil) return;
+      if (e.button === 1) {
+        // Middle-drag grabs the map
+        e.preventDefault();
+        this.midPan = { x: e.clientX, y: e.clientY };
+        this.camGoal = null;
+        return;
+      }
       if (this.gameOver) return;
       const tp = this.pointerToTile(e, canvas);
       if (!tp) return;
@@ -1063,6 +1099,10 @@ export class Game {
 
       if (e.button === 2) {
         this.cancelBoxSelect();
+        if (this.placeStart) {
+          this.cancelPlacement();
+          return;
+        }
         this.handleSecondaryAt(tp.x, tp.y, hit);
         return;
       }
@@ -1086,6 +1126,13 @@ export class Game {
           this.handlePrimaryAt(tp.x, tp.y, hit, e.shiftKey);
           return;
         }
+        if (ROOM_BY_TOOL[this.tool] !== undefined) {
+          // Rooms drag out a rectangle; nothing is spent until the button comes up
+          this.placeStart = { ...tp };
+          this.placeEnd = { ...tp };
+          this.updatePlacement(e);
+          return;
+        }
         // Paint the first tile immediately so a click feels instant; drag continues the stroke
         this.paint = true;
         this.paintStroke = null;
@@ -1099,6 +1146,11 @@ export class Game {
 
     canvas.addEventListener('mouseup', (e) => {
       if (performance.now() < this.ignoreMouseUntil) return;
+      if (e.button === 1) {
+        this.midPan = null;
+        return;
+      }
+      if (this.placeStart && e.button === 0) this.commitPlacement();
       if (this.boxSelecting && this.boxStartClient) {
         const start = this.boxStartClient;
         if (this.boxMoved) {
@@ -1133,6 +1185,11 @@ export class Game {
 
     canvas.addEventListener('mouseleave', () => {
       if (this.boxSelecting) this.cancelBoxSelect();
+      this.cancelPlacement();
+      this.lastPointer = null;
+      this.renderer.setHover(0, 0, false);
+      this.renderer.setRangeRing(0, 0, 0, 0, false);
+      this.hud.setHoverInfo(null);
       this.pendingPaintTile = null;
       this.paintStartClient = null;
       this.paintMoved = false;
@@ -1144,7 +1201,19 @@ export class Game {
     canvas.addEventListener('mousemove', (e) => {
       if (this.studio?.isOpen()) return;
       if (performance.now() < this.ignoreMouseUntil) return;
+      this.lastPointer = { clientX: e.clientX, clientY: e.clientY };
+      if (this.midPan) {
+        this.panCameraByScreen(-(e.clientX - this.midPan.x), -(e.clientY - this.midPan.y));
+        this.midPan = { x: e.clientX, y: e.clientY };
+        return;
+      }
       this.updatePointerHover(e, canvas);
+      if (this.placeStart) {
+        const ptp = this.pointerToTile(e, canvas);
+        if (ptp) this.placeEnd = ptp;
+        this.updatePlacement(e);
+        return;
+      }
       if (this.boxSelecting && this.boxStartClient && this.tool === 'select') {
         const dx = e.clientX - this.boxStartClient.x;
         const dy = e.clientY - this.boxStartClient.y;
@@ -1179,6 +1248,7 @@ export class Game {
     canvas.addEventListener('wheel', (e) => {
       if (this.studio?.isOpen()) return;
       e.preventDefault();
+      if (this.hud.isModalOpen()) return;
       this.zoomPending += -Math.sign(e.deltaY) * 1.8;
     }, { passive: false });
 
@@ -1211,6 +1281,7 @@ export class Game {
         }
         this.touchMode = 'pinch';
         this.paint = false;
+        this.cancelPlacement();
         return;
       }
 
@@ -1286,13 +1357,19 @@ export class Game {
         this.clearLongPress();
 
         if (this.tool !== 'select' && !this.held) {
-          // paint with current tool
+          // paint with current tool, starting from the tile the finger first touched
           this.touchMode = 'paint';
-          this.paint = true;
-          const tp = this.pointerToTile(p, canvas);
-          if (tp) {
-            this.applyTool(tp.x, tp.y);
-            this.lastPaint = { ...tp };
+          const startTp = this.pointerToTile(this.touchStartClient, canvas);
+          if (ROOM_BY_TOOL[this.tool] !== undefined) {
+            if (startTp) {
+              this.placeStart = { ...startTp };
+              this.placeEnd = { ...startTp };
+            }
+          } else {
+            this.paint = true;
+            this.paintStroke = null;
+            this.lastPaint = null;
+            if (startTp) this.paintToward(startTp);
           }
         } else if (this.held) {
           this.touchMode = 'tap'; // drag held creature
@@ -1305,10 +1382,16 @@ export class Game {
       if (this.touchMode === 'paint') {
         const tp = this.pointerToTile(p, canvas);
         if (tp) {
-          this.paintToward(tp);
           this.updatePointerHover(p, canvas);
+          if (this.placeStart) {
+            this.placeEnd = tp;
+            this.updatePlacement(p);
+          } else {
+            this.paintToward(tp);
+          }
         }
       } else if (this.touchMode === 'pan') {
+        this.camGoal = null;
         const moveDx = p.clientX - (this.touchStartClient.clientX + this.panAccum.x);
         const moveDy = p.clientY - (this.touchStartClient.clientY + this.panAccum.y);
         this.panAccum.x = dx;
@@ -1361,11 +1444,19 @@ export class Game {
           this.handlePrimaryAt(tp.x, tp.y, hit);
         }
       }
+      if (mode === 'paint' && this.placeStart && !this.gameOver) this.commitPlacement();
+      else this.cancelPlacement();
 
       this.touchMode = 'none';
       this.paint = false;
       this.lastPaint = null;
       this.paintStroke = null;
+      this.flushMarks();
+      // A finger leaves no pointer behind — clear the cursor and the hover line
+      this.lastPointer = null;
+      this.renderer.setHover(0, 0, false);
+      this.renderer.setRangeRing(0, 0, 0, 0, false);
+      this.hud.setHoverInfo(null);
     }, { passive: false });
 
     canvas.addEventListener('touchcancel', (e) => {
@@ -1373,6 +1464,7 @@ export class Game {
         this.activeTouches.delete(e.changedTouches[i].identifier);
       }
       this.clearLongPress();
+      this.cancelPlacement();
       this.touchMode = 'none';
       this.paint = false;
       this.lastPaint = null;
@@ -1396,11 +1488,820 @@ export class Game {
           panLast = { x: t.clientX, y: t.clientY };
           return;
         }
+        this.camGoal = null;
         this.panCameraByScreen(-(t.clientX - panLast.x), -(t.clientY - panLast.y));
         panLast = { x: t.clientX, y: t.clientY };
       }, { passive: false });
       panZone.addEventListener('touchend', () => { panLast = null; });
       panZone.addEventListener('touchcancel', () => { panLast = null; });
+    }
+  }
+
+
+  /* ------------------------------------------------------------------ input */
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (this.studio?.isOpen()) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key === 'f1') {
+      e.preventDefault();
+      if (!e.repeat) this.hud.toggleHelp();
+      return;
+    }
+    if (key === 'escape') {
+      e.preventDefault();
+      if (!e.repeat) this.handleEscape();
+      return;
+    }
+    if (this.hud.isModalOpen()) {
+      // Enter answers a briefing or end card; everything else waits for the panel to close
+      if (key === 'enter' && this.hud.isOverlayOpen() && !e.repeat && !(el && el.tagName === 'BUTTON')) {
+        e.preventDefault();
+        document.getElementById('overlay-btn')?.click();
+      }
+      return;
+    }
+    // A HUD button that still has focus would swallow Space and Enter — hand the keys back to the dungeon
+    if (el && el.tagName === 'BUTTON') {
+      if (key === ' ' || key === 'enter') e.preventDefault();
+      el.blur();
+    }
+    if (key === 'tab') {
+      e.preventDefault();
+      if (!e.repeat && !this.gameOver) this.hud.toggleBuild();
+      return;
+    }
+    if (this.gameOver) return;
+    this.keys.add(key);
+    this.keys.add(`code:${e.code}`);
+    if (e.repeat) return;
+
+    if (e.shiftKey) {
+      switch (key) {
+        case 'h':
+          e.preventDefault();
+          this.focusKeepPoint('heart');
+          return;
+        case 'f':
+          e.preventDefault();
+          this.focusKeepPoint('fight');
+          return;
+        case 'o':
+          e.preventDefault();
+          this.focusKeepPoint('portal');
+          return;
+        case 'g':
+          this.setTool('guard');
+          return;
+        case 'k':
+          this.setTool('spike');
+          return;
+        case 'z':
+          this.castSpell('summon');
+          return;
+        default:
+          break;
+      }
+    }
+    switch (key) {
+      case '0':
+        e.preventDefault();
+        this.hud.sayNow(MENTOR_LINES.portalCannotBuild);
+        this.focusKeepPoint('portal');
+        return;
+      case 'home':
+        e.preventDefault();
+        this.focusKeepPoint('heart');
+        return;
+      case ' ':
+        e.preventDefault();
+        if (this.held) this.dropHeld();
+        else this.setSimSpeed(this.simSpeed === 0 ? 1 : 0);
+        return;
+      case '\\':
+        this.setSimSpeed(this.simSpeed === 0 ? 1 : 0);
+        return;
+      case '-':
+      case '_':
+        this.setSimSpeed(Math.max(0, this.simSpeed - 1) as 0 | 1 | 2 | 3);
+        return;
+      case '=':
+      case '+':
+        this.setSimSpeed(Math.min(3, this.simSpeed + 1) as 0 | 1 | 2 | 3);
+        return;
+      case 'l':
+        this.hud.toggleRoster();
+        return;
+      case 'q':
+        this.castSpell('createWorker');
+        return;
+      case 'e':
+        this.castSpell('speed');
+        return;
+      case 'r':
+        this.castSpell('lightning');
+        return;
+      case 't':
+        this.castSpell('heal');
+        return;
+      case 'p':
+        this.castSpell('possess');
+        return;
+      case 'i':
+        this.castSpell('sight');
+        return;
+      case 'z':
+        this.castSpell('callToArms');
+        return;
+      case 'g':
+        this.castSpell('caveIn');
+        return;
+      default:
+        break;
+    }
+    if (e.shiftKey) return;
+    const tool = TOOL_KEYS[key];
+    if (tool) this.setTool(tool);
+  }
+
+  /** Esc backs out one step at a time: panel, drag, spell, tool, selection — then the menu. */
+  private handleEscape(): void {
+    if (this.possessed) {
+      this.exitPossession();
+      return;
+    }
+    if (this.hud.closePanels()) return;
+    if (this.hud.isOverlayOpen()) return;
+    if (this.placeStart) {
+      this.cancelPlacement();
+      return;
+    }
+    if (this.boxSelecting) {
+      this.cancelBoxSelect();
+      return;
+    }
+    if (this.disarmSpells(true)) return;
+    if (this.held) {
+      this.dropHeld();
+      return;
+    }
+    if (this.tool !== 'select') {
+      this.setTool('select');
+      return;
+    }
+    if (this.selected || this.selectedGroup.length || this.inspectedHero || this.inspectedTile) {
+      this.clearSelection();
+      return;
+    }
+    if (!this.gameOver) this.hud.toggleMenu();
+  }
+
+  /** One place that changes the tool, whether from a hotkey, the toolbar or code. */
+  private setTool(t: ToolMode, syncHud = true): void {
+    const changed = this.tool !== t;
+    this.cancelPlacement();
+    this.tool = t;
+    if (syncHud) this.hud.setActiveTool(t);
+    this.paint = false;
+    this.lastPaint = null;
+    this.paintStroke = null;
+    this.pendingPaintTile = null;
+    if (t !== 'select') {
+      this.cancelBoxSelect();
+      this.disarmSpells(false);
+      this.renderer.setKeeperHand(0, 0, false);
+    }
+    this.canvas.style.cursor = t === 'select' ? 'none' : 'crosshair';
+    if (changed) this.audio.play('click');
+    this.refreshHover();
+  }
+
+  /** Drop every spell that was waiting for a click. Returns true if one was armed. */
+  private disarmSpells(say = false): boolean {
+    const any = this.caveInArmed || this.revealArmed || this.sightArmed || this.callArmed || this.possessArmed;
+    this.caveInArmed = false;
+    this.revealArmed = false;
+    this.sightArmed = false;
+    this.callArmed = false;
+    this.possessArmed = false;
+    this.renderer.setRangeRing(0, 0, 0, 0, false);
+    if (any && say) this.hud.say('Spell dispelled.');
+    return any;
+  }
+
+  /** A targeted spell is armed: put the Hand back so the next click belongs to the spell. */
+  private armSpell(): void {
+    if (this.tool !== 'select') this.setTool('select');
+  }
+
+  /** A refusal the keeper should hear as well as read. */
+  private deny(line: string): void {
+    this.audio.play('deny');
+    this.hud.sayNow(line);
+  }
+
+  /* -------------------------------------------------------------- placement */
+
+  /** Tiles under the dragged rectangle, nearest the first corner first. */
+  private placementCells(): Array<{ x: number; y: number; ok: boolean }> {
+    const a = this.placeStart;
+    const b = this.placeEnd;
+    if (!a || !b) return [];
+    const LIMIT = 13;
+    const ex = a.x + Math.max(-LIMIT, Math.min(LIMIT, b.x - a.x));
+    const ey = a.y + Math.max(-LIMIT, Math.min(LIMIT, b.y - a.y));
+    const x0 = Math.min(a.x, ex);
+    const x1 = Math.max(a.x, ex);
+    const y0 = Math.min(a.y, ey);
+    const y1 = Math.max(a.y, ey);
+    const out: Array<{ x: number; y: number; ok: boolean }> = [];
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = this.grid.get(x, y);
+        if (!t) continue;
+        out.push({ x, y, ok: t.kind === TileKind.Claimed && t.room === RoomType.None });
+      }
+    }
+    out.sort(
+      (p, q) =>
+        Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y)) - Math.max(Math.abs(q.x - a.x), Math.abs(q.y - a.y))
+    );
+    return out;
+  }
+
+  private updatePlacement(e: { clientX: number; clientY: number }): void {
+    const room = ROOM_BY_TOOL[this.tool];
+    if (room === undefined || !this.placeStart) {
+      this.cancelPlacement();
+      return;
+    }
+    const cells = this.placementCells();
+    const cost = ROOM_COST[room];
+    const valid = cells.filter((c) => c.ok).length;
+    const afford = Math.min(valid, Math.floor(this.gold / cost));
+    let n = 0;
+    this.renderer.setPreview(
+      cells.map((c) => {
+        const ok = c.ok && n < afford;
+        if (ok) n++;
+        return { x: c.x, y: c.y, ok };
+      })
+    );
+    const name = ROOM_NAMES[room];
+    let text: string;
+    if (valid === 0) text = `${name} — needs claimed, empty floor`;
+    else if (afford === 0) text = `${name} — ${cost}g a tile, you have ${Math.floor(this.gold)}g`;
+    else if (afford < valid) text = `${name} ×${afford} of ${valid} — ${afford * cost}g (all you can pay for)`;
+    else text = `${name} ×${afford} — ${afford * cost}g`;
+    this.hud.showPlaceTag(e.clientX, e.clientY, text, afford > 0 && afford === valid);
+  }
+
+  private commitPlacement(): void {
+    const room = ROOM_BY_TOOL[this.tool];
+    const start = this.placeStart;
+    const cells = this.placementCells();
+    this.cancelPlacement();
+    if (room === undefined || !start || !cells.length) return;
+    if (cells.length === 1) {
+      // A plain click: let the tool explain itself if the tile is wrong
+      this.lastPaint = null;
+      this.applyTool(cells[0].x, cells[0].y);
+      this.lastPaint = null;
+      return;
+    }
+    const valid = cells.filter((c) => c.ok);
+    const cost = ROOM_COST[room];
+    if (!valid.length) {
+      this.deny(MENTOR_LINES.cannotRoom);
+      return;
+    }
+    if (this.gold < cost) {
+      this.deny(MENTOR_LINES.needGold.replace('%g', String(cost)));
+      return;
+    }
+    let built = 0;
+    this.saveHold = true;
+    this.lastPaint = { ...start }; // a batch: the per-tile complaints stay quiet
+    try {
+      for (const c of valid) {
+        if (this.gold < cost) break;
+        this.applyTool(c.x, c.y);
+        if (this.grid.get(c.x, c.y)?.room === room) built++;
+      }
+    } finally {
+      this.lastPaint = null;
+      this.saveHold = false;
+    }
+    if (built > 0) {
+      const w = this.grid.tileToWorld(start.x, start.y);
+      this.floatWorld(w.x, w.z, `−${built * cost}g`, '#ffd24a');
+      this.saveNow();
+    }
+    if (built < valid.length) {
+      this.hud.say(`${ROOM_NAMES[room]}: ${built} of ${valid.length} tiles laid — the vault ran dry.`);
+    }
+  }
+
+  private cancelPlacement(): void {
+    if (!this.placeStart && !this.placeEnd) return;
+    this.placeStart = null;
+    this.placeEnd = null;
+    this.renderer.setPreview(null);
+    this.hud.hidePlaceTag();
+  }
+
+  /** Dust, a thump and a ring where something was just built. */
+  private onBuilt(x: number, y: number, color = 0xffd9a0): void {
+    try {
+      const w = this.grid.tileToWorld(x, y);
+      this.renderer.spawnPuff(w.x, 0.25, w.z, color, 8);
+      this.audio.play('build');
+    } catch {
+      /* juice never throws the sim */
+    }
+  }
+
+  /* ----------------------------------------------------------------- camera */
+
+  private rotateCamera(angle: number): void {
+    if (this.possessed || !Number.isFinite(angle) || angle === 0) return;
+    const cam = this.renderer.camera;
+    const ox = cam.position.x - this.camTarget.x;
+    const oz = cam.position.z - this.camTarget.z;
+    const c = Math.cos(angle);
+    const sn = Math.sin(angle);
+    cam.position.x = this.camTarget.x + ox * c - oz * sn;
+    cam.position.z = this.camTarget.z + ox * sn + oz * c;
+    cam.lookAt(this.camTarget.x, 0, this.camTarget.z);
+  }
+
+  private cameraAction(a: CameraAction): void {
+    if (this.possessed) return;
+    if (a === 'home') this.focusKeepPoint('heart');
+    else if (a === 'rotL') this.rotPending += Math.PI / 4;
+    else if (a === 'rotR') this.rotPending -= Math.PI / 4;
+    else if (a === 'zoomIn') this.zoomPending += 5;
+    else if (a === 'zoomOut') this.zoomPending -= 5;
+  }
+
+  /** Glide (or jump) the view to a point, keeping the current angle and zoom. */
+  private focusWorld(wx: number, wz: number, glide = true): void {
+    if (this.possessed || !Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    if (glide) {
+      this.camGoal = new THREE.Vector3(wx, 0, wz);
+      this.camVel.set(0, 0, 0);
+      return;
+    }
+    this.camGoal = null;
+    const cam = this.renderer.camera;
+    const dx = wx - this.camTarget.x;
+    const dz = wz - this.camTarget.z;
+    this.camTarget.x += dx;
+    this.camTarget.z += dz;
+    cam.position.x += dx;
+    cam.position.z += dz;
+    cam.lookAt(this.camTarget.x, 0, this.camTarget.z);
+  }
+
+  private focusTile(x: number, y: number, glide = true): void {
+    if (!this.grid.inBounds(x, y)) return;
+    const w = this.grid.tileToWorld(x, y);
+    this.focusWorld(w.x, w.z, glide);
+  }
+
+  /** Keep the view over the map: the keeper cannot wander off into the void. */
+  private clampCamera(): void {
+    const limX = (this.grid.width * TILE_SIZE) / 2 - CAM_LIMIT_PAD;
+    const limZ = (this.grid.height * TILE_SIZE) / 2 - CAM_LIMIT_PAD;
+    const cx = THREE.MathUtils.clamp(this.camTarget.x, -limX, limX);
+    const cz = THREE.MathUtils.clamp(this.camTarget.z, -limZ, limZ);
+    const dx = cx - this.camTarget.x;
+    const dz = cz - this.camTarget.z;
+    if (dx === 0 && dz === 0) return;
+    this.camTarget.x = cx;
+    this.camTarget.z = cz;
+    this.renderer.camera.position.x += dx;
+    this.renderer.camera.position.z += dz;
+    this.camVel.set(0, 0, 0);
+  }
+
+  /** Top-bar counters: each click jumps to the next Scrabbler or minion. */
+  private cycleCreature(which: 'workers' | 'minions'): void {
+    const list = this.creatures.filter(
+      (c) => c.alive && !c.isHero && !c.isPrisoner && (which === 'workers' ? c.isWorker : !c.isWorker)
+    );
+    if (!list.length) {
+      this.deny(which === 'workers' ? 'No Scrabblers left — forge one (Q).' : 'No minions yet. Claim the Portal and give them beds.');
+      return;
+    }
+    const i = this.cycleIdx[which] % list.length;
+    this.cycleIdx[which] = i + 1;
+    const c = list[i];
+    this.selectCreature(c);
+    this.focusWorld(c.wx, c.wz);
+    this.audio.play('click');
+  }
+
+  /* -------------------------------------------------------------------- HUD */
+
+  /** What a tile is, in words: used by the hover line and by the inspector. */
+  private describeTile(x: number, y: number): {
+    title: string;
+    icon: string;
+    facts: Array<[string, string]>;
+    note: string;
+    sellable: boolean;
+  } | null {
+    const tile = this.grid.get(x, y);
+    if (!tile) return null;
+    const facts: Array<[string, string]> = [];
+    let note = '';
+    let icon = 'dig';
+    let sellable = false;
+    let title: string;
+    if (!tile.explored && tile.kind !== TileKind.Rock && !isDiggableKind(tile.kind)) {
+      return { title: 'Unexplored', icon: 'sight', facts, note: 'Dig toward it, or cast Sight of Evil to peel back the dark.', sellable: false };
+    }
+    switch (tile.kind) {
+      case TileKind.Gem:
+        title = 'Gem seam';
+        note = 'Never runs dry. Dig it for a steady trickle of gold.';
+        icon = 'gold';
+        break;
+      case TileKind.Gold:
+        title = 'Gold seam';
+        if (tile.goldAmount > 0) facts.push(['Gold', String(Math.floor(tile.goldAmount))]);
+        icon = 'gold';
+        break;
+      case TileKind.Earth:
+        title = tile.fortified ? 'Fortified wall' : 'Earth';
+        icon = tile.fortified ? 'fortify' : 'dig';
+        if (tile.fortified) note = 'Heroes cannot tunnel through. Cave-In or Dig will bring it down.';
+        break;
+      case TileKind.Wall:
+        title = 'Fortified wall';
+        icon = 'fortify';
+        break;
+      case TileKind.Rock:
+        title = 'Bedrock';
+        note = 'Nothing digs through this.';
+        break;
+      case TileKind.Lava:
+        title = 'Lava';
+        note = 'Burns whatever wades in. Bridge it.';
+        icon = 'bridgeStone';
+        break;
+      case TileKind.Water:
+        title = 'Water';
+        note = 'Too deep to cross without a bridge.';
+        icon = 'bridgeWood';
+        break;
+      case TileKind.BridgeWood:
+        title = 'Wood bridge';
+        icon = 'bridgeWood';
+        break;
+      case TileKind.BridgeStone:
+        title = 'Stone bridge';
+        icon = 'bridgeStone';
+        break;
+      case TileKind.HeroGate:
+        title = 'Hero Gate';
+        note = 'Raiding parties enter here. It cannot be sold or sealed — only defended.';
+        icon = 'hero';
+        break;
+      case TileKind.Heart:
+        title = 'Dungeon Heart';
+        facts.push(['Health', `${Math.ceil(this.heartHp)}/${HEART_MAX_HP}`]);
+        if (this.templeWardActive()) facts.push(['Ward', 'Temple prayer']);
+        note = 'If it stops, the Underkeep is lost.';
+        icon = 'heart';
+        break;
+      case TileKind.Dirt:
+        title = 'Dug floor';
+        note = 'Unclaimed. Tag it with Claim to make it yours.';
+        icon = 'claim';
+        break;
+      case TileKind.Claimed:
+        title = tile.room !== RoomType.None ? ROOM_NAMES[tile.room] ?? 'Room' : 'Claimed floor';
+        icon = tile.room !== RoomType.None ? ROOM_ICONS[tile.room] ?? 'build' : 'claim';
+        break;
+      default:
+        title = TileKind[tile.kind] ?? 'Tile';
+    }
+    if (tile.digProgress > 0 && isDiggableKind(tile.kind)) facts.push(['Dug', `${Math.floor(tile.digProgress * 100)}%`]);
+
+    const room = tile.room;
+    if (room !== RoomType.None) {
+      if (tile.kind !== TileKind.Claimed) {
+        title = `${ROOM_NAMES[room]} (unclaimed)`;
+        icon = ROOM_ICONS[room] ?? icon;
+      }
+      const tid = ROOM_TOOL_IDS[room];
+      if (tid) note = toolDef(tid)?.desc ?? note;
+      sellable = room !== RoomType.Portal;
+      const tiles = this.grid.countRoom(room);
+      if (room !== RoomType.Portal) facts.push(['Tiles', String(tiles)]);
+      if (room === RoomType.Lair || room === RoomType.Hatchery || room === RoomType.Library) {
+        const sz = this.grid.largestContiguousRoom(room);
+        const bonus = roomSizeEfficiencyBonus(sz);
+        if (bonus > 0) facts.push(['Size bonus', `+${Math.round(bonus * 100)}%`]);
+      }
+      if (room === RoomType.Treasury) facts.push(['Vault', `${Math.floor(this.gold)}/${this.vaultCap()}`]);
+      if (room === RoomType.Lair) facts.push(['Beds taken', `${this.countOccupiedBeds()}/${tiles}`]);
+      if (room === RoomType.Hatchery) facts.push(['Food', String(Math.floor(this.hatcheryFood))]);
+      if (room === RoomType.Workshop) facts.push(['Kits', `door ${this.doorKits} · sentry ${this.sentryKits} · spike ${this.spikeKits}`]);
+      if (room === RoomType.Library) {
+        facts.push([
+          'Research',
+          `rank ${this.researchRank}${this.researchRank >= RESEARCH_CAP ? ' · grave rite' : this.researchRank >= 3 ? ' · spells −20%' : ''}`,
+        ]);
+      }
+      if (room === RoomType.Prison) {
+        const held = this.creatures.filter((c) => c.alive && c.isPrisoner);
+        facts.push(['Prisoners', String(held.length)]);
+        const owing = held.reduce((sum, c) => sum + Math.max(0, this.ransomCap(c) - c.ransomPaid), 0);
+        if (owing > 0) facts.push(['Ransom left', `${owing}g`]);
+      }
+      if (room === RoomType.Torture) {
+        const breaking = this.creatures.filter(
+          (c) => c.alive && c.isPrisoner && !c.confessed && this.grid.get(c.x, c.y)?.room === RoomType.Torture
+        ).length;
+        if (breaking > 0) facts.push(['Breaking', String(breaking)]);
+      }
+      if (room === RoomType.Casino) facts.push(['Stake', `${WAGER_STAKE}g`]);
+      if (room === RoomType.Graveyard) {
+        facts.push(['Corpses', String(this.corpses.length)]);
+        facts.push(['Leeches', tiles >= GRAVEYARD_LEECH_TILES ? 'drinks heroes' : `${GRAVEYARD_LEECH_TILES - tiles} more tiles`]);
+      }
+      if (room === RoomType.Temple) {
+        facts.push(['Praying', String(this.templePrayCount)]);
+        facts.push(['Mana vault', `+${tiles * TEMPLE_MANA_PER_TILE}`]);
+        if (this.templeWardActive()) facts.push(['Heart ward', 'active']);
+      }
+      if (room === RoomType.CombatPit) {
+        const pitters = this.creatures.filter(
+          (c) => c.alive && !c.isHero && c.job === JobType.Train && this.grid.get(c.x, c.y)?.room === RoomType.CombatPit
+        ).length;
+        facts.push(['Sparring', String(pitters)]);
+      }
+      if (room === RoomType.Portal) {
+        const claimed = tile.kind === TileKind.Claimed;
+        facts.push(['Minions', claimed ? `${this.attractedCount()}/${this.portalCap()}` : 'unclaimed']);
+        note = claimed
+          ? 'Creatures arrive here when the keep offers what they want. See Creatures → Who will come.'
+          : 'Claim every Portal tile and creatures will start to arrive.';
+      }
+    }
+    if (tile.door === DoorState.Closed) {
+      facts.push(['Door', `closed · ${Math.round(this.doorIntegrity(x, y))} integrity`]);
+      sellable = true;
+    }
+    if (tile.door === DoorState.Open) {
+      facts.push(['Door', 'open']);
+      sellable = true;
+    }
+    if (tile.trap === TrapType.Sentry) {
+      facts.push(['Trap', 'Sentry — one shot']);
+      sellable = true;
+    }
+    if (tile.trap === TrapType.Spike) {
+      facts.push(['Trap', 'Spikes — re-arm']);
+      sellable = true;
+    }
+    if (tile.rally) {
+      facts.push(['Banner', 'Rally flag']);
+      sellable = true;
+    }
+    return { title, icon, facts, note, sellable };
+  }
+
+  /** Describe a room or fixture tile in the inspector. Plain floor and earth have nothing to say. */
+  private showTileInspector(x: number, y: number): boolean {
+    const tile = this.grid.get(x, y);
+    const d = this.describeTile(x, y);
+    if (!tile || !d) return false;
+    const interesting =
+      tile.room !== RoomType.None ||
+      tile.kind === TileKind.Heart ||
+      tile.kind === TileKind.HeroGate ||
+      tile.kind === TileKind.Gold ||
+      tile.kind === TileKind.Gem ||
+      tile.door !== DoorState.None ||
+      tile.trap !== TrapType.None ||
+      tile.rally;
+    if (!interesting || !tile.explored) return false;
+    const actions: InspectorAction[] = [{ id: 'focus', label: 'Find', icon: 'focus' }];
+    if (tile.door !== DoorState.None) {
+      actions.push({ id: 'door', label: tile.door === DoorState.Closed ? 'Open' : 'Close', icon: 'door' });
+      if (tile.door === DoorState.Closed) {
+        actions.push({
+          id: 'brace',
+          label: `Brace ${DOOR_BRACE_COST}g`,
+          icon: 'fortify',
+          disabled: this.gold < DOOR_BRACE_COST || this.doorIntegrity(x, y) >= DOOR_HP_CAP,
+        });
+      }
+    }
+    if (d.sellable) actions.push({ id: 'sell', label: 'Sell', icon: 'sell' });
+    this.hud.showInspector({
+      kind: d.title,
+      job: tile.kind === TileKind.Heart ? 'The keep itself' : tile.room !== RoomType.None ? 'Room' : 'Fixture',
+      hp: 0,
+      maxHp: 1,
+      hunger: 0,
+      tired: 0,
+      mood: 0,
+      efficiency: 1,
+      noBars: true,
+      icon: d.icon,
+      tone: 'room',
+      facts: d.facts,
+      note: d.note,
+      actions,
+    });
+    return true;
+  }
+
+  private inspectTileAt(x: number, y: number): void {
+    this.inspectedHero = null;
+    this.inspectedTile = { x, y };
+    if (!this.showTileInspector(x, y)) {
+      this.inspectedTile = null;
+      this.hud.hideInspector();
+    } else {
+      this.audio.play('click');
+    }
+  }
+
+  private inspectorAction(id: string): void {
+    try {
+      const c = this.held ?? this.selected ?? this.inspectedHero;
+      const t = this.inspectedTile;
+      switch (id) {
+        case 'focus':
+          if (c && c.alive) this.focusWorld(c.wx, c.wz);
+          else if (t) this.focusTile(t.x, t.y);
+          break;
+        case 'pick':
+          if (c && c.alive && !c.isHero && !this.held) {
+            this.setTool('select');
+            this.pickUp(c);
+          }
+          break;
+        case 'drop':
+          if (this.held) this.dropHeld();
+          break;
+        case 'slap':
+          if (c && c.alive && !c.isHero) this.slap(c);
+          break;
+        case 'possess':
+          this.castSpell('possess');
+          break;
+        case 'strike':
+          this.castSpell('lightning');
+          break;
+        case 'sell':
+          if (t) {
+            this.lastPaint = null;
+            this.sellAt(t.x, t.y);
+            this.refreshInspector();
+          }
+          break;
+        case 'door': {
+          const tile = t ? this.grid.get(t.x, t.y) : null;
+          if (t && tile && tile.door !== DoorState.None) {
+            tile.door = tile.door === DoorState.Closed ? DoorState.Open : DoorState.Closed;
+            this.forgetSwung(t.x, t.y);
+            this.requestStructuralRebuild();
+            this.hud.say(tile.door === DoorState.Open ? MENTOR_LINES.doorOpen : MENTOR_LINES.doorClosed);
+            this.audio.play('click');
+            this.saveNow();
+          }
+          break;
+        }
+        case 'brace':
+          if (t) this.braceDoor(t.x, t.y);
+          break;
+        default:
+          break;
+      }
+    } catch (err) {
+      console.warn('[underkeep] inspector action failed', err);
+    }
+  }
+
+  /** Re-read whatever is under a stationary pointer (the world moves even when the mouse does not). */
+  private refreshHover(): void {
+    if (!this.lastPointer || this.hud.isModalOpen() || this.midPan) return;
+    try {
+      this.updatePointerHover(this.lastPointer, this.canvas);
+    } catch {
+      /* hover is cosmetic */
+    }
+  }
+
+  /** Price, lock, cooldown and armed glow for every spell button. */
+  private syncSpellHud(): void {
+    const mana = this.mana;
+    const put = (id: SpellId, base: number, extra?: Partial<SpellState>) => {
+      const cost = this.manaPrice(base);
+      this.hud.setSpellState(id, { cost, affordable: mana >= cost, ...extra });
+    };
+    const wc = this.workerCost();
+    this.hud.setSpellState('createWorker', { cost: wc, affordable: this.gold >= wc });
+    put('speed', SPEED_COST);
+    put('lightning', LIGHTNING_COST);
+    put('heal', 30, this.healUnlocked ? undefined : { locked: 'Sealed. Staff a Library with Gravemages to research it.' });
+    put('sight', SIGHT_COST, this.sightArmed ? { affordable: true } : undefined);
+    put('callToArms', CALL_TO_ARMS_COST, this.callArmed ? { affordable: true } : undefined);
+    put('possess', POSSESS_COST, this.possessed || this.possessArmed ? { affordable: true } : undefined);
+    put('caveIn', CAVEIN_COST, this.caveInArmed ? { affordable: true } : undefined);
+    const cd = this.ashreaverCd;
+    put(
+      'summon',
+      SUMMON_COST,
+      cd > 0 ? { cooldown: cd / SUMMON_COOLDOWN, cooldownText: `The Ashreaver rests — ${Math.ceil(cd)}s.` } : undefined
+    );
+    this.hud.setSpellArmed('sight', this.sightArmed || this.revealArmed);
+    this.hud.setSpellArmed('callToArms', this.callArmed);
+    this.hud.setSpellArmed('caveIn', this.caveInArmed);
+    this.hud.setSpellArmed('possess', this.possessArmed || !!this.possessed);
+  }
+
+  /** Mission checklist, build prices and the "who will come" list — a few times a second is plenty. */
+  private syncSlowHud(): void {
+    const g = this.grid;
+    const lair = g.countRoom(RoomType.Lair);
+    const hatch = g.countRoom(RoomType.Hatchery);
+    const training = g.countRoom(RoomType.Training);
+    const library = g.countRoom(RoomType.Library);
+    const workshop = g.countRoom(RoomType.Workshop);
+    const pit = g.countRoom(RoomType.CombatPit);
+    const claimed = g.countClaimed();
+    const portal = g.hasClaimedPortal();
+    const portalSeen = portal || g.tiles.some((t) => t.room === RoomType.Portal && t.explored);
+
+    const steps = [
+      { label: 'Dig to the Portal', done: portalSeen },
+      { label: 'Claim the Portal', done: portal },
+      { label: 'Lay a Lair', done: lair >= 2, note: lair >= 2 ? '' : `${lair}/2` },
+      { label: 'Build a Hatchery', done: hatch >= 1 },
+      { label: 'Claim 16 tiles', done: claimed >= 16, note: claimed >= 16 ? '' : `${claimed}/16` },
+      {
+        label: `Break ${WIN_WAVES} raids`,
+        done: this.wavesCleared >= WIN_WAVES,
+        note: `${this.wavesCleared}/${WIN_WAVES}`,
+      },
+    ];
+    const firstOpen = steps.findIndex((st) => !st.done);
+    this.hud.setMission({
+      steps: steps.map((st, i) => ({ ...st, active: i === firstOpen })),
+      wavesCleared: this.wavesCleared,
+      wavesTotal: WIN_WAVES,
+      gold: this.gold,
+      goldGoal: GOLD_WIN_THRESHOLD,
+    });
+
+    const hasShop = workshop > 0;
+    const prices: Partial<Record<ToolMode, number>> = {
+      door: hasShop ? Math.floor(DOOR_COST * 0.7) : DOOR_COST,
+      sentry: hasShop ? Math.floor(SENTRY_COST * 0.7) : SENTRY_COST,
+      spike: SPIKE_COST,
+      rally: RALLY_COST,
+      bridgeWood: BRIDGE_WOOD_COST,
+      bridgeStone: BRIDGE_STONE_COST,
+    };
+    for (const t of BUILD_TOOLS) {
+      const room = ROOM_BY_TOOL[t.id];
+      if (room !== undefined) prices[t.id] = ROOM_COST[room];
+    }
+    this.hud.setBuildState({
+      gold: this.gold,
+      prices,
+      kits: { door: this.doorKits, sentry: this.sentryKits, spike: this.spikeKits },
+    });
+
+    const count = (k: CreatureKind) => this.creatures.reduce((n, c) => n + (c.alive && c.kind === k ? 1 : 0), 0);
+    const row = (key: keyof Game['attracted'], kind: CreatureKind, ready: boolean) => {
+      const here = count(kind);
+      return { key, here, arrived: here > 0, ready: portal && ready };
+    };
+    this.hud.setAttraction([
+      row('skitterwing', CreatureKind.Skitterwing, true),
+      row('rattlekin', CreatureKind.Rattlekin, lair >= 2 && hatch >= 1),
+      row('emberling', CreatureKind.Emberling, training >= 2 && lair >= 3 && this.gold >= 200),
+      row('gravemage', CreatureKind.Gravemage, library >= 2 && lair >= 2),
+      row('forgebrute', CreatureKind.Forgebrute, workshop >= 4 && lair >= 3),
+      row('ironhide', CreatureKind.Ironhide, lair >= 4 && hatch >= 4 && (training >= 2 || pit >= 1)),
+    ]);
+
+    // A full vault wastes every load the Scrabblers bring home
+    if (this.gold >= this.vaultCap() - 0.5 && this.time - this.vaultAlertAt > 60 && !this.gameOver && this.time > 5) {
+      this.vaultAlertAt = this.time;
+      this.hud.pushAlert({ kind: 'warn', icon: 'treasury', text: 'The vault is full. Build more Treasury.' });
     }
   }
 
@@ -1433,6 +2334,7 @@ export class Game {
         }
         if (this.sightArmed) {
           this.sightArmed = false;
+          this.renderer.setRangeRing(0, 0, 0, 0, false);
           this.castSightAt(tx, ty);
           return;
         }
@@ -1446,11 +2348,16 @@ export class Game {
         if (this.possessArmed && c && !c.isHero) {
           this.possessArmed = false;
           if (this.mana < this.manaPrice(POSSESS_COST)) {
-            this.hud.say('Not enough mana to Possess.');
+            this.deny('Not enough mana to Possess.');
             return;
           }
           this.mana -= this.manaPrice(POSSESS_COST);
           this.enterPossession(c);
+          return;
+        }
+        if (this.possessArmed) {
+          // Missed: keep the spell armed and say what it wants
+          this.deny('Possess needs one of your own minions.');
           return;
         }
         // Shift-click: toggle multi-select without Hand pick-up
@@ -1473,6 +2380,11 @@ export class Game {
           this.pickUp(c);
           return;
         }
+        // An invader with no squad to send — read them instead
+        if (c && c.isHero) {
+          this.inspectHero(c);
+          return;
+        }
         // Empty tile with selection → attack-move / rally attack
         if (this.selectedGroup.some((x) => x.alive && !x.held)) {
           const walk =
@@ -1482,8 +2394,9 @@ export class Game {
             return;
           }
         }
-        // Empty / invalid — deselect
+        // Nothing to command — deselect, and describe a room or fixture if one is here
         this.clearSelection();
+        this.inspectTileAt(tx, ty);
       } else {
         this.paint = true;
         this.lastPaint = null;
@@ -1497,18 +2410,7 @@ export class Game {
 
   private handleSecondaryAt(tx: number, ty: number, worldHit?: THREE.Vector3): void {
     try {
-      if (this.caveInArmed || this.revealArmed || this.sightArmed || this.callArmed) {
-        this.caveInArmed = false;
-        this.revealArmed = false;
-        this.sightArmed = false;
-        this.callArmed = false;
-        this.hud.setSpellArmed('caveIn', false);
-        this.hud.setSpellArmed('reveal', false);
-        this.hud.setSpellArmed('sight', false);
-        this.hud.setSpellArmed('callToArms', false);
-        this.hud.say('Spell dispelled.');
-        return;
-      }
+      if (this.disarmSpells(true)) return;
       // Hand tool: right-click / long-press = conclusive slap (hovered, selected, or held)
       if (this.tool === 'select') {
         let c: Creature | null = null;
@@ -1542,7 +2444,11 @@ export class Game {
         tile.mark = MarkType.None;
         this.marksDirty = true;
         this.flushMarks();
+        this.audio.play('mark');
+        return;
       }
+      // Right-click on nothing with a tool in hand puts the tool away
+      if (this.tool !== 'select') this.setTool('select');
     } catch (err) {
       console.warn('[underkeep] secondary input failed', err);
     }
@@ -1553,10 +2459,11 @@ export class Game {
     if (!tp || !this.grid.inBounds(tp.x, tp.y)) {
       this.renderer.setHover(0, 0, false);
       this.renderer.setKeeperHand(0, 0, false);
+      this.renderer.setRangeRing(0, 0, 0, 0, false);
+      this.hud.setHoverInfo(null);
       return;
     }
     const w = this.grid.tileToWorld(tp.x, tp.y);
-    this.renderer.setHover(w.x, w.z, true, this.toolColor());
     const tile = this.grid.get(tp.x, tp.y);
     const hit = this.pointerToWorld(e, canvas);
     if (this.tool === 'select') {
@@ -1567,133 +2474,167 @@ export class Game {
     } else {
       this.renderer.setKeeperHand(0, 0, false);
     }
-    if (tile) {
-      let room =
-        tile.room !== RoomType.None
-          ? ` · ${['', 'Treasury', 'Lair', 'Hatchery', 'Training', 'Library', 'Portal', 'Guard', 'Workshop', 'Prison', 'Torture Chamber', 'Graveyard', 'Temple', 'Combat Pit', 'Wagerden'][tile.room]}`
-          : '';
-      if (tile.room === RoomType.Hatchery) room += ` · food ${Math.floor(this.hatcheryFood)}`;
-      if (tile.room === RoomType.Workshop) room += ` · kits D${this.doorKits}/S${this.sentryKits}/P${this.spikeKits}`;
-      if (
-        tile.room === RoomType.Lair ||
-        tile.room === RoomType.Hatchery ||
-        tile.room === RoomType.Library
-      ) {
-        const sz = this.grid.largestContiguousRoom(tile.room);
-        const bonus = roomSizeEfficiencyBonus(sz);
-        if (sz > 0) {
-          room += ` · size ${sz}`;
-          if (bonus > 0) room += ` · +${Math.round(bonus * 100)}% eff`;
-        }
-        if (tile.room === RoomType.Library) {
-          room += ` · rank ${this.researchRank}${
-            this.researchRank >= RESEARCH_CAP
-              ? ' · grave rite'
-              : this.researchRank >= 3
-                ? ' · spells −20%'
-                : ''
-          }`;
-        }
-      }
-      if (tile.room === RoomType.Prison) {
-        const held = this.creatures.filter((c) => c.alive && c.isPrisoner);
-        room += ` · prisoners ${held.length}`;
-        const owing = held.reduce((sum, c) => sum + Math.max(0, this.ransomCap(c) - c.ransomPaid), 0);
-        if (owing > 0) room += ` · ransom ${owing}g`;
-      }
-      if (tile.room === RoomType.Torture) {
-        const breaking = this.creatures.filter(
-          (c) => c.alive && c.isPrisoner && !c.confessed && this.grid.get(c.x, c.y)?.room === RoomType.Torture
-        ).length;
-        if (breaking > 0) room += ` · breaking ${breaking}`;
-      }
-      if (tile.room === RoomType.Casino) {
-        room += ` · stake ${WAGER_STAKE}g`;
-      }
-      if (tile.room === RoomType.Graveyard) {
-        const yard = this.grid.countRoom(RoomType.Graveyard);
-        room += ` · corpses ${this.corpses.length}`;
-        room += yard >= GRAVEYARD_LEECH_TILES ? ' · drinks heroes' : ` · ${GRAVEYARD_LEECH_TILES - yard} to drink`;
-        if (this.researchRank >= RESEARCH_CAP) room += ' · rite mends leeches';
-      }
-      if (tile.room === RoomType.Temple) {
-        room += ` · praying ${this.templePrayCount} · vault +${this.grid.countRoom(RoomType.Temple) * TEMPLE_MANA_PER_TILE}`;
-        if (this.templeWardActive()) room += ' · Heart ward';
-      }
-      if (tile.room === RoomType.CombatPit) {
-        const pitters = this.creatures.filter(
-          (c) => c.alive && !c.isHero && c.job === JobType.Train && this.grid.get(c.x, c.y)?.room === RoomType.CombatPit
-        ).length;
-        room += ` · sparring ${pitters}`;
-      }
-      if (tile.door === DoorState.Closed) {
-        const integ = Math.round(this.doorIntegrity(tp.x, tp.y));
-        room += ` · Door (closed · ${integ} integrity)`;
-      }
-      if (tile.door === DoorState.Open) room += ' · Door (open)';
-      if (tile.trap === TrapType.Sentry) room += ' · Sentry trap';
-      if (tile.trap === TrapType.Spike) room += ' · Spike trap';
-      if (tile.rally) room += ' · Rally flag';
-      if (tile.room === RoomType.Lair) {
-        const beds = this.grid.countRoom(RoomType.Lair);
-        room += ` · beds ${this.countOccupiedBeds()}/${beds}`;
-      }
-      const dig = tile.digProgress > 0 ? ` · dig ${Math.floor(tile.digProgress * 100)}%` : '';
-      const kindLabel =
-        tile.kind === TileKind.Gem
-          ? 'Gem seam'
-          : tile.kind === TileKind.Gold
-          ? 'Gold'
-          : tile.kind === TileKind.Earth
-            ? 'Earth'
-            : tile.kind === TileKind.Rock
-              ? 'Rock'
-              : tile.kind === TileKind.Lava
-                ? 'Lava'
-                : tile.kind === TileKind.Water
-                  ? 'Water'
-                  : tile.kind === TileKind.BridgeWood
-                    ? 'Wood Bridge'
-                    : tile.kind === TileKind.BridgeStone
-                      ? 'Stone Bridge'
-                      : tile.kind === TileKind.HeroGate
-                        ? 'Hero Gate'
-                        : TileKind[tile.kind];
-      let tip = `(${tp.x},${tp.y}) ${kindLabel}${tile.fortified ? ' [fortified]' : ''}${room}${dig}`;
-      if (this.caveInArmed) tip = `CAVE-IN · click earth, gold, or a fortified wall · ${tip}`;
-      if (this.revealArmed || this.sightArmed) tip = `SIGHT · click the dark to peel fog · ${tip}`;
-      if (this.callArmed) tip = `CALL TO ARMS · click claimed land · ${tip}`;
-      if (this.tool === 'select') {
-        const c = this.creatureAt(tp.x, tp.y);
-        if (c && !c.isHero) {
-          tip += ` · ${c.kind} mood ${Math.floor(c.mood)} · eff ${Math.round(c.workEfficiency() * 100)}%`;
-          if (this.isSulking(c)) tip += ' · sulking';
-          if (c.bloodedFor > 0) tip += ' · bloodied';
-        } else if (c && c.isHero && c.goldCarried > 0) {
-          tip += ` · carrying ${Math.floor(c.goldCarried)} gold`;
-        } else if (this.held) {
-          tip += ' · drop here';
-        } else if (this.selectedGroup.some((x) => x.alive && !x.held)) {
-          tip += ' · click to attack-move';
-        }
-      } else if (this.tool === 'dig') {
-        if (isDiggableKind(tile.kind)) tip += tile.mark === MarkType.Dig ? ' · click to unmark' : ' · click to mark Dig';
-        else if (tile.kind === TileKind.Rock) tip += ' · cannot dig';
-      } else if (this.tool === 'claim') {
-        if (tile.kind === TileKind.Dirt) tip += tile.mark === MarkType.Claim ? ' · click to unmark' : ' · click to claim';
-        else if (tile.kind !== TileKind.Claimed && tile.kind !== TileKind.Heart) tip += ' · need dug dirt';
-      } else if (this.tool === 'fortify') {
-        if (tile.kind === TileKind.Earth && this.grid.hasAdjacentClaimed(tp.x, tp.y)) {
-          tip += tile.mark === MarkType.Fortify ? ' · click to unmark' : ' · click to fortify';
-        } else if (tile.kind === TileKind.Gold || tile.kind === TileKind.Gem || tile.kind === TileKind.Rock) {
-          tip += ' · cannot fortify';
-        }
-      }
-      this.hud.setTooltip(tip);
+    if (!tile) {
+      this.renderer.setHover(w.x, w.z, true, this.toolColor());
+      return;
     }
+    const d = this.describeTile(tp.x, tp.y);
+    const info: HoverInfo = { title: d?.title ?? 'Tile', tags: (d?.facts ?? []).map(([k, v]) => `${k} ${v}`) };
+    // ok: the click will do something. bad: it will be refused.
+    let verdict: 'ok' | 'bad' | 'spell' | null = null;
+    const claimedLand = tile.kind === TileKind.Claimed || tile.kind === TileKind.Heart;
+    let ring = false;
+
+    if (this.caveInArmed) {
+      const can = isDiggableKind(tile.kind) || tile.fortified || tile.kind === TileKind.Wall;
+      info.hint = can ? 'Cave-In — click to bring it down' : 'Cave-In needs earth, gold or a fortified wall';
+      verdict = can ? 'spell' : 'bad';
+    } else if (this.sightArmed || this.revealArmed) {
+      info.hint = 'Sight of Evil — click to peel back the dark';
+      verdict = 'spell';
+      ring = true;
+      this.renderer.setRangeRing(w.x, w.z, 4.4 * TILE_SIZE, 0x88ddff, true);
+    } else if (this.callArmed) {
+      info.hint = claimedLand ? 'Call to Arms — click to plant the banner' : 'Call to Arms needs claimed land';
+      verdict = claimedLand ? 'spell' : 'bad';
+    } else if (this.tool === 'select') {
+      const c = this.creatureAt(tp.x, tp.y, hit ?? undefined);
+      const squad = this.selectedGroup.some((x) => x.alive && !x.held && !x.isWorker);
+      if (this.possessArmed) {
+        info.hint = c && !c.isHero ? 'Possess — click to ride this minion' : 'Possess — click one of your minions';
+        verdict = c && !c.isHero ? 'spell' : null;
+      } else if (this.held) {
+        const can = this.grid.isWalkable(tp.x, tp.y);
+        info.hint = can ? 'Click to drop here · right-click to slap' : 'Cannot drop here';
+        verdict = can ? 'ok' : 'bad';
+      } else if (c && !c.isHero) {
+        info.title = `${KIND_NAMES[c.kind] ?? c.kind} · Lv${c.level}`;
+        info.tags = [
+          `HP ${Math.ceil(c.hp)}/${Math.ceil(c.maxHp)}`,
+          ...(c.isWorker ? [] : [`mood ${Math.floor(c.mood)}`]),
+          `works at ${Math.round(c.workEfficiency() * 100)}%`,
+        ];
+        if (this.isSulking(c)) info.tags.push('sulking');
+        if (c.bloodedFor > 0) info.tags.push('bloodied');
+        info.hint = 'Click to pick up · right-click to slap · Shift-click to add to squad';
+        verdict = 'ok';
+      } else if (c && c.isHero) {
+        info.title = c.isChampion ? 'Sir Brightbane' : KIND_NAMES[c.kind] ?? 'Hero';
+        info.tags = [`HP ${Math.ceil(c.hp)}/${Math.ceil(c.maxHp)}`];
+        if (c.goldCarried > 0) info.tags.push(`carrying ${Math.floor(c.goldCarried)}g`);
+        if (c.knockedOut || c.isPrisoner) {
+          info.hint = 'Click to carry to a Prison';
+          verdict = 'ok';
+        } else {
+          info.hint = squad ? 'Click to send your squad at them' : 'Click to inspect';
+          verdict = squad ? 'bad' : null;
+        }
+      } else if (this.selectedGroup.some((x) => x.alive && !x.held)) {
+        const can = this.grid.isWalkable(tp.x, tp.y, { allowHazard: true }) || tile.kind === TileKind.Heart;
+        info.hint = can ? (squad ? 'Click to attack-move here' : 'Click to send them here') : 'They cannot walk there';
+        verdict = can ? 'ok' : 'bad';
+      } else if (tile.room !== RoomType.None || tile.door !== DoorState.None || tile.trap !== TrapType.None || tile.kind === TileKind.Heart) {
+        info.hint = 'Click for details';
+      }
+    } else if (this.tool === 'dig') {
+      if (isDiggableKind(tile.kind)) {
+        info.hint = tile.mark === MarkType.Dig ? 'Click to untag' : 'Click or drag to tag for digging';
+        verdict = 'ok';
+      } else if (tile.kind === TileKind.Rock) {
+        info.hint = 'Bedrock cannot be dug';
+        verdict = 'bad';
+      } else {
+        info.hint = 'Already open';
+      }
+    } else if (this.tool === 'claim') {
+      if (tile.kind === TileKind.Dirt) {
+        info.hint = tile.mark === MarkType.Claim ? 'Click to untag' : 'Click or drag to claim';
+        verdict = 'ok';
+      } else if (claimedLand) {
+        info.hint = 'Already yours';
+      } else {
+        info.hint = 'Dig it out first';
+        verdict = 'bad';
+      }
+    } else if (this.tool === 'fortify') {
+      if (tile.kind === TileKind.Earth && !tile.fortified && this.grid.hasAdjacentClaimed(tp.x, tp.y)) {
+        info.hint = tile.mark === MarkType.Fortify ? 'Click to untag' : 'Click or drag to fortify';
+        verdict = 'ok';
+      } else if (tile.fortified) {
+        info.hint = 'Already fortified';
+      } else {
+        info.hint = tile.kind === TileKind.Earth ? 'Only earth beside claimed floor can be fortified' : 'Only earth can be fortified';
+        verdict = 'bad';
+      }
+    } else if (this.tool === 'sell') {
+      const can =
+        tile.kind !== TileKind.Heart &&
+        tile.kind !== TileKind.HeroGate &&
+        tile.room !== RoomType.Portal &&
+        (tile.room !== RoomType.None || tile.door !== DoorState.None || tile.trap !== TrapType.None || tile.rally);
+      if (can) {
+        const refund =
+          tile.door !== DoorState.None
+            ? Math.floor(DOOR_COST * 0.5)
+            : tile.trap !== TrapType.None
+              ? Math.floor((tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST) * 0.5)
+              : tile.rally
+                ? Math.floor(RALLY_COST * 0.5)
+                : Math.floor(ROOM_COST[tile.room] * 0.5);
+        info.hint = `Click to sell for ${refund}g`;
+        verdict = 'ok';
+      } else {
+        info.hint = 'Nothing here to sell';
+        verdict = 'bad';
+      }
+    } else if (this.tool === 'bridgeWood' || this.tool === 'bridgeStone') {
+      const can = this.grid.canPlaceBridge(tp.x, tp.y);
+      info.hint = can ? 'Click to lay a bridge' : 'Bridges span lava or water, from a bank you can walk on';
+      verdict = can ? 'ok' : 'bad';
+    } else if (this.tool === 'door') {
+      if (tile.door !== DoorState.None) {
+        info.hint = `Click to ${tile.door === DoorState.Closed ? 'open' : 'close'} · right-click to brace (${DOOR_BRACE_COST}g)`;
+        verdict = 'ok';
+      } else {
+        const can = this.grid.canPlaceDoor(tp.x, tp.y);
+        info.hint = can ? 'Click to hang a door' : 'Doors need a one-tile corridor between two walls';
+        verdict = can ? 'ok' : 'bad';
+      }
+    } else if (this.tool === 'sentry' || this.tool === 'spike') {
+      const can = tile.kind === TileKind.Claimed && tile.trap === TrapType.None;
+      info.hint = can ? 'Click to set the trap' : tile.trap !== TrapType.None ? 'Already trapped' : 'Traps sit on claimed floor';
+      verdict = can ? 'ok' : 'bad';
+    } else if (this.tool === 'rally') {
+      const can = tile.kind === TileKind.Claimed;
+      info.hint = can ? (tile.rally ? 'Click to strike the banner' : 'Click to plant the banner') : 'Banners stand on claimed floor';
+      verdict = can ? 'ok' : 'bad';
+    } else {
+      const room = ROOM_BY_TOOL[this.tool];
+      if (room !== undefined) {
+        const cost = ROOM_COST[room];
+        const can = tile.kind === TileKind.Claimed && tile.room === RoomType.None;
+        if (!can) {
+          info.hint = tile.room !== RoomType.None ? 'Already a room — sell it first' : 'Rooms need claimed floor';
+          verdict = 'bad';
+        } else if (this.gold < cost) {
+          info.hint = `${ROOM_NAMES[room]} costs ${cost}g a tile`;
+          verdict = 'bad';
+        } else {
+          info.hint = `Click or drag to lay ${ROOM_NAMES[room]} · ${cost}g a tile`;
+          verdict = 'ok';
+        }
+      }
+    }
+    if (!ring) this.renderer.setRangeRing(0, 0, 0, 0, false);
+    info.tone = verdict ?? undefined;
+    const color = verdict === 'bad' ? 0xff4433 : verdict === 'spell' ? 0xa090ff : this.toolColor();
+    this.renderer.setHover(w.x, w.z, !this.placeStart, color);
+    this.hud.setHoverInfo(info);
   }
 
   private panCameraByScreen(dx: number, dy: number): void {
+    if (this.possessed) return;
+    this.camGoal = null;
     const cam = this.renderer.camera;
     const forward = new THREE.Vector3();
     cam.getWorldDirection(forward);
@@ -1828,7 +2769,19 @@ export class Game {
     if (this.selected) this.selected.selected = false;
     this.selected = null;
     this.selectedGroup = [];
+    this.inspectedHero = null;
+    this.inspectedTile = null;
     this.hud.hideInspector();
+  }
+
+  private inspectHero(c: Creature): void {
+    for (const o of this.selectedGroup) o.selected = false;
+    this.selected = null;
+    this.selectedGroup = [];
+    this.inspectedTile = null;
+    this.inspectedHero = c;
+    this.audio.play('click');
+    this.refreshInspector();
   }
 
   private syncSelectionPrimary(): void {
@@ -1852,6 +2805,8 @@ export class Game {
     this.selectedGroup = [c];
     this.selected = c;
     c.selected = true;
+    this.inspectedHero = null;
+    this.inspectedTile = null;
     this.refreshInspector();
   }
 
@@ -1933,6 +2888,11 @@ export class Game {
             console.warn('[underkeep] move order unit failed', err);
           }
         }
+        try {
+          const mw = this.grid.tileToWorld(tx, ty);
+          this.renderer.spawnPing(mw.x, mw.z, 0x9adf7a, 1.6);
+          this.audio.play('order');
+        } catch { /* ignore fx */ }
         this.hud.sayNow('Move order issued.');
         return;
       }
@@ -1965,7 +2925,9 @@ export class Game {
         const w = this.grid.tileToWorld(tx, ty);
         if (Number.isFinite(w.x) && Number.isFinite(w.z)) {
           this.renderer.spawnFx(new THREE.Vector3(w.x, 0.9, w.z), towardHero ? 0xff6040 : 0xffcc44, 0.55);
+          this.renderer.spawnPing(w.x, w.z, towardHero ? 0xff6040 : 0xffcc44, 2);
         }
+        this.audio.play('order');
       } catch { /* ignore fx */ }
       this.hud.sayNow(towardHero ? MENTOR_LINES.attackHero : MENTOR_LINES.attackMove);
       this.refreshInspector();
@@ -1976,27 +2938,15 @@ export class Game {
 
   private refreshInspector(): void {
     try {
-      const c = this.held ?? this.selected;
+      if (this.inspectedHero && !this.inspectedHero.alive) this.inspectedHero = null;
+      const c = this.held ?? this.selected ?? this.inspectedHero;
       if (!c || !c.alive) {
+        if (this.inspectedTile && this.showTileInspector(this.inspectedTile.x, this.inspectedTile.y)) return;
+        this.inspectedTile = null;
         this.hud.hideInspector();
         return;
       }
       c.clampStats();
-      const kindNames: Record<string, string> = {
-        scrabbler: 'Scrabbler',
-        skitterwing: 'Skitterwing',
-        rattlekin: 'Rattlekin',
-        emberling: 'Emberling',
-        gravemage: 'Gravemage',
-        thornwitch: 'Thornwitch',
-        bonewretch: 'Bonewretch',
-        nightleech: 'Nightleech',
-        forgebrute: 'Forgebrute',
-        ironhide: 'Ironhide',
-        hero_knight: 'Hero Knight',
-        hero_archer: 'Hero Archer',
-        ashreaver: 'Ashreaver',
-      };
       const jobRaw = this.isSulking(c)
         ? 'sulking'
         : typeof c.job === 'string' && c.job.length > 0
@@ -2020,10 +2970,48 @@ export class Game {
                     ? 'Fleeing'
                     : jobRaw.charAt(0).toUpperCase() + jobRaw.slice(1);
       const groupN = this.selectedGroup.filter((x) => x.alive).length;
-      let kindLabel = c.isChampion ? 'Sir Brightbane' : (kindNames[c.kind] ?? String(c.kind));
+      let kindLabel = c.isChampion ? 'Sir Brightbane' : (KIND_NAMES[c.kind] ?? String(c.kind));
       if (c.isChampion && c.ward > 0) kindLabel += ' · Ward';
       if (c.enraged) kindLabel += ' · Enraged';
-      if (c.isHero && c.goldCarried > 0) kindLabel += ` · ${Math.floor(c.goldCarried)}g`;
+
+      const facts: Array<[string, string]> = [['Level', String(c.level)], ['Strike', String(Math.round(c.damage))]];
+      if (!c.isHero && !c.isWorker) {
+        const wage = CREATURE_STATS[c.kind]?.goldWage ?? 0;
+        facts.push(['Wage', wage > 0 ? `${wage}g a payday` : 'None']);
+      }
+      if (c.isHero && c.goldCarried > 0) facts.push(['Carrying', `${Math.floor(c.goldCarried)}g`]);
+      if (c.isChampion && c.ward > 0) facts.push(['Ward', `${Math.ceil(c.ward)}`]);
+      if (c.hasTalisman) facts.push(['Talisman', 'Blessed']);
+      if (c.isPrisoner) facts.push(['Ransom', `${Math.floor(c.ransomPaid)}/${this.ransomCap(c)}g`]);
+
+      const actions: InspectorAction[] = [{ id: 'focus', label: 'Find', icon: 'focus' }];
+      let note = '';
+      if (!c.isHero) {
+        if (c.held) actions.push({ id: 'drop', label: 'Drop', icon: 'hand' });
+        else actions.push({ id: 'pick', label: 'Pick up', icon: 'hand' });
+        actions.push({ id: 'slap', label: 'Slap', icon: 'slap' });
+        const riding = this.possessed === c;
+        actions.push({
+          id: 'possess',
+          label: riding ? 'Release' : 'Possess',
+          icon: 'possess',
+          disabled: !riding && (this.mana < this.manaPrice(POSSESS_COST) || c.knockedOut),
+        });
+        if (this.isSulking(c)) note = 'Unpaid and sulking. Cover the next payday or they may walk out.';
+        else if (c.knockedOut) note = 'Out cold. A Scrabbler will drag them to a bed — or cast Heal.';
+      } else if (c.knockedOut || c.isPrisoner) {
+        note = c.isPrisoner
+          ? 'Yours to ransom, break in the Torture Chamber, or leave to rot.'
+          : 'Down but breathing. Carry them to a Prison before they wake.';
+      } else {
+        actions.push({
+          id: 'strike',
+          label: 'Lightning',
+          icon: 'lightning',
+          disabled: this.mana < this.manaPrice(LIGHTNING_COST),
+        });
+        note = c.isChampion ? 'The order\'s champion. His ward eats the first blows.' : 'An invader. Lightning will seek this one first while you watch them.';
+      }
       this.hud.showInspector({
         kind: groupN > 1 ? `${kindLabel} (+${groupN - 1})` : kindLabel,
         job: groupN > 1 ? `${jobLabel} · squad ${groupN}` : jobLabel,
@@ -2035,6 +3023,12 @@ export class Game {
         efficiency: c.workEfficiency(),
         held: c.held,
         worker: c.isWorker,
+        noNeeds: c.isHero,
+        icon: c.isHero ? 'hero' : c.isWorker ? 'dig' : 'minions',
+        tone: c.isHero ? 'foe' : 'friend',
+        facts,
+        note,
+        actions,
       });
     } catch (err) {
       console.warn('[underkeep] refreshInspector failed', err);
@@ -2079,6 +3073,7 @@ export class Game {
     }
     this.marksDirty = true;
     this.flushMarks();
+    this.audio.play('mark');
   }
 
   private applyTool(x: number, y: number): void {
@@ -2093,19 +3088,19 @@ export class Game {
         this.applyMarkStroke(tile, MarkType.Dig);
         if (tile.digProgress <= 0) tile.digProgress = 0;
       } else if (!this.lastPaint && tile.kind === TileKind.Rock) {
-        this.hud.sayNow(MENTOR_LINES.cannotDig);
+        this.deny(MENTOR_LINES.cannotDig);
       }
     } else if (this.tool === 'claim') {
       if (tile.kind === TileKind.Dirt) {
         this.applyMarkStroke(tile, MarkType.Claim);
       } else if (!this.lastPaint && tile.kind !== TileKind.Claimed && tile.kind !== TileKind.Heart) {
-        this.hud.sayNow(MENTOR_LINES.cannotClaim);
+        this.deny(MENTOR_LINES.cannotClaim);
       }
     } else if (this.tool === 'fortify') {
       if (tile.kind === TileKind.Earth && this.grid.hasAdjacentClaimed(x, y)) {
         this.applyMarkStroke(tile, MarkType.Fortify);
       } else if (!this.lastPaint && (tile.kind === TileKind.Gold || tile.kind === TileKind.Gem || tile.kind === TileKind.Rock || tile.fortified)) {
-        this.hud.sayNow(MENTOR_LINES.cannotFortify);
+        this.deny(MENTOR_LINES.cannotFortify);
       }
     } else if (this.tool === 'bridgeWood' || this.tool === 'bridgeStone') {
       this.placeBridge(x, y, this.tool === 'bridgeStone');
@@ -2116,38 +3111,49 @@ export class Game {
           tile.door = DoorState.Closed;
           this.doorHp.set(`${x},${y}`, DOOR_HP);
           this.requestStructuralRebuild();
+          this.onBuilt(x, y);
           this.mentioneOnce('doorBuilt', MENTOR_LINES.doorBuilt);
           this.saveNow();
         } else if (tile.door === DoorState.Closed) {
           tile.door = DoorState.Open;
           this.forgetSwung(x, y);
           this.requestStructuralRebuild();
+          this.audio.play('click');
           this.hud.say(MENTOR_LINES.doorOpen);
           this.saveNow();
         } else {
           tile.door = DoorState.Closed;
           this.forgetSwung(x, y);
           this.requestStructuralRebuild();
+          this.audio.play('click');
           this.hud.say(MENTOR_LINES.doorClosed);
           this.saveNow();
         }
+      } else if (!this.lastPaint) {
+        this.deny('A door needs a one-tile corridor of claimed floor between two walls.');
       }
     } else if (this.tool === 'sentry') {
       if (tile.kind === TileKind.Claimed && tile.trap === TrapType.None) {
         if (!this.spendDoorOrSentry('sentry')) return;
         tile.trap = TrapType.Sentry;
         this.requestStructuralRebuild();
+        this.onBuilt(x, y, 0xffc060);
         this.mentioneOnce('sentryBuilt', MENTOR_LINES.sentryBuilt);
         this.saveNow();
+      } else if (!this.lastPaint) {
+        this.deny(tile.trap !== TrapType.None ? 'That tile is already trapped.' : 'Traps sit on claimed floor.');
       }
     } else if (this.tool === 'spike') {
       if (tile.kind === TileKind.Claimed && tile.trap === TrapType.None) {
         if (!this.spendSpike()) return;
         tile.trap = TrapType.Spike;
         this.requestStructuralRebuild();
+        this.onBuilt(x, y, 0xff6655);
         this.audio.play('trap');
         this.mentioneOnce('spikeBuilt', MENTOR_LINES.spikeBuilt);
         this.saveNow();
+      } else if (!this.lastPaint) {
+        this.deny(tile.trap !== TrapType.None ? 'That tile is already trapped.' : 'Traps sit on claimed floor.');
       }
     } else if (this.tool === 'rally') {
       if (tile.kind === TileKind.Claimed) {
@@ -2159,7 +3165,7 @@ export class Game {
           return;
         }
         if (this.gold < RALLY_COST) {
-          this.hud.sayNow(`A banner costs ${RALLY_COST} gold.`);
+          this.deny(`A banner costs ${RALLY_COST} gold.`);
           return;
         }
         this.gold -= RALLY_COST;
@@ -2167,6 +3173,7 @@ export class Game {
         for (const t of this.grid.tiles) t.rally = false;
         tile.rally = true;
         this.requestStructuralRebuild();
+        this.onBuilt(x, y, 0xff8844);
         this.hud.say(MENTOR_LINES.rallyPlanted);
         // Snap fighters to Guard on the flag
         for (const c of this.creatures) {
@@ -2203,18 +3210,19 @@ export class Game {
       const room = roomMap[this.tool];
       if (room) {
         if (tile.kind !== TileKind.Claimed || tile.room !== RoomType.None) {
-          if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.cannotRoom);
+          if (!this.lastPaint) this.deny(MENTOR_LINES.cannotRoom);
           return;
         }
         const cost = ROOM_COST[room];
         if (this.gold < cost) {
-          if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.needGold.replace('%g', String(cost)));
+          if (!this.lastPaint) this.deny(MENTOR_LINES.needGold.replace('%g', String(cost)));
           return;
         }
         if (this.gold >= cost) {
           this.gold -= cost;
           tile.room = room;
           this.requestStructuralRebuild();
+          this.onBuilt(x, y);
           this.mentioneOnce('firstRoom', MENTOR_LINES.firstRoom);
           if (room === RoomType.Lair) {
             this.mentioneOnce('lairBuilt', MENTOR_LINES.lairBuilt);
@@ -2497,7 +3505,7 @@ export class Game {
       return true;
     }
     if (this.gold < SPIKE_COST) {
-      this.hud.sayNow(`Spike plates cost ${SPIKE_COST} gold — or a Forgebrute kit.`);
+      this.deny(`Spike plates cost ${SPIKE_COST} gold — or a Forgebrute kit.`);
       return false;
     }
     this.gold -= SPIKE_COST;
@@ -2632,42 +3640,65 @@ export class Game {
     const prev = this.simSpeed;
     this.simSpeed = speed;
     this.hud.setSpeed(speed);
+    if (prev !== speed) this.audio.play('click');
     this.syncMissionHud();
     if (speed === 0 && prev !== 0) this.mentioneOnce('paused', MENTOR_LINES.paused);
     else if (speed > 1 && prev <= 1) this.mentioneOnce('speedUp', MENTOR_LINES.speedUp);
   }
 
-  /** Click the minimap to swing the keeper's view. */
+  /** Click or drag on the minimap to move the keeper's view. */
   private focusMinimap(tx: number, ty: number): void {
     if (this.possessed) return;
-    if (!this.grid.inBounds(tx, ty)) return;
-    const cam = this.renderer.camera;
-    const ox = cam.position.x - this.camTarget.x;
-    const oy = cam.position.y;
-    const oz = cam.position.z - this.camTarget.z;
-    const w = this.grid.tileToWorld(tx, ty);
-    this.camTarget.set(w.x, 0, w.z);
-    cam.position.set(w.x + ox, oy, w.z + oz);
-    cam.lookAt(this.camTarget.x, 0, this.camTarget.z);
+    this.focusTile(tx, ty, false);
   }
 
-  private updateMinimap(): void {
+  private updateMinimap(terrain = false): void {
+    const g = this.grid;
+    const dots: MinimapDot[] = [];
+    for (const c of this.creatures) {
+      if (!c.alive || c.held) continue;
+      const tx = Math.round(c.x);
+      const ty = Math.round(c.y);
+      if (!g.isExplored(tx, ty)) continue;
+      dots.push({
+        x: c.wx / TILE_SIZE + g.width / 2 - 0.5,
+        y: c.wz / TILE_SIZE + g.height / 2 - 0.5,
+        type: c.isHero ? (c.knockedOut || c.isPrisoner ? 'prisoner' : 'hero') : c.selected ? 'selected' : c.isWorker ? 'worker' : 'minion',
+      });
+    }
+    // Camera footprint: where the four screen corners land on the floor
+    let view: Array<{ x: number; y: number }> | undefined;
+    if (!this.possessed) {
+      const pts: Array<{ x: number; y: number }> = [];
+      for (const [nx, ny] of [[-1, 1], [1, 1], [1, -1], [-1, -1]] as const) {
+        const hit = this.renderer.raycastGround(nx, ny);
+        if (!hit) break;
+        pts.push({ x: hit.x / TILE_SIZE + g.width / 2, y: hit.z / TILE_SIZE + g.height / 2 });
+      }
+      if (pts.length === 4) view = pts;
+    }
     this.hud.drawMinimap({
-      width: this.grid.width,
-      height: this.grid.height,
-      heartX: this.grid.heartPos.x,
-      heartY: this.grid.heartPos.y,
-      portalX: this.grid.portalPos.x,
-      portalY: this.grid.portalPos.y,
-      gateX: this.grid.gatePos.x,
-      gateY: this.grid.gatePos.y,
-      kindAt: (x, y) => this.grid.get(x, y)?.kind ?? 0,
-      exploredAt: (x, y) => !!this.grid.get(x, y)?.explored,
-      roomAt: (x, y) => this.grid.get(x, y)?.room ?? 0,
+      width: g.width,
+      height: g.height,
+      heartX: g.heartPos.x,
+      heartY: g.heartPos.y,
+      portalX: g.portalPos.x,
+      portalY: g.portalPos.y,
+      gateX: g.gatePos.x,
+      gateY: g.gatePos.y,
+      kindAt: (x, y) => g.get(x, y)?.kind ?? 0,
+      exploredAt: (x, y) => !!g.get(x, y)?.explored,
+      roomAt: (x, y) => g.get(x, y)?.room ?? 0,
       claimedPortalAt: (x, y) => {
-        const t = this.grid.get(x, y);
+        const t = g.get(x, y);
         return !!t && t.room === RoomType.Portal && t.kind === TileKind.Claimed;
       },
+      markAt: (x, y) => g.get(x, y)?.mark ?? 0,
+      fortifiedAt: (x, y) => !!g.get(x, y)?.fortified,
+      dots,
+      view,
+      terrain,
+      heartAlarm: this.time - this.heartAlertAt < 6,
     });
   }
 
@@ -2678,11 +3709,10 @@ export class Game {
       this.gameOver = true;
       this.hud.sayNow(MENTOR_LINES.winGold);
       this.audio.play('win');
-      this.hud.showOverlay(
-        'Victory — Gold',
-        MENTOR_LINES.winGold + ' The Underkeep gleams. ' + this.sessionLine(),
-        'Reign Again'
-      );
+      this.hud.showOverlay('Victory — Gold', MENTOR_LINES.winGold + ' The Underkeep gleams.', 'Reign Again', undefined, {
+        tone: 'win',
+        stats: this.sessionStats(),
+      });
       return;
     }
     if (this.wavesCleared >= WIN_WAVES) {
@@ -2690,11 +3720,10 @@ export class Game {
       this.gameOver = true;
       this.hud.sayNow(MENTOR_LINES.winWaves);
       this.audio.play('win');
-      this.hud.showOverlay(
-        'Victory',
-        MENTOR_LINES.winWaves + ' The dark endures. ' + this.sessionLine(),
-        'Reign Again'
-      );
+      this.hud.showOverlay('Victory', MENTOR_LINES.winWaves + ' The dark endures.', 'Reign Again', undefined, {
+        tone: 'win',
+        stats: this.sessionStats(),
+      });
     }
   }
 
@@ -2761,56 +3790,61 @@ export class Game {
     const tile = this.grid.get(x, y);
     if (!tile) return;
     if (tile.kind === TileKind.Heart) {
-      if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.cannotSell);
+      if (!this.lastPaint) this.deny(MENTOR_LINES.cannotSell);
       return;
     }
     if (tile.room === RoomType.Portal) {
-      if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.portalCannotSell);
+      if (!this.lastPaint) this.deny(MENTOR_LINES.portalCannotSell);
       return;
     }
     if (tile.kind === TileKind.HeroGate) {
-      if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.gateCannotSell);
+      if (!this.lastPaint) this.deny(MENTOR_LINES.gateCannotSell);
       return;
     }
+    // Bank the refund and say what actually reached the vault (a full vault keeps the rest out)
+    const settle = (refund: number) => {
+      const got = this.addGold(refund);
+      this.requestStructuralRebuild();
+      const w = this.grid.tileToWorld(x, y);
+      if (got > 0) this.floatWorld(w.x, w.z, `+${got}g`, '#ffd24a');
+      this.renderer.spawnPuff(w.x, 0.25, w.z, 0xc8b090, 8);
+      this.audio.play('gold');
+      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(got)));
+      if (got < refund) this.mentioneOnce('treasuryFull', MENTOR_LINES.treasuryFull);
+      this.saveNow();
+    };
     if (tile.door !== DoorState.None) {
       tile.door = DoorState.None;
-      this.addGold(Math.floor(DOOR_COST * 0.5));
-      this.requestStructuralRebuild();
-      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(Math.floor(DOOR_COST * 0.5))));
-      this.saveNow();
+      this.doorHp.delete(`${x},${y}`);
+      this.forgetSwung(x, y);
+      settle(Math.floor(DOOR_COST * 0.5));
       return;
     }
     if (tile.trap !== TrapType.None) {
+      // Spike plates are cheaper than a sentry — refund half of what this trap cost
+      const base = tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST;
       tile.trap = TrapType.None;
-      this.addGold(Math.floor(SENTRY_COST * 0.5));
-      this.requestStructuralRebuild();
-      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(Math.floor(SENTRY_COST * 0.5))));
-      this.saveNow();
+      this.spikeReady.delete(`${x},${y}`);
+      settle(Math.floor(base * 0.5));
       return;
     }
     if (tile.rally) {
       tile.rally = false;
-      this.addGold(Math.floor(RALLY_COST * 0.5));
-      this.requestStructuralRebuild();
-      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(Math.floor(RALLY_COST * 0.5))));
-      this.saveNow();
+      settle(Math.floor(RALLY_COST * 0.5));
       return;
     }
     if (tile.room === RoomType.None) {
-      if (!this.lastPaint) this.hud.sayNow(MENTOR_LINES.cannotSell);
+      if (!this.lastPaint) this.deny(MENTOR_LINES.cannotSell);
       return;
     }
     const refund = Math.floor(ROOM_COST[tile.room] * 0.5);
     tile.room = RoomType.None;
-    this.addGold(refund);
-    this.requestStructuralRebuild();
-    this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(refund)));
-    this.saveNow();
+    settle(refund);
   }
 
   private castSightAt(x: number, y: number): void {
     if (this.mana < this.manaPrice(SIGHT_COST)) {
-      this.hud.sayNow('Not enough mana for Sight of Evil.');
+      this.deny('Not enough mana for Sight of Evil.');
       return;
     }
     this.mana -= this.manaPrice(SIGHT_COST);
@@ -2841,13 +3875,13 @@ export class Game {
 
   private musterAt(x: number, y: number): void {
     if (this.mana < this.manaPrice(CALL_TO_ARMS_COST)) {
-      this.hud.sayNow('Not enough mana to Call to Arms.');
+      this.deny('Not enough mana to Call to Arms.');
       return;
     }
     const tile = this.grid.get(x, y);
     const claimed = tile && (tile.kind === TileKind.Claimed || tile.kind === TileKind.Heart);
     if (!claimed) {
-      this.hud.sayNow('Call to Arms needs claimed land.');
+      this.deny('Call to Arms needs claimed land.');
       this.callArmed = true;
       return;
     }
@@ -2909,15 +3943,16 @@ export class Game {
       x = Math.round(best.x);
       y = Math.round(best.y);
     }
-    const w = this.grid.tileToWorld(x, y);
-    this.camTarget.set(w.x, 0, w.z);
-    const cam = this.renderer.camera;
-    cam.position.set(w.x + 4, Math.max(16, cam.position.y), w.z + 14);
-    cam.lookAt(this.camTarget);
+    this.focusTile(x, y);
   }
 
   private castSpell(spell: SpellId): void {
-    if (this.gameOver) return;
+    if (this.gameOver || this.hud.isOverlayOpen()) return;
+    if (spell === 'caveIn' && (this.sightArmed || this.callArmed || this.possessArmed)) {
+      this.sightArmed = false;
+      this.callArmed = false;
+      this.possessArmed = false;
+    }
     if (spell !== 'caveIn' && this.caveInArmed) {
       this.caveInArmed = false;
       this.hud.setSpellArmed('caveIn', false);
@@ -2929,7 +3964,7 @@ export class Game {
     if (spell === 'createWorker') {
       const cost = this.workerCost();
       if (this.gold < cost) {
-        this.hud.sayNow(`Need ${cost} gold to forge a Scrabbler.`);
+        this.deny(`Need ${cost} gold to forge a Scrabbler.`);
         return;
       }
       // spawn near heart on claimed
@@ -2969,7 +4004,7 @@ export class Game {
     }
     if (spell === 'speed') {
       if (this.mana < this.manaPrice(SPEED_COST)) {
-        this.hud.sayNow(`Speed needs ${this.manaPrice(SPEED_COST)} mana.`);
+        this.deny(`Speed needs ${this.manaPrice(SPEED_COST)} mana.`);
         return;
       }
       this.mana -= this.manaPrice(SPEED_COST);
@@ -2982,22 +4017,26 @@ export class Game {
     }
     if (spell === 'lightning') {
       if (this.mana < this.manaPrice(LIGHTNING_COST)) {
-        this.hud.sayNow(`Lightning needs ${this.manaPrice(LIGHTNING_COST)} mana.`);
+        this.deny(`Lightning needs ${this.manaPrice(LIGHTNING_COST)} mana.`);
         return;
       }
       const heroes = this.creatures.filter(
         (c) => c.alive && c.isHero && !c.knockedOut && !c.isPrisoner
       );
       if (!heroes.length) {
-        this.hud.sayNow('No heroes in the halls.');
+        this.deny('No heroes in the halls.');
         return;
       }
       this.mana -= this.manaPrice(LIGHTNING_COST);
-      const target = heroes.reduce((a, b) => {
-        const da = Math.hypot(a.x - this.grid.heartPos.x, a.y - this.grid.heartPos.y);
-        const db = Math.hypot(b.x - this.grid.heartPos.x, b.y - this.grid.heartPos.y);
-        return da < db ? a : b;
-      });
+      // The hero the keeper is reading takes the bolt; otherwise whoever is nearest the Heart
+      const watched = this.inspectedHero && heroes.includes(this.inspectedHero) ? this.inspectedHero : null;
+      const target =
+        watched ??
+        heroes.reduce((a, b) => {
+          const da = Math.hypot(a.x - this.grid.heartPos.x, a.y - this.grid.heartPos.y);
+          const db = Math.hypot(b.x - this.grid.heartPos.x, b.y - this.grid.heartPos.y);
+          return da < db ? a : b;
+        });
       const from = new THREE.Vector3(
         this.grid.tileToWorld(this.grid.heartPos.x, this.grid.heartPos.y).x,
         4,
@@ -3012,12 +4051,12 @@ export class Game {
     }
     if (spell === 'heal') {
       if (!this.healUnlocked) {
-        this.hud.say('Heal is sealed. Staff a Library with Gravemages to research it.');
+        this.deny('Heal is sealed. Staff a Library with Gravemages to research it.');
         return;
       }
       const cost = this.manaPrice(30);
       if (this.mana < cost) {
-        this.hud.sayNow(`Heal needs ${cost} mana.`);
+        this.deny(`Heal needs ${cost} mana.`);
         return;
       }
       const wounded = this.creatures.some(
@@ -3055,10 +4094,13 @@ export class Game {
         return;
       }
       if (this.mana < this.manaPrice(CAVEIN_COST)) {
-        this.hud.sayNow(`Cave-In needs ${this.manaPrice(CAVEIN_COST)} mana.`);
+        this.deny(`Cave-In needs ${this.manaPrice(CAVEIN_COST)} mana.`);
         return;
       }
+      this.armSpell();
       this.possessArmed = false;
+      this.sightArmed = false;
+      this.callArmed = false;
       this.caveInArmed = true;
       this.hud.setSpellArmed('caveIn', true);
       this.audio.play('spell');
@@ -3077,9 +4119,10 @@ export class Game {
         return;
       }
       if (this.mana < this.manaPrice(REVEAL_COST)) {
-        this.hud.sayNow(`Sight needs ${this.manaPrice(REVEAL_COST)} mana.`);
+        this.deny(`Sight needs ${this.manaPrice(REVEAL_COST)} mana.`);
         return;
       }
+      this.armSpell();
       this.caveInArmed = false;
       this.hud.setSpellArmed('caveIn', false);
       this.revealArmed = true;
@@ -3098,7 +4141,7 @@ export class Game {
         return;
       }
       if (this.mana < this.manaPrice(POSSESS_COST)) {
-        this.hud.say('Not enough mana to Possess.');
+        this.deny('Not enough mana to Possess.');
         return;
       }
       // Prefer currently selected / held minion
@@ -3116,6 +4159,9 @@ export class Game {
         return;
       }
       // Arm click-to-possess
+      this.armSpell();
+      this.sightArmed = false;
+      this.callArmed = false;
       this.possessArmed = true;
       this.hud.say(MENTOR_LINES.possessArm);
       this.hud.sayNow('Possess armed — click a minion to ride their senses. Esc exits.');
@@ -3129,9 +4175,10 @@ export class Game {
         return;
       }
       if (this.mana < this.manaPrice(SIGHT_COST)) {
-        this.hud.sayNow('Not enough mana for Sight of Evil.');
+        this.deny('Not enough mana for Sight of Evil.');
         return;
       }
+      this.armSpell();
       this.sightArmed = true;
       this.callArmed = false;
       this.hud.setSpellArmed('callToArms', false);
@@ -3148,9 +4195,10 @@ export class Game {
         return;
       }
       if (this.mana < this.manaPrice(CALL_TO_ARMS_COST)) {
-        this.hud.sayNow('Not enough mana to Call to Arms.');
+        this.deny('Not enough mana to Call to Arms.');
         return;
       }
+      this.armSpell();
       this.callArmed = true;
       this.sightArmed = false;
       this.hud.setSpellArmed('sight', false);
@@ -4264,10 +5312,7 @@ export class Game {
       const c = this.creatures.find((x) => x.id === id && x.alive && !x.isHero);
       if (!c) return;
       this.selectCreature(c);
-      const w = this.grid.tileToWorld(c.x, c.y);
-      this.camTarget.set(w.x, 0, w.z);
-      this.renderer.camera.position.set(w.x + 4, 26, w.z + 16);
-      this.renderer.camera.lookAt(this.camTarget);
+      this.focusWorld(c.wx, c.wz);
       this.refreshInspector();
     } catch (err) {
       console.warn('[underkeep] focusCreatureById failed', err);
@@ -4292,6 +5337,7 @@ export class Game {
       };
       const rows = this.creatures
         .filter((c) => c.alive && !c.isHero)
+        .sort((a, b) => Number(a.isWorker) - Number(b.isWorker) || a.id - b.id)
         .map((c) => {
           const jobRaw = typeof c.job === 'string' ? c.job : 'idle';
           let job =
@@ -4315,6 +5361,8 @@ export class Game {
             maxHp: c.maxHp,
             mood: c.mood,
             knockedOut: c.knockedOut,
+            worker: c.isWorker,
+            selected: c.selected,
           };
         });
       this.hud.updateRoster(rows);
@@ -6012,7 +7060,8 @@ export class Game {
       this.gold = Math.max(0, this.gold);
       if (this.gold > this.goldEver) this.goldEver = this.gold;
 
-      const sim = !this.gameOver ? dt * this.simSpeed : 0;
+      // A menu, the help sheet or the briefing holds the clock; the camera stays live
+      const sim = !this.gameOver && !this.modalHold ? dt * this.simSpeed : 0;
       if (!this.gameOver) {
         this.time += sim;
         try { this.updateCamera(dt); } catch (e) { console.warn('[underkeep] camera', e); }
@@ -6094,8 +7143,8 @@ export class Game {
       this.templePrayCount = 0;
       for (const c of this.creatures) {
         if (!c.alive) continue;
-        if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - (this.gameOver ? dt : dt * this.simSpeed));
-        if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - dt);
+        if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - sim);
+        if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - sim);
         if (c.job === JobType.Pray && !c.isHero) this.templePrayCount++;
       }
       this.rosterAcc += dt;
@@ -6103,7 +7152,13 @@ export class Game {
         this.rosterAcc = 0;
         this.refreshRosterUi(false);
       }
-      if (this.selected || this.held) this.refreshInspector();
+      if (this.selected || this.held || this.inspectedHero || this.inspectedTile) this.refreshInspector();
+      this.hoverAcc += dt;
+      if (this.hoverAcc >= 0.12) {
+        this.hoverAcc = 0;
+        this.refreshHover();
+        if (this.placeStart && this.lastPointer) this.updatePlacement(this.lastPointer);
+      }
       this.hud.updateStats(
         this.gold,
         this.mana,
@@ -6119,22 +7174,23 @@ export class Game {
         paydayDue: this.paydayDueNow(),
         portalCount: this.attractedCount(),
         portalCap: this.portalCap(),
+        paydayEvery: PAYDAY_INTERVAL,
       });
-      this.hud.setSpellAffordable('createWorker', this.gold >= this.workerCost());
-      this.hud.setSpellAffordable('speed', this.mana >= this.manaPrice(SPEED_COST));
-      this.hud.setSpellAffordable('lightning', this.mana >= this.manaPrice(LIGHTNING_COST));
-      this.hud.setSpellAffordable('heal', this.healUnlocked && this.mana >= this.manaPrice(30));
-      this.hud.setSpellAffordable('possess', this.possessed ? true : this.mana >= this.manaPrice(POSSESS_COST));
-      this.hud.setSpellAffordable('sight', this.mana >= this.manaPrice(SIGHT_COST));
-      this.hud.setSpellAffordable('callToArms', this.mana >= this.manaPrice(CALL_TO_ARMS_COST));
-      this.hud.setSpellAffordable('caveIn', this.caveInArmed || this.mana >= this.manaPrice(CAVEIN_COST));
-      this.hud.setSpellAffordable('reveal', this.revealArmed || this.mana >= this.manaPrice(REVEAL_COST));
-      this.hud.setSpellAffordable('muster', this.mana >= this.manaPrice(MUSTER_COST));
+      this.syncSpellHud();
       this.syncMissionHud();
+      this.uiAcc += dt;
+      if (this.uiAcc >= 0.25) {
+        this.uiAcc = 0;
+        try { this.syncSlowHud(); } catch (e) { console.warn('[underkeep] hud', e); }
+      }
+      // Minimap: creatures and the view box move smoothly; the terrain layer repaints twice a second
       this.minimapAcc += dt;
-      if (this.minimapAcc >= 0.35) {
+      this.mapTerrainAcc += dt;
+      if (this.minimapAcc >= 0.08) {
         this.minimapAcc = 0;
-        try { this.updateMinimap(); } catch { /* ignore */ }
+        const terrain = this.mapTerrainAcc >= 0.5;
+        if (terrain) this.mapTerrainAcc = 0;
+        try { this.updateMinimap(terrain); } catch { /* ignore */ }
       }
 
       // cleanup dead meshes periodically
@@ -6151,13 +7207,18 @@ export class Game {
       this.selectedGroup = this.selectedGroup.filter((c) => c.alive);
       if (this.selected && !this.selected.alive) this.selected = null;
       if (beforeSel !== this.selectedGroup.length) this.syncSelectionPrimary();
-      else if (!this.selected && this.selectedGroup.length === 0) this.hud.hideInspector();
+      else if (!this.selected && !this.held && this.selectedGroup.length === 0 && !this.inspectedHero && !this.inspectedTile) {
+        this.hud.hideInspector();
+      }
     } catch (err) {
       console.error('[underkeep] update failed', err);
       throw err; // let main.ts frame guard count toward recovery
     }
   }
 
+  private rotPending = 0;
+  /** Batch placement writes one save at the end, not one per tile. */
+  private saveHold = false;
   private wageAcc = 0;
   /** Seconds to add to the raid clock once no heroes are in the halls. */
   private raidDelay = 0;
@@ -6193,6 +7254,8 @@ export class Game {
       }
       const line = MENTOR_LINES.paydayFail.replace('%g', String(short)).replace('%d', String(due));
       this.hud.sayNow(line);
+      this.hud.pushAlert({ kind: 'warn', icon: 'payday', text: `Payday missed — ${short}g short. Minions are sulking.` });
+      this.audio.play('alert');
       this.hud.say(MENTOR_LINES.paydaySulk);
       const heart = this.grid.tileToWorld(this.grid.heartPos.x, this.grid.heartPos.y);
       this.floatWorld(heart.x, heart.z, `SHORT ${short}g`, '#ff8866');
@@ -6476,8 +7539,10 @@ export class Game {
     if (this.keys.has('a') || this.keys.has('arrowleft')) wish.sub(right);
     if (this.keys.has('d') || this.keys.has('arrowright')) wish.add(right);
     if (wish.lengthSq() > 0) {
-      wish.normalize().multiplyScalar(accel);
+      // Pan speed follows the zoom: close in you creep, pulled back you sweep
+      wish.normalize().multiplyScalar(accel * THREE.MathUtils.clamp(cam.position.y / 28, 0.55, 1.5));
       this.camVel.lerp(wish, 1 - Math.exp(-14 * dt));
+      this.camGoal = null;
     } else {
       this.camVel.multiplyScalar(Math.exp(-10 * dt));
     }
@@ -6486,6 +7551,30 @@ export class Game {
       cam.position.add(step);
       this.camTarget.add(step);
     }
+    // Glide toward a requested focus point, keeping angle and zoom
+    if (this.camGoal) {
+      const gx = this.camGoal.x - this.camTarget.x;
+      const gz = this.camGoal.z - this.camTarget.z;
+      const k = 1 - Math.exp(-9 * dt);
+      const sx = gx * k;
+      const sz = gz * k;
+      this.camTarget.x += sx;
+      this.camTarget.z += sz;
+      cam.position.x += sx;
+      cam.position.z += sz;
+      if (Math.hypot(gx, gz) < 0.05) this.camGoal = null;
+    }
+    // Rotate: hold , or . — or the minimap buttons, which turn an eighth at a time
+    const turn = (this.keys.has('code:Comma') ? 1 : 0) - (this.keys.has('code:Period') ? 1 : 0);
+    if (turn !== 0) this.rotateCamera(turn * 1.7 * dt);
+    if (Math.abs(this.rotPending) > 0.0005) {
+      const r = this.rotPending * (1 - Math.exp(-11 * dt));
+      this.rotPending -= r;
+      this.rotateCamera(r);
+    } else {
+      this.rotPending = 0;
+    }
+    this.clampCamera();
     if (Math.abs(this.zoomPending) > 0.002) {
       const z = this.zoomPending * (1 - Math.exp(-14 * dt));
       this.zoomPending -= z;
@@ -6934,7 +8023,7 @@ export class Game {
       // Sticky attack-move orders (Pass 6.4) — engage heroes en route, keep destination
       if (c.job === JobType.AttackMove && c.jobTarget) {
         const enemy = this.creatures.find(
-          (h) => h.alive && h.isHero && Math.hypot(h.x - c.x, h.y - c.y) < 9
+          (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 9
         );
         if (enemy) {
           if (c.bedKey) this.releaseBed(c);
@@ -8397,7 +9486,7 @@ export class Game {
       if (arrived && c.jobTarget && c.x === c.jobTarget.x && c.y === c.jobTarget.y) {
         // Hold the ordered tile; keep AttackMove so assignJobs stays sticky until heroes gone
         const nearHero = this.creatures.some(
-          (h) => h.alive && h.isHero && Math.hypot(h.x - c.x, h.y - c.y) < 12
+          (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 12
         );
         if (!nearHero) {
           // Convert to Guard hold at ordered tile (rally-attack destination)
@@ -8481,6 +9570,18 @@ export class Game {
         const soaked = this.templeWardActive() ? Math.max(1, Math.round(raw * TEMPLE_WARD_CUT)) : 0;
         const dealt = Math.max(1, raw - soaked);
         this.heartHp -= dealt;
+        if (this.time - this.heartAlertAt > 12) {
+          this.hud.pushAlert({
+            kind: 'danger',
+            icon: 'heart',
+            text: 'The Dungeon Heart is under attack!',
+            x: this.grid.heartPos.x,
+            y: this.grid.heartPos.y,
+            ttl: 10,
+          });
+          this.audio.play('alert');
+        }
+        this.heartAlertAt = this.time;
         this.audio.play(soaked > 0 ? 'ward' : 'heart');
         if (soaked > 0) {
           const hw = this.grid.tileToWorld(hx, hy);
@@ -8566,6 +9667,8 @@ export class Game {
   /** Northernmost walkable tile — the breach a looter runs for. */
   private escapeTile(): Vec2 {
     const hx = this.grid.heartPos.x;
+    const gate = this.grid.gatePos;
+    if (this.grid.get(gate.x, gate.y)?.kind === TileKind.HeroGate) return { x: gate.x, y: gate.y };
     let best: Vec2 | null = null;
     for (const t of this.grid.tiles) {
       if (!this.grid.isWalkable(t.x, t.y)) continue;
@@ -8677,7 +9780,7 @@ export class Game {
       return;
     }
     if (this.gold < DOOR_BRACE_COST) {
-      this.hud.sayNow(`Bracing a door costs ${DOOR_BRACE_COST} gold.`);
+      this.deny(`Bracing a door costs ${DOOR_BRACE_COST} gold.`);
       return;
     }
     this.gold -= DOOR_BRACE_COST;
@@ -8758,6 +9861,21 @@ export class Game {
     const s = t % 60;
     const ss = s < 10 ? `0${s}` : String(s);
     return `Heroes fallen ${this.heroesDown} · Finds ${this.digFinds} · Doors lost ${this.doorsBroken} · Slipped ${this.goldStolen}g · Time ${m}:${ss}`;
+  }
+
+  /** The same tallies as tiles for the end card. */
+  private sessionStats(): Array<[string, string]> {
+    const t = Math.max(0, Math.floor(this.time));
+    const m = Math.floor(t / 60);
+    const s = t % 60;
+    return [
+      ['Raids broken', `${this.wavesCleared}/${WIN_WAVES}`],
+      ['Heroes fallen', String(this.heroesDown)],
+      ['Richest hoard', `${Math.floor(this.goldEver)}g`],
+      ['Minions', String(this.attractedCount())],
+      ['Land claimed', String(this.grid.countClaimed())],
+      ['Time', `${m}:${s < 10 ? '0' : ''}${s}`],
+    ];
   }
 
   private floatWorld(wx: number, wz: number, text: string, color: string): void {
@@ -8879,7 +9997,7 @@ export class Game {
     if (this.mana < this.manaPrice(REVEAL_COST)) {
       this.revealArmed = false;
       this.hud.setSpellArmed('reveal', false);
-      this.hud.sayNow(`Sight needs ${this.manaPrice(REVEAL_COST)} mana.`);
+      this.deny(`Sight needs ${this.manaPrice(REVEAL_COST)} mana.`);
       return;
     }
     if (!this.grid.revealArea(tx, ty, 5.2)) {
@@ -8899,7 +10017,7 @@ export class Game {
 
   private musterMinions(): void {
     if (this.mana < this.manaPrice(MUSTER_COST)) {
-      this.hud.sayNow(`Muster needs ${this.manaPrice(MUSTER_COST)} mana.`);
+      this.deny(`Muster needs ${this.manaPrice(MUSTER_COST)} mana.`);
       return;
     }
     const heroes = this.creatures.filter(
@@ -8951,13 +10069,13 @@ export class Game {
       tile.kind !== TileKind.Heart &&
       (tile.kind === TileKind.Earth || tile.kind === TileKind.Gold || tile.fortified);
     if (!tile || !solid) {
-      this.hud.sayNow('Cave-In needs earth, a gold seam, or a fortified wall — not open floor.');
+      this.deny('Cave-In needs earth, a gold seam, or a fortified wall — not open floor.');
       return;
     }
     if (this.mana < this.manaPrice(CAVEIN_COST)) {
       this.caveInArmed = false;
       this.hud.setSpellArmed('caveIn', false);
-      this.hud.sayNow(`Cave-In needs ${this.manaPrice(CAVEIN_COST)} mana.`);
+      this.deny(`Cave-In needs ${this.manaPrice(CAVEIN_COST)} mana.`);
       return;
     }
     this.mana -= this.manaPrice(CAVEIN_COST);
@@ -9027,7 +10145,7 @@ export class Game {
       return;
     }
     if (this.mana < this.manaPrice(SUMMON_COST)) {
-      this.hud.sayNow(`Calling the Ashreaver costs ${this.manaPrice(SUMMON_COST)} mana.`);
+      this.deny(`Calling the Ashreaver costs ${this.manaPrice(SUMMON_COST)} mana.`);
       return;
     }
     const hx = this.grid.heartPos.x;
@@ -9214,6 +10332,7 @@ export class Game {
     };
     const label = names[kind] ?? 'minion';
     this.hud.sayNow(`A ${label} has entered the Underkeep.`);
+    this.hud.pushAlert({ kind: 'good', icon: 'minions', text: `A ${label} has joined you.`, ttl: 6 });
     this.hud.say(mentorLine);
   }
 
@@ -9388,9 +10507,11 @@ export class Game {
     const m = this.spawnCreature(kind, x, y);
     m.mood = 80;
     m.hunger = 15;
-    this.hud.sayNow(MENTOR_LINES.converted);
     this.renderer.spawnFx(new THREE.Vector3(m.wx, 1.2, m.wz), 0xff4060, 0.8);
-    this.announceSpecies(kind, MENTOR_LINES.converted);
+    this.announceSpecies(
+      kind,
+      kind === CreatureKind.Thornwitch ? MENTOR_LINES.converted : 'Broken, and remade. A Rattlekin takes the oath.'
+    );
   }
 
   private raiseBonewretch(x: number, y: number, mentor: string): void {
@@ -9631,6 +10752,11 @@ export class Game {
               .replace('%next', String(next))
               .replace('%w', String(WIN_WAVES))
           );
+          this.hud.pushAlert({
+            kind: 'good',
+            icon: 'wave',
+            text: `Raid ${this.wavesCleared} of ${WIN_WAVES} broken. The next comes in ${Math.round(this.heroWaveTimer)}s.`,
+          });
           this.hud.say(MENTOR_LINES.win); // keep classic toast flavor between waves
         }
       }
@@ -9663,6 +10789,7 @@ export class Game {
     const gateTile = this.grid.get(this.grid.gatePos.x, this.grid.gatePos.y);
     const throughGate = gateTile?.kind === TileKind.HeroGate;
     if (throughGate) this.mentioneOnce('heroGate', MENTOR_LINES.heroGate);
+    this.audio.play('alert');
 
     // Spawn at the Hero Gate when the arch is standing; otherwise the north breach.
     const cx = this.grid.heartPos.x;
@@ -9681,6 +10808,14 @@ export class Game {
         }
       }
     }
+    this.hud.pushAlert({
+      kind: 'danger',
+      icon: 'hero',
+      text: waveNum >= WIN_WAVES ? 'Sir Brightbane leads the last raid!' : `Raid ${waveNum} of ${WIN_WAVES} — heroes in the halls!`,
+      x: sx,
+      y: sy,
+      ttl: 12,
+    });
     if (throughGate) {
       this.carveWaveApproach(sx, sy);
     } else {
@@ -9844,7 +10979,10 @@ export class Game {
       this.gameOver = true;
       this.hud.say(MENTOR_LINES.lose);
       this.audio.play('lose');
-      this.hud.showOverlay('Defeat', MENTOR_LINES.lose + ' ' + this.sessionLine(), 'Try Again');
+      this.hud.showOverlay('Defeat', MENTOR_LINES.lose, 'Try Again', undefined, {
+        tone: 'lose',
+        stats: this.sessionStats(),
+      });
     }
   }
 

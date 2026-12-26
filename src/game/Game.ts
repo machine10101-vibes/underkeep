@@ -6452,7 +6452,16 @@ export class Game {
       const flyer = this.spawnCreature(CreatureKind.Skitterwing, hx + 1, hy + 2);
       const blocked = this.grid.findPath(flyer.x, flyer.y, far.x, far.y);
       const open = this.grid.findPath(flyer.x, flyer.y, far.x, far.y, { allowHazard: true });
-      flyerPathsHazard = !blocked && !!open && open.length > 1;
+      // Walkers must never be routed across lava; a flyer may be. (On some maps the far tile is
+      // also reachable the long way round, so "no walker path at all" is not a fair test.)
+      const crossesLava = (path: Vec2[] | null) =>
+        !!path && path.some((step) => this.grid.get(step.x, step.y)?.kind === TileKind.Lava);
+      flyerPathsHazard =
+        !crossesLava(blocked) &&
+        !!open &&
+        open.length > 1 &&
+        !this.grid.isWalkable(lavaA.x, lavaA.y) &&
+        this.grid.isWalkable(lavaA.x, lavaA.y, { allowHazard: true });
       flyer.alive = false;
       flyer.mesh.visible = false;
       lavaA.kind = prevA.kind;
@@ -8652,12 +8661,24 @@ export class Game {
     }
   }
 
-  /** Wait on a body in the next tile, then path around it. Walk through if there is no way around. */
+  /** Per-creature detour bookkeeping: where it last gave way, how often, and until when it may push through. */
+  private sidestepMemo = new WeakMap<Creature, { x: number; y: number; n: number; push: number }>();
+
+  /**
+   * Wait on a body in the next tile, then path around every body standing nearby.
+   * If the detours keep running into bodies (or there is no way round), shoulder through:
+   * a creature flanked by two idlers must never be left re-planning on the spot forever.
+   */
   private stepOrSidestep(c: Creature, dt: number): boolean {
     c.skipPassedWaypoints(this.grid);
     const next = c.pathIndex < c.path.length ? c.path[c.pathIndex] : null;
     const goal = c.path.length ? c.path[c.path.length - 1] : null;
     const nextIsGoal = !!next && !!goal && next.x === goal.x && next.y === goal.y;
+    const memo = this.sidestepMemo.get(c);
+    if (memo && this.time < memo.push) {
+      c.stall = 0;
+      return c.moveAlongPath(dt, this.grid);
+    }
     if (!next || nextIsGoal || !this.tileBlockedBy(next.x, next.y, c)) {
       c.stall = 0;
       return c.moveAlongPath(dt, this.grid);
@@ -8666,15 +8687,30 @@ export class Game {
     c.moving = false;
     if (c.stall < 0.55) return false;
     c.stall = 0;
-    const blocked = new Set<number>([next.y * this.grid.width + next.x]);
-    const alt = goal
-      ? this.grid.findPath(c.x, c.y, goal.x, goal.y, { ...this.pathOptsFor(c), blocked })
-      : null;
-    if (alt && alt.length > 1) {
-      c.setPath(alt);
-      this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.35, c.wz), 0xc8c0b0, 0.35);
-      return false;
+    const cx = Math.round(c.x);
+    const cy = Math.round(c.y);
+    const tries = memo && memo.x === cx && memo.y === cy ? memo.n + 1 : 1;
+    if (goal && tries <= 2) {
+      const w = this.grid.width;
+      const blocked = new Set<number>([next.y * w + next.x]);
+      for (const o of this.creatures) {
+        if (o === c || !o.alive || o.held || o.knockedOut || o.isPrisoner) continue;
+        const ox = Math.round(o.x);
+        const oy = Math.round(o.y);
+        if (Math.abs(ox - cx) > 3 || Math.abs(oy - cy) > 3) continue;
+        if (ox === goal.x && oy === goal.y) continue;
+        if (this.tileBlockedBy(ox, oy, c)) blocked.add(oy * w + ox);
+      }
+      const alt = this.grid.findPath(c.x, c.y, goal.x, goal.y, { ...this.pathOptsFor(c), blocked });
+      if (alt && alt.length > 1) {
+        this.sidestepMemo.set(c, { x: cx, y: cy, n: tries, push: 0 });
+        c.setPath(alt);
+        this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.35, c.wz), 0xc8c0b0, 0.35);
+        return false;
+      }
     }
+    // Boxed in: squeeze past for a moment rather than wait on bodies that are not going anywhere
+    this.sidestepMemo.set(c, { x: cx, y: cy, n: 0, push: this.time + 1.1 });
     return c.moveAlongPath(dt, this.grid);
   }
 
@@ -9569,7 +9605,7 @@ export class Game {
         const raw = c.damage;
         const soaked = this.templeWardActive() ? Math.max(1, Math.round(raw * TEMPLE_WARD_CUT)) : 0;
         const dealt = Math.max(1, raw - soaked);
-        this.heartHp -= dealt;
+        this.heartHp = Math.max(0, this.heartHp - dealt);
         if (this.time - this.heartAlertAt > 12) {
           this.hud.pushAlert({
             kind: 'danger',

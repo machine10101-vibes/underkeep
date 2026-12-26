@@ -162,7 +162,9 @@ function infoOf(grid: Grid, x: number, y: number): Info {
   }
   if (t.kind === TileKind.Rock) {
     const h = WALL_H + 0.25 + hash2(x, y, 9) * 0.45;
-    return { h, top: 'rock', side: 'rock', natural: true, wall: true, tr: 1, tg: 1, tb: 1 };
+    // bedrock sits back: a touch darker and less blue than the raw surface so the keep leads the eye
+    const rv = 0.7 + hash2(x, y, 6) * 0.12;
+    return { h, top: 'rock', side: 'rock', natural: true, wall: true, tr: rv, tg: rv * 0.97, tb: rv * 0.9 };
   }
   if (t.fortified) {
     return { h: WALL_H, top: 'brick', side: 'brick', natural: false, wall: true, tr: 1, tg: 1, tb: 1 };
@@ -229,9 +231,14 @@ export function tileSignature(t: Tile): number {
 
 const SEG = 3;
 
+/** How many tiles into solid ground the light from open floor reaches. */
+export const DEPTH_REACH = 5;
+
 export class TerrainMesher {
   private grid!: Grid;
   private info: Info[] = [];
+  /** Tiles of solid ground between this tile and the nearest open floor (0 on open floor). */
+  private depth: Float32Array = new Float32Array(0);
   private b: Record<string, Bucket> = {};
   private m4 = new THREE.Matrix4();
   private n3 = new THREE.Matrix3();
@@ -247,6 +254,67 @@ export class TerrainMesher {
         this.info[y * grid.width + x] = infoOf(grid, x, y);
       }
     }
+    this.computeDepth();
+  }
+
+  /** Breadth-first distance from open floor, so solid ground can fall away into the dark. */
+  private computeDepth(): void {
+    const w = this.grid.width;
+    const h = this.grid.height;
+    const n = w * h;
+    if (this.depth.length !== n) this.depth = new Float32Array(n);
+    const d = this.depth;
+    const queue = new Int32Array(n);
+    let head = 0;
+    let tail = 0;
+    for (let i = 0; i < n; i++) {
+      if (this.info[i].wall) {
+        d[i] = DEPTH_REACH;
+      } else {
+        d[i] = 0;
+        queue[tail++] = i;
+      }
+    }
+    while (head < tail) {
+      const i = queue[head++];
+      const nd = d[i] + 1;
+      if (nd >= DEPTH_REACH) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      for (let k = 0; k < 4; k++) {
+        const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0);
+        const ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (d[j] > nd) {
+          d[j] = nd;
+          queue[tail++] = j;
+        }
+      }
+    }
+  }
+
+  private depthAt(x: number, y: number): number {
+    if (x < 0 || y < 0 || x >= this.grid.width || y >= this.grid.height) return DEPTH_REACH;
+    return this.depth[y * this.grid.width + x];
+  }
+
+  /** Brightness of a wall-top lattice point: full beside open floor, dim deep inside the mass. */
+  private depthShade(i: number, j: number): number {
+    const u = i / SEG - 0.5;
+    const v = j / SEG - 0.5;
+    const x0 = Math.floor(u);
+    const y0 = Math.floor(v);
+    const fx = u - x0;
+    const fy = v - y0;
+    const a = this.depthAt(x0, y0);
+    const b = this.depthAt(x0 + 1, y0);
+    const c = this.depthAt(x0, y0 + 1);
+    const e = this.depthAt(x0 + 1, y0 + 1);
+    const dd = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + e * fx) * fy;
+    const t = Math.max(0, Math.min(1, (dd - 1) / (DEPTH_REACH - 1)));
+    const sm = t * t * (3 - 2 * t);
+    return 1 - 0.56 * sm;
   }
 
   private at(x: number, y: number): Info {
@@ -418,11 +486,18 @@ export class TerrainMesher {
                 g = g * 0.95 + 0.14;
                 bl *= 0.7;
               }
-            } else if (pc.open) {
-              // rim light on wall shoulders
-              r *= 1.08;
-              g *= 1.08;
-              bl *= 1.08;
+            } else {
+              if (pc.open) {
+                // rim light on wall shoulders
+                r *= 1.1;
+                g *= 1.1;
+                bl *= 1.1;
+              }
+              // solid ground recedes: warm and lit at the dig face, cool and dim deep inside
+              const ds = this.depthShade(ci, cj);
+              r *= ds;
+              g *= ds;
+              bl *= ds + (1 - ds) * 0.22;
             }
           }
           cols[k * 3] = r;

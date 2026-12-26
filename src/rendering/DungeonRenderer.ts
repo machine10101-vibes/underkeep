@@ -17,6 +17,7 @@ import {
   BucketName,
   CHUNK,
   ChunkFeatures,
+  DEPTH_REACH,
   LIQUID_Y,
   TerrainMesher,
   WALL_H,
@@ -157,6 +158,7 @@ export class DungeonRenderer {
   private dirty = new Set<number>();
   private mats: Record<BucketName, THREE.Material>;
   private lavaMat: THREE.ShaderMaterial;
+  private fogMat!: THREE.ShaderMaterial;
   private waterNormal: THREE.Texture;
 
   // aggregated features
@@ -264,8 +266,37 @@ export class DungeonRenderer {
 
     // --- materials
     const gold = surfaceMaterial('gold', { emissive: 0xffb030, emissiveIntensity: 0.5, envMapIntensity: 1.6 });
-    const fog = surfaceMaterial('rock', { color: 0x0b0a0f, envMapIntensity: 0, normalScale: 0.5 });
-    fog.roughness = 1;
+    // Unexplored ground: slow dark mist instead of a flat black lid
+    const fog = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: /* glsl */ `
+        varying vec3 vW;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vW = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vW;
+        ${NOISE_GLSL}
+        void main() {
+          vec2 p = vW.xz * 0.2;
+          float t = uTime * 0.03;
+          float swirl = fbm(p * 1.6 - vec2(t * 0.8, t));
+          float n = fbm(p + vec2(t, -t * 0.7) + swirl * 0.9);
+          float wisp = smoothstep(0.38, 0.78, n);
+          vec3 col = mix(vec3(0.008, 0.007, 0.013), vec3(0.034, 0.029, 0.058), wisp);
+          col += vec3(0.022, 0.016, 0.04) * smoothstep(0.7, 0.95, n) * (0.6 + 0.4 * sin(uTime * 0.6 + vW.x * 0.3));
+          // the lid's sides sink into black
+          col *= 0.18 + 0.82 * smoothstep(0.2, 2.4, vW.y);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      toneMapped: false,
+    });
+    this.fogMat = fog;
     this.lavaMat = new THREE.ShaderMaterial({
       uniforms: { uTime: { value: 0 } },
       vertexShader: /* glsl */ `
@@ -658,15 +689,14 @@ export class DungeonRenderer {
     return cy * 1024 + cx;
   }
 
-  private markTileDirty(x: number, y: number): void {
+  private markTileDirty(x: number, y: number, reach = 1): void {
     if (!this.grid) return;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (!this.grid.inBounds(nx, ny)) continue;
-        this.dirty.add(this.chunkKey(Math.floor(nx / CHUNK), Math.floor(ny / CHUNK)));
-      }
+    const cx0 = Math.floor(Math.max(0, x - reach) / CHUNK);
+    const cx1 = Math.floor(Math.min(this.grid.width - 1, x + reach) / CHUNK);
+    const cy0 = Math.floor(Math.max(0, y - reach) / CHUNK);
+    const cy1 = Math.floor(Math.min(this.grid.height - 1, y + reach) / CHUNK);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) this.dirty.add(this.chunkKey(cx, cy));
     }
   }
 
@@ -688,9 +718,13 @@ export class DungeonRenderer {
     for (let i = 0; i < n; i++) {
       const t = grid.tiles[i];
       const s = tileSignature(t);
-      if (s !== this.sigs[i]) {
+      const old = this.sigs[i];
+      if (s !== old) {
         this.sigs[i] = s;
-        this.markTileDirty(t.x, t.y);
+        // Kind, fortification or fog changed: the depth shading around it shifts too.
+        // Dig progress alone only touches the tile and its neighbours.
+        const structural = old !== -1 && ((old ^ s) & 0x3ff) !== 0;
+        this.markTileDirty(t.x, t.y, structural ? DEPTH_REACH : 1);
       }
     }
     this.flushDirty();
@@ -1491,6 +1525,7 @@ export class DungeonRenderer {
     }
 
     this.lavaMat.uniforms.uTime.value = time;
+    this.fogMat.uniforms.uTime.value = time;
     this.portalMat.uniforms.uTime.value = time;
     this.waterNormal.offset.set(time * 0.012, time * 0.02);
     this.markMat.opacity = 0.22 + 0.1 * Math.sin(time * 4);

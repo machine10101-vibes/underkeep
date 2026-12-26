@@ -28,6 +28,8 @@ export interface RigState {
   tint: 'heal' | 'feast' | null;
   carrying: boolean;
   hostile: boolean;
+  /** Wave boss: swaps the hero into its champion livery. */
+  champion?: boolean;
 }
 
 // ───────────────────────────────────────────────────────────── basics ──
@@ -212,6 +214,37 @@ interface MatDef {
   flat?: boolean;
   /** Surface grain strength (albedo mottling); defaults by material type. */
   grain?: number;
+  /** Procedural surface pattern; inferred from the material key when omitted. */
+  look?: Look;
+  /** Per-individual colour channel (1-3): this material is recoloured from the blueprint's palette. */
+  accent?: 1 | 2 | 3;
+}
+
+type Look = 'skin' | 'scales' | 'cloth' | 'velvet' | 'chitin' | 'mail' | 'wood' | 'bone' | 'hair' | 'leather' | 'metal' | 'rock' | 'plain';
+const LOOK_ID: Record<Look, number> = {
+  skin: 0, scales: 1, cloth: 2, velvet: 3, chitin: 4, mail: 5, wood: 6, bone: 7, hair: 8, leather: 9, metal: 10, rock: 11, plain: 15,
+};
+const LOOK_BY_KEY: Record<string, Look> = {
+  skin: 'skin', skinD: 'skin', hide: 'skin', hideD: 'skin', pale: 'skin', paleD: 'skin', crest: 'skin',
+  scale: 'scales', scaleD: 'scales', belly: 'scales',
+  leather: 'leather', leatherD: 'leather', apron: 'leather', book: 'leather',
+  cloth: 'cloth', robe: 'cloth', robeD: 'cloth', robeL: 'cloth', dress: 'cloth', dressL: 'cloth', black: 'cloth',
+  cloak: 'cloth', cloakD: 'cloth', cloakL: 'cloth', cape: 'cloth', blue: 'cloth', white: 'cloth', scarf: 'cloth',
+  page: 'cloth', leaf: 'cloth', lace: 'cloth', paint: 'plain',
+  lining: 'velvet', vest: 'velvet', coat: 'velvet', rose: 'velvet',
+  wood: 'wood', thorn: 'wood', vine: 'wood',
+  bone: 'bone', boneD: 'bone', tusk: 'bone', tooth: 'bone', claw: 'bone', fang: 'bone',
+  hair: 'hair', beard: 'hair', plume: 'hair', rope: 'hair', fletch: 'hair',
+  chitin: 'chitin', chitinD: 'chitin', membrane: 'chitin',
+  steel: 'metal', steelD: 'mail', iron: 'metal', ironD: 'metal', rust: 'metal', edge: 'metal', silver: 'metal',
+  gold: 'metal', brass: 'metal', trim: 'metal', plateD: 'metal', horn: 'bone',
+  rock: 'rock', obsidian: 'plain', dark: 'plain', void: 'plain', string: 'plain',
+};
+function lookId(key: string, def: MatDef): number {
+  if (def.noShadow) return LOOK_ID.plain;
+  if (def.look) return LOOK_ID[def.look];
+  if (key === 'plate') return (def.metal ?? 0) > 0.3 ? LOOK_ID.metal : LOOK_ID.rock;
+  return LOOK_ID[LOOK_BY_KEY[key] ?? 'skin'];
 }
 
 const MATTE = '_matte';
@@ -314,38 +347,124 @@ function getEnvTexture(): THREE.Texture | null {
 }
 
 /**
- * Shared creature surface shader: object-space grain (so skin, cloth and iron stop looking like
- * smooth plastic), roughness wear on metals, and a cool rim light that lifts the silhouette off
- * the dark dungeon floor. Patched into MeshStandardMaterial so lights, shadows and fog still work.
+ * Shared creature surface shader, patched into MeshStandardMaterial so lights, shadows and fog
+ * still work. Adds, in joint space so nothing swims while the rig animates:
+ *  - a surface pattern per material "look" (scales, weave, mail rings, wood grain, bone cracks…),
+ *    faded out by screen-space derivative so it never shimmers when the creature is small;
+ *  - per-individual accent colours and tint (so two of the same kind are not identical);
+ *  - a cool rim light, a velvet sheen and chitin iridescence.
  */
+interface RigUniforms {
+  uRigFx: { value: THREE.Vector4 };
+  uRigAcc: { value: THREE.Color[] };
+  uRigTint: { value: THREE.Color };
+}
+
 function patchRigShader(m: THREE.MeshStandardMaterial, mottle: number, freq: number, rim: number, wear: number): void {
+  const u: RigUniforms = {
+    uRigFx: { value: new THREE.Vector4(mottle, freq, rim, wear) },
+    uRigAcc: { value: [new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1), new THREE.Color(1, 1, 1)] },
+    uRigTint: { value: new THREE.Color(1, 1, 1) },
+  };
+  m.userData.rigU = u;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uRigFx = { value: new THREE.Vector4(mottle, freq, rim, wear) };
+    Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRigPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRigPos = position;');
+      .replace('#include <common>', '#include <common>\nattribute float rigLook;\nvarying vec3 vRigPos;\nvarying float vRigLook;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRigPos = position;\nvRigLook = rigLook;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vRigPos;
+varying float vRigLook;
 uniform vec4 uRigFx;
+uniform vec3 uRigAcc[3];
+uniform vec3 uRigTint;
 float rigGrain;
+float rigRough;
+float rigLk;
 float rigHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float rigNoise(vec3 x) {
   vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(rigHash(i), rigHash(i + vec3(1, 0, 0)), f.x), mix(rigHash(i + vec3(0, 1, 0)), rigHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(rigHash(i + vec3(0, 0, 1)), rigHash(i + vec3(1, 0, 1)), f.x), mix(rigHash(i + vec3(0, 1, 1)), rigHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}`)
+}
+// distance to the nearest feature point of a jittered lattice (cheap 2x2x2 cellular noise)
+float rigCell(vec3 x) {
+  vec3 i = floor(x - 0.5); vec3 f = x - i; float d = 4.0;
+  for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 2; c++) {
+    vec3 g = vec3(float(a), float(b), float(c));
+    vec3 o = vec3(rigHash(i + g), rigHash(i + g + 7.31), rigHash(i + g + 13.17));
+    vec3 r = g + o - f;
+    d = min(d, dot(r, r));
+  }
+  return sqrt(d);
+}
+float rigLine(float n, float w) { return 1.0 - smoothstep(0.0, w, abs(n - 0.5)); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-rigGrain = rigNoise(vRigPos * uRigFx.y) * 0.6 + rigNoise(vRigPos * uRigFx.y * 2.9) * 0.4;
-diffuseColor.rgb *= 1.0 + (rigGrain - 0.5) * uRigFx.x;`)
+rigLk = floor(mod(vRigLook + 0.5, 16.0));
+float rigAc = floor((vRigLook + 0.5) / 16.0);
+if (rigAc > 2.5) diffuseColor.rgb *= uRigAcc[2];
+else if (rigAc > 1.5) diffuseColor.rgb *= uRigAcc[1];
+else if (rigAc > 0.5) diffuseColor.rgb *= uRigAcc[0];
+else diffuseColor.rgb *= uRigTint;
+vec3 rp = vRigPos;
+float rigPx = length(fwidth(rp));
+#define RIGFADE(f) clamp(1.0 - rigPx * (f) * 0.45, 0.0, 1.0)
+rigGrain = rigNoise(rp * uRigFx.y) * 0.6 + rigNoise(rp * uRigFx.y * 2.9) * 0.4;
+float rigM = 1.0 + (rigGrain - 0.5) * uRigFx.x;
+rigRough = (rigGrain - 0.5) * uRigFx.w;
+if (rigLk < 0.5) { // skin: freckles and pores
+  rigM *= 1.0 - 0.11 * smoothstep(0.68, 0.8, rigNoise(rp * 46.0)) * RIGFADE(46.0);
+} else if (rigLk < 1.5) { // scales
+  float fd = RIGFADE(38.0);
+  float d = rigCell(rp * 38.0);
+  rigM *= 1.0 + fd * (0.16 * (1.0 - d * 1.6) - 0.32 * smoothstep(0.38, 0.62, d));
+  rigRough -= 0.2 * fd * (1.0 - d);
+} else if (rigLk < 2.5) { // cloth: folds and weave
+  rigM *= 0.86 + 0.28 * rigNoise(vec3(rp.x * 16.0, rp.y * 2.2, rp.z * 16.0));
+  rigM *= 1.0 + 0.1 * sin(rp.y * 320.0) * sin((rp.x + rp.z) * 320.0) * RIGFADE(320.0);
+} else if (rigLk < 3.5) { // velvet: deep folds
+  rigM *= 0.78 + 0.34 * rigNoise(vec3(rp.x * 12.0, rp.y * 2.0, rp.z * 12.0));
+} else if (rigLk < 4.5) { // chitin: fine ridges
+  rigM *= 1.0 + 0.12 * sin(rp.z * 150.0 + rigGrain * 6.0) * RIGFADE(150.0);
+} else if (rigLk < 5.5) { // mail rings
+  float fd = RIGFADE(90.0);
+  float row = floor(rp.y * 90.0 / 3.14159);
+  float ring = abs(sin(rp.y * 90.0)) * abs(sin((rp.x + rp.z) * 64.0 + row * 1.5708));
+  rigM *= mix(0.92, 0.55 + 0.85 * ring, fd);
+  rigRough += 0.1;
+} else if (rigLk < 6.5) { // wood grain
+  rigM *= 0.78 + 0.44 * rigNoise(vec3(rp.x * 70.0, rp.y * 5.0, rp.z * 70.0));
+} else if (rigLk < 7.5) { // bone: stains, hairline cracks, pits
+  rigM *= 0.82 + 0.3 * rigNoise(rp * 8.0);
+  rigM *= 1.0 - 0.42 * rigLine(rigNoise(rp * 21.0), 0.035) * RIGFADE(60.0);
+  rigM *= 1.0 - 0.22 * smoothstep(0.7, 0.8, rigNoise(rp * 80.0)) * RIGFADE(80.0);
+} else if (rigLk < 8.5) { // hair strands
+  float g = rigNoise(vec3(rp.x * 120.0, rp.y * 6.0, rp.z * 120.0));
+  rigM *= mix(1.0, 0.6 + 0.8 * g, RIGFADE(60.0));
+  rigRough -= 0.15 * g;
+} else if (rigLk < 9.5) { // leather: creases and grain
+  rigM *= 1.0 - 0.28 * rigLine(rigNoise(rp * 17.0), 0.06) * RIGFADE(40.0);
+  rigM *= 0.9 + 0.2 * rigNoise(rp * 60.0);
+} else if (rigLk < 10.5) { // hammered, scratched metal
+  float d = rigCell(rp * 22.0);
+  rigM *= 0.86 + 0.26 * d;
+  rigRough += (d - 0.45) * 0.3 + 0.25 * rigLine(rigNoise(vec3(rp.x * 9.0, rp.y * 90.0, rp.z * 9.0)), 0.08);
+} else if (rigLk < 11.5) { // craggy rock
+  rigM *= 0.74 + 0.5 * rigCell(rp * 11.0);
+}
+diffuseColor.rgb *= rigM;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = clamp(roughnessFactor + (rigGrain - 0.5) * uRigFx.w, 0.06, 1.0);`)
+roughnessFactor = clamp(roughnessFactor + rigRough, 0.06, 1.0);`)
       .replace('#include <opaque_fragment>', `vec3 rigN = normalize(normal);
-float rigRim = pow(1.0 - saturate(dot(rigN, normalize(vViewPosition))), 3.0);
-outgoingLight += vec3(0.46, 0.56, 0.88) * rigRim * uRigFx.z * (0.3 + 0.7 * smoothstep(-0.35, 0.6, rigN.y));
+float rigF = 1.0 - saturate(dot(rigN, normalize(vViewPosition)));
+vec3 rigRim = vec3(0.46, 0.56, 0.88) * rigF * rigF * rigF * uRigFx.z * (0.3 + 0.7 * smoothstep(-0.35, 0.6, rigN.y));
+if (rigLk > 2.5 && rigLk < 3.5) rigRim = rigRim * 0.5 + diffuseColor.rgb * rigF * rigF * 1.3;
+if (rigLk > 3.5 && rigLk < 4.5) rigRim += mix(vec3(0.15, 0.75, 0.6), vec3(0.6, 0.25, 0.85), saturate(rigF * 1.3 + (rigGrain - 0.5) * 0.5)) * rigF * rigF * 0.55;
+outgoingLight += rigRim;
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rigfx1';
+  m.customProgramCacheKey = () => 'rigfx2';
 }
 
 function makeMaterial(key: string, def: MatDef | undefined): THREE.MeshStandardMaterial {
@@ -439,6 +558,16 @@ interface Blueprint {
   mats: Record<string, MatDef>;
   tris: number;
   style: Style;
+  /** Palettes for accent channels 1-3; entry 0 is the default livery. */
+  accents: number[][];
+  /** Accent channels that must pick the same palette index (e.g. tabard and plume). */
+  tie: number[];
+  /** Optional eye/soul colours as [colour, emissive] pairs. */
+  eyes: [number, number][];
+  /** Optional hue shifts (in turns) for every glowing material: fire, magma, orbs. One is picked per individual. */
+  hues: number[];
+  /** Champion livery: accent overrides and recoloured named materials. */
+  champion: { accents: (number | null)[]; mats: Record<string, number> } | null;
 }
 
 const _m4 = new THREE.Matrix4();
@@ -447,11 +576,17 @@ const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _col = new THREE.Color();
+const _col2 = new THREE.Color();
 
 class Builder {
   joints: JointDef[] = [];
   index = new Map<string, number>();
   mats: Record<string, MatDef> = {};
+  accents: number[][] = [[], [], []];
+  tie: number[] = [];
+  eyes: [number, number][] = [];
+  hues: number[] = [];
+  champion: Blueprint['champion'] = null;
   private bins = new Map<string, { joint: number; mat: string; geos: THREE.BufferGeometry[] }>();
 
   constructor() {
@@ -461,6 +596,11 @@ class Builder {
 
   mat(key: string, def: MatDef): void {
     this.mats[key] = def;
+  }
+
+  /** Declare the palette for an accent channel (call before adding geometry that uses it). */
+  accent(ch: 1 | 2 | 3, palette: number[]): void {
+    this.accents[ch - 1] = palette;
   }
 
   j(name: string, parent: string | null, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
@@ -493,6 +633,13 @@ class Builder {
     if (isMatte(def)) {
       binMat = def.double ? MATTE_D : MATTE;
       _col.setHex(def.color);
+      if (def.accent) {
+        // store the ratio to the palette's default colour; the shader multiplies the chosen colour back in
+        const pal = this.accents[def.accent - 1];
+        if (!pal.length) throw new Error(`rig: accent ${def.accent} used by ${mat} has no palette`);
+        _col2.setHex(pal[0]);
+        _col.setRGB(_col.r / Math.max(1e-4, _col2.r), _col.g / Math.max(1e-4, _col2.g), _col.b / Math.max(1e-4, _col2.b));
+      }
       const c = new Float32Array(count * 3);
       const nrm = g.getAttribute('normal');
       for (let i = 0; i < count; i++) {
@@ -503,6 +650,10 @@ class Builder {
         c[i * 3 + 2] = _col.b * f;
       }
       g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    }
+    {
+      const lk = new Float32Array(count).fill(lookId(mat, def) + (def.accent && isMatte(def) ? 16 * def.accent : 0));
+      g.setAttribute('rigLook', new THREE.BufferAttribute(lk, 1));
     }
     const k = ji + '|' + binMat;
     let bin = this.bins.get(k);
@@ -524,7 +675,7 @@ class Builder {
       const def = this.mats[bin.mat];
       parts.push({ joint: bin.joint, mat: bin.mat, geo: merged, shadow: !(def && def.noShadow) });
     }
-    return { joints: this.joints, index: this.index, parts, mats: this.mats, tris, style };
+    return { joints: this.joints, index: this.index, parts, mats: this.mats, tris, style, accents: this.accents, tie: this.tie, eyes: this.eyes, hues: this.hues, champion: this.champion };
   }
 }
 
@@ -657,8 +808,11 @@ const baseStyle = (o: Partial<Style> & { height: number }): Style => ({
 // ── Scrabbler: hunched goblin digger ─────────────────────────────────
 function buildScrabbler(): Blueprint {
   const B = new Builder();
-  B.mat('skin', { color: 0x7a9c3e });
-  B.mat('skinD', { color: 0x4f6a2a });
+  B.accent(1, [0xa8322a, 0x2a5aa8, 0xc89a28, 0x2a8a6a, 0x7a3a9a, 0xd8d0c0]); // neckerchief
+  B.accent(2, [0x7a9c3e, 0x8fae4a, 0x5f8f58, 0xa0a040, 0x6a8a30, 0x7e9a6e]); // skin
+  B.eyes = [[0xfff0a0, 0xffc820], [0xffd0a0, 0xff8a20], [0xe8ffb0, 0xb0ff40], [0xfff0a0, 0xffc820]];
+  B.mat('skin', { accent: 2, color: 0x7a9c3e });
+  B.mat('skinD', { accent: 2, color: 0x4f6a2a });
   B.mat('leather', { color: 0x7a4e28 });
   B.mat('leatherD', { color: 0x3e2716 });
   B.mat('wood', { color: 0x8a5c30 });
@@ -755,15 +909,17 @@ function buildScrabbler(): Blueprint {
   }
 
   // ── detail pass: miner's cap with candle lamp, neckerchief, earring, rope, patches ──
-  B.mat('scarf', { color: 0xa8322a });
+  B.mat('scarf', { accent: 1, color: 0xa8322a });
   B.mat('flame', { color: 0xffd070, emissive: 0xffa028, ei: 3.4, noShadow: true });
-  B.add('head', 'leatherD', shell(0.182, 0, TAU, 0, PI * 0.32, 16, 6), 0, 0.14, 0.02, -0.1, 0, 0, 1.1, 0.94, 1.02);
-  B.add('head', 'leather', tor(0.153, 0.015, TAU, 20, 5), 0, 0.232, 0.012, PI / 2 - 0.1, 0, 0, 1.1, 1.02, 1);
-  B.add('head', 'leather', rbox(0.034, 0.1, 0.012), 0, 0.298, 0.09, -1.0, 0, 0);
-  B.add('head', 'iron', cyl(0.032, 0.037, 0.046, 8), 0, 0.268, 0.166, PI / 2 - 0.3, 0, 0);
-  B.add('head', 'iron', tor(0.036, 0.007, TAU, 10, 4), 0, 0.274, 0.188, -0.3, 0, 0);
-  B.add('head', 'flame', sph(0.027, 8, 6), 0, 0.275, 0.19, 0, 0, 0, 1, 1, 0.6);
-  B.add('earL', 'gold', tor(0.026, 0.007, TAU, 10, 4), 0.085, -0.06, 0.004);
+  B.j('altHatA', 'head', 0, 0, 0);
+  B.add('altHatA', 'leatherD', shell(0.182, 0, TAU, 0, PI * 0.32, 16, 6), 0, 0.14, 0.02, -0.1, 0, 0, 1.1, 0.94, 1.02);
+  B.add('altHatA', 'leather', tor(0.153, 0.015, TAU, 20, 5), 0, 0.232, 0.012, PI / 2 - 0.1, 0, 0, 1.1, 1.02, 1);
+  B.add('altHatA', 'leather', rbox(0.034, 0.1, 0.012), 0, 0.298, 0.09, -1.0, 0, 0);
+  B.add('altHatA', 'iron', cyl(0.032, 0.037, 0.046, 8), 0, 0.268, 0.166, PI / 2 - 0.3, 0, 0);
+  B.add('altHatA', 'iron', tor(0.036, 0.007, TAU, 10, 4), 0, 0.274, 0.188, -0.3, 0, 0);
+  B.add('altHatA', 'flame', sph(0.027, 8, 6), 0, 0.275, 0.19, 0, 0, 0, 1, 1, 0.6);
+  B.j('optRing', 'earL', 0, 0, 0);
+  B.add('optRing', 'gold', tor(0.026, 0.007, TAU, 10, 4), 0.085, -0.06, 0.004);
   B.add('earR', 'skinD', rbox(0.03, 0.05, 0.02), -0.2, 0.03, 0, 0, 0, 0.5); // torn notch scar
   // neckerchief
   B.add('torso', 'scarf', tor(0.1, 0.03, TAU, 14, 6), 0, 0.335, 0.035, PI / 2 + 0.25, 0, 0, 1.15, 0.85, 1);
@@ -782,6 +938,57 @@ function buildScrabbler(): Blueprint {
   B.add('wpnR', 'leather', cyl(0.027, 0.027, 0.05, 8), 0, 0.345, 0);
   for (const s of SIDES) B.add('shin' + sn(s), 'leather', sph(0.05, 8, 6), 0, 0.005, 0.03, 0, 0, 0, 1, 1, 0.6); // knee pads
 
+  // ── third pass: alternative headgear, tufted tail, ore haul, tools, eye patch ──
+  B.mat('lens', { color: 0x9ad8e8, metal: 0.3, rough: 0.1, emissive: 0x2a7088, ei: 0.9 });
+  B.mat('ore', { color: 0x5a544e, look: 'rock' });
+  B.mat('gem', { color: 0x8af0ff, emissive: 0x30c8ff, ei: 2.4, noShadow: true });
+  // bandana with goggles pushed up
+  B.j('altHatB', 'head', 0, 0, 0);
+  B.add('altHatB', 'scarf', shell(0.183, 0, TAU, 0, PI * 0.36, 16, 6), 0, 0.14, 0.02, -0.2, 0, 0, 1.1, 0.94, 1.02);
+  B.add('altHatB', 'scarf', sph(0.032, 8, 6), 0, 0.2, -0.165);
+  B.add('altHatB', 'scarf', cone(0.03, 0.13, 5), 0.025, 0.14, -0.2, PI + 0.55, 0, 0.25, 1, 1, 0.4);
+  B.add('altHatB', 'scarf', cone(0.026, 0.1, 5), -0.03, 0.15, -0.2, PI + 0.35, 0, -0.45, 1, 1, 0.4);
+  B.add('altHatB', 'leatherD', tor(0.168, 0.012, TAU, 20, 4), 0, 0.245, 0.02, PI / 2 - 0.3, 0, 0, 1.1, 1, 1);
+  for (const s of SIDES) {
+    B.add('altHatB', 'iron', tor(0.036, 0.011, TAU, 10, 5), s * 0.062, 0.268, 0.148, -0.4, 0, 0);
+    B.add('altHatB', 'lens', sph(0.031, 8, 6), s * 0.062, 0.268, 0.15, -0.4, 0, 0, 1, 1, 0.35);
+  }
+  // dented cooking-pot helmet with a candle stub
+  B.j('altHatC', 'head', 0, 0, 0);
+  B.add('altHatC', 'iron', shell(0.188, 0, TAU, 0, PI * 0.4, 16, 7), 0, 0.14, 0.02, -0.1, 0, 0, 1.1, 0.98, 1.03);
+  B.add('altHatC', 'iron', tor(0.172, 0.013, TAU, 20, 5), 0, 0.205, 0.02, PI / 2 - 0.1, 0, 0, 1.1, 1.03, 1);
+  B.add('altHatC', 'iron', tube([-0.17, 0.25, -0.02, -0.26, 0.27, -0.02, -0.34, 0.25, -0.02], 0.014, 6, 5));
+  B.add('altHatC', 'tooth', cyl(0.02, 0.024, 0.05, 8), 0.02, 0.335, 0.03);
+  B.add('altHatC', 'flame', teardrop(0.018, 0.055, 6), 0.02, 0.36, 0.03);
+  // eye patch (some scrabblers have had mining accidents)
+  B.j('rarePatch', 'head', 0, 0, 0);
+  B.add('rarePatch', 'leatherD', sph(0.053, 10, 8), -0.078, 0.168, 0.153, 0, 0, 0, 1, 1, 0.74);
+  B.add('rarePatch', 'leatherD', tor(0.176, 0.008, TAU, 20, 4), 0, 0.17, 0.02, PI / 2 + 0.1, 0, 0.3, 1.1, 1, 1);
+  // thin tufted tail
+  {
+    let prev = 'hips';
+    for (let i = 0; i < 3; i++) {
+      const n = 'tail' + (i + 1);
+      B.j(n, prev, 0, i === 0 ? 0.02 : 0, i === 0 ? -0.1 : -0.1, i === 0 ? 0.5 : -0.35, 0, 0);
+      B.add(n, 'skin', cap(0.017 - i * 0.004, 0.1, 6), 0, 0, -0.05, PI / 2, 0, 0);
+      prev = n;
+    }
+    B.add('tail3', 'skinD', teardrop(0.03, 0.09, 6), 0, 0, -0.085, -PI / 2, 0, 0);
+  }
+  // ore and a glowing crystal poking out of the satchel
+  B.add('torso', 'ore', sph(0.04, 5, 4), 0.165, 0.112, -0.035, 0.4, 0.3, 0);
+  B.add('torso', 'ore', sph(0.034, 5, 4), 0.21, 0.108, -0.01, 0, 0.9, 0.3);
+  B.add('torso', 'gem', cone(0.018, 0.085, 5), 0.19, 0.15, -0.035, 0.15, 0, -0.2);
+  B.add('torso', 'gem', cone(0.013, 0.06, 5), 0.212, 0.135, -0.05, -0.3, 0, -0.5);
+  // chisel and mallet on the belt
+  B.add('hips', 'iron', cyl(0.009, 0.006, 0.13, 6), 0.158, -0.02, 0.045, 0.15, 0, 0.12);
+  B.add('hips', 'wood', cyl(0.011, 0.011, 0.11, 6), 0.12, -0.03, 0.125, 0.25, 0, 0.05);
+  B.add('hips', 'wood', cyl(0.024, 0.024, 0.055, 8), 0.12, 0.03, 0.14, 0, 0, PI / 2);
+  // lower lip, nose wart, stitched apron seam
+  B.add('head', 'skinD', sph(0.014, 6, 5), 0.03, 0.14, 0.27);
+  B.add('head', 'skin', sph(0.06, 10, 6), 0, 0.03, 0.15, 0, 0, 0, 1.25, 0.28, 0.8);
+  for (let i = 0; i < 4; i++) B.add('torso', 'tooth', rbox(0.02, 0.005, 0.006), -0.01, 0.06 + i * 0.03, 0.2 - i * 0.004, 0, 0, 0.5);
+
   return B.finish(baseStyle({
     height: 0.95, ring: 0.42, hipY: 0.3, legU: 0.13, hunch: 0.32, stride: 0.75, swing: 0.45, bob: 0.035,
     cadence: 9, maxRate: 17, lean: 0.14, lieY: 0.17, attack: 'chop',
@@ -795,11 +1002,16 @@ function buildScrabbler(): Blueprint {
 // ── Skitterwing: bat/dragonfly scout ─────────────────────────────────
 function buildSkitterwing(): Blueprint {
   const B = new Builder();
-  B.mat('chitin', { color: 0x1c9a90, metal: 0.4, rough: 0.32 });
-  B.mat('chitinD', { color: 0x0d4a52, metal: 0.4, rough: 0.4 });
-  B.mat('belly', { color: 0x8fe0c4 });
+  B.accent(1, [0x1c9a90, 0x7a3ab0, 0xb8862a, 0xa83040, 0x4a9a2a, 0x2a5ab8]); // carapace
+  B.accent(2, [0x7ff2e2, 0xd0a8ff, 0xffe0a0, 0xffa8b0, 0xc0f0a0, 0xa0c8ff]); // wing membrane
+  B.accent(3, [0x8fe0c4, 0xd8b8f0, 0xf0dca0, 0xf0b8b0, 0xc8e8a0, 0xb0c8f0]); // underside
+  B.tie = [1, 2, 3];
+  B.eyes = [[0xffe0a0, 0xff9a18], [0xffb0e0, 0xff30a0], [0xe0ffa0, 0xa0ff20], [0xc0f0ff, 0x40c0ff]];
+  B.mat('chitin', { accent: 1, color: 0x1c9a90, metal: 0.32, rough: 0.32 });
+  B.mat('chitinD', { accent: 1, color: 0x0d4a52, metal: 0.32, rough: 0.4 });
+  B.mat('belly', { accent: 3, color: 0x8fe0c4 });
   B.mat('fang', { color: 0xf0ead0 });
-  B.mat('membrane', { color: 0x7ff2e2, opacity: 0.5, double: true, rough: 0.35, emissive: 0x30c8b8, ei: 0.35 });
+  B.mat('membrane', { accent: 2, color: 0x7ff2e2, opacity: 0.5, double: true, rough: 0.35, emissive: 0x30c8b8, ei: 0.35 });
   B.mat('eye', { color: 0xffe0a0, emissive: 0xff9a18, ei: 3.4, noShadow: true });
 
   B.j('hips', 'body', 0, 0, 0); // thorax
@@ -832,8 +1044,23 @@ function buildSkitterwing(): Blueprint {
     B.add(n, 'belly', sph(ar[i] * 0.8, 10, 6), 0, -ar[i] * 0.32, -0.07, 0, 0, 0, 0.9, 0.7, 0.95);
     prev = n;
   }
-  B.add('ab3', 'chitinD', cone(0.03, 0.14, 8), 0, 0, -0.18, -PI / 2, 0, 0);
-  B.add('ab3', 'eye', sph(0.018, 6, 5), 0, 0, -0.25);
+  // tail tip: one of stinger / pincer / lantern bulb
+  B.j('altTailA', 'ab3', 0, 0, 0);
+  B.add('altTailA', 'chitinD', cone(0.03, 0.14, 8), 0, 0, -0.18, -PI / 2, 0, 0);
+  B.add('altTailA', 'fang', cone(0.012, 0.09, 6), 0, 0, -0.28, -PI / 2, 0, 0);
+  B.add('altTailA', 'fang', cone(0.009, 0.035, 4), 0, 0.012, -0.235, -2.5, 0, 0);
+  B.add('altTailA', 'eye', sph(0.015, 6, 5), 0, -0.004, -0.33, 0, 0, 0, 1, 1, 1.5);
+  B.j('altTailB', 'ab3', 0, 0, 0);
+  B.add('altTailB', 'chitinD', sph(0.04, 8, 6), 0, 0, -0.13);
+  for (const s of SIDES) {
+    B.add('altTailB', 'chitinD', tube([s * 0.02, 0, -0.14, s * 0.075, 0, -0.22, s * 0.012, 0, -0.31], 0.014, 8, 5));
+    B.add('altTailB', 'fang', cone(0.012, 0.05, 5), s * 0.008, 0, -0.33, -PI / 2, 0, s * 0.4);
+  }
+  B.j('altTailC', 'ab3', 0, 0, 0);
+  B.add('altTailC', 'eye', sph(0.058, 10, 8), 0, 0, -0.17, 0, 0, 0, 1, 1, 1.2);
+  B.add('altTailC', 'chitinD', tor(0.056, 0.008, TAU, 12, 4), 0, 0, -0.15);
+  B.add('altTailC', 'chitinD', tor(0.046, 0.007, TAU, 12, 4), 0, 0, -0.2);
+  B.add('altTailC', 'chitinD', cone(0.012, 0.05, 5), 0, 0, -0.255, -PI / 2, 0, 0);
 
   // wings: fore pair bat-like, hind pair dragonfly-like. Geometry built for +X, mirrored for -X.
   for (const s of SIDES) {
@@ -912,16 +1139,43 @@ function buildSkitterwing(): Blueprint {
   for (let i = 0; i < 3; i++) B.add('hips', 'chitin', cone(0.024, 0.09 - i * 0.015, 5), 0, 0.155 - i * 0.012, -0.03 - i * 0.07, -0.7, 0, 0);
   for (let i = 0; i < 3; i++) B.add('ab' + (i + 1), 'belly', tor(ar[i] * 0.86, 0.01, TAU, 12, 4), 0, 0, -0.012, 0, 0, 0, 1, 0.9, 1);
 
+  // ── third pass: wing eye-spots, dorsal sail, leg bands, feelers ──
+  for (const s of SIDES) {
+    const sp = 'optSpot' + sn(s);
+    B.j(sp, 'wingF' + sn(s), 0, 0, 0);
+    B.add(sp, 'dark', cyl(0.055, 0.055, 0.005, 14), s * 0.44, 0, 0.03);
+    B.add(sp, 'eye', cyl(0.028, 0.028, 0.009, 12), s * 0.44, 0, 0.03);
+    B.add(sp, 'dark', cyl(0.011, 0.011, 0.012, 8), s * 0.445, 0, 0.034);
+    B.add(sp, 'dark', cyl(0.026, 0.026, 0.005, 10), s * 0.25, 0, -0.03);
+    B.add(sp, 'eye', cyl(0.012, 0.012, 0.009, 8), s * 0.25, 0, -0.03);
+    // banded legs
+    for (const [j, sc] of [['legsF', 0.9], ['legsB', 1.1]] as [string, number][]) {
+      B.add(j, 'belly', sph(0.016, 6, 5), s * 0.098, -0.155 * sc, 0.035);
+    }
+    // long trailing feelers
+    B.add('head', 'chitinD', tube([s * 0.04, 0.2, 0.15, s * 0.1, 0.3, 0.1, s * 0.17, 0.33, -0.04, s * 0.2, 0.28, -0.2], 0.005, 12, 4));
+  }
+  // dorsal sail (some individuals)
+  B.j('rareSail', 'hips', 0, 0, 0);
+  B.add('rareSail', 'membrane', ext([-0.13, 0, 0.1, 0, 0.07, 0.12, 0, 0.2, -0.06, 0.13, -0.1, 0.17], 0.004), 0, 0.12, -0.02, 0, PI / 2, 0);
+  for (const [z, h, a] of [[0.05, 0.12, 0.2], [-0.02, 0.2, 0], [-0.09, 0.16, -0.25]] as number[][]) {
+    B.add('rareSail', 'chitinD', cone(0.01, h, 4), 0, 0.13 + h / 2, z, a, 0, 0);
+  }
+
   return B.finish(baseStyle({ height: 1.5, ring: 0.42, lieY: 0.2, attack: 'dive', hover: 1.08, atkDur: 0.42 }));
 }
 
 // ── Rattlekin: lizard-folk spear warrior ─────────────────────────────
 function buildRattlekin(): Blueprint {
   const B = new Builder();
-  B.mat('scale', { color: 0xb58a44 });
-  B.mat('scaleD', { color: 0x7a5626 });
-  B.mat('belly', { color: 0xe2cf92 });
-  B.mat('crest', { color: 0xd04a26, double: true });
+  B.accent(1, [0xb58a44, 0x7a8a3e, 0xa85a34, 0x5a7a8a, 0x6a6058, 0x9a9a5a]); // scales
+  B.accent(2, [0xd04a26, 0xe0a020, 0x2aa0c8, 0x9a4ad0, 0xe8e0d0, 0x3ab85a]); // crest, frills and war paint
+  B.accent(3, [0xe2cf92, 0xd8d8a8, 0xe8c8a0, 0xc8d8d8, 0xd0c8b8]); // belly
+  B.eyes = [[0xf4ffb0, 0xc8ff30], [0xffe0a0, 0xffa020], [0xb0f4ff, 0x30d0ff], [0xffb0a0, 0xff3020]];
+  B.mat('scale', { accent: 1, color: 0xb58a44 });
+  B.mat('scaleD', { accent: 1, color: 0x7a5626 });
+  B.mat('belly', { accent: 3, color: 0xe2cf92 });
+  B.mat('crest', { accent: 2, color: 0xd04a26, double: true });
   B.mat('bone', { color: 0xece2c4 });
   B.mat('leather', { color: 0x5a3a22 });
   B.mat('wood', { color: 0x6e4c2a });
@@ -961,7 +1215,8 @@ function buildRattlekin(): Blueprint {
     B.add('head', 'crest', ext([0, 0, 0.13, 0.06, 0.1, 0.0, 0.14, -0.06, 0.07, -0.05, 0.06, -0.12, 0, -0.07], 0.01), s * 0.085, 0.16, -0.03, 0, s * (PI / 2 + 0.75) - PI / 2, 0, 1, 1, 1);
   }
   // dorsal crest: shape X → -Z (back), Y up
-  B.add('head', 'crest', ext([-0.1, 0.0, -0.07, 0.11, -0.03, 0.045, 0.02, 0.15, 0.06, 0.05, 0.1, 0.13, 0.13, 0.02, 0.17, 0.07, 0.2, -0.06, 0.16, -0.15, 0.0, -0.04], 0.012), 0, 0.235, 0.0, 0, PI / 2, 0);
+  B.j('altCrestA', 'head', 0, 0, 0);
+  B.add('altCrestA', 'crest', ext([-0.1, 0.0, -0.07, 0.11, -0.03, 0.045, 0.02, 0.15, 0.06, 0.05, 0.1, 0.13, 0.13, 0.02, 0.17, 0.07, 0.2, -0.06, 0.16, -0.15, 0.0, -0.04], 0.012), 0, 0.235, 0.0, 0, PI / 2, 0);
 
   // arms
   for (const s of SIDES) {
@@ -990,8 +1245,22 @@ function buildRattlekin(): Blueprint {
     }
     const mark = ext([-0.012, -0.1, 0.012, -0.1, 0.03, 0.1, -0.03, 0.1], 0.006);
     mark.rotateY(PI / 2);
-    B.add('foreL', 'crest', mark, 0.093, -0.13, 0.085, 0.3, 0, 0);
-    B.add('foreL', 'crest', mark.clone(), 0.093, -0.13, -0.085, -0.3, 0, 0);
+    B.j('altMarkA', 'foreL', 0, 0, 0);
+    B.add('altMarkA', 'crest', mark, 0.093, -0.13, 0.085, 0.3, 0, 0);
+    B.add('altMarkA', 'crest', mark.clone(), 0.093, -0.13, -0.085, -0.3, 0, 0);
+    // painted eye
+    B.j('altMarkB', 'foreL', 0, 0, 0);
+    const ring = tor(0.105, 0.014, TAU, 20, 4);
+    ring.rotateY(PI / 2);
+    B.add('altMarkB', 'crest', ring, 0.09, -0.13, 0, 0, 0, 0, 1, 0.62, 1);
+    B.add('altMarkB', 'crest', sph(0.03, 8, 6), 0.143, -0.13, 0, 0, 0, 0, 0.3, 1.5, 0.7);
+    // three claw slashes
+    B.j('altMarkC', 'foreL', 0, 0, 0);
+    for (const dz of [-0.07, 0, 0.07]) {
+      const cl = ext([-0.01, -0.13, 0.01, -0.13, 0.02, 0.11, 0, 0.15, -0.02, 0.11], 0.006);
+      cl.rotateY(PI / 2);
+      B.add('altMarkC', 'crest', cl, 0.094 - Math.abs(dz) * 0.1, -0.13, dz, 0.25, 0, 0);
+    }
   }
   // spear
   B.j('wpnR', 'foreR', 0, -0.25, 0.03);
@@ -1058,6 +1327,51 @@ function buildRattlekin(): Blueprint {
   B.add('wpnR', 'bone', sph(0.016, 6, 5), 0.024, 0.86, 0);
   B.add('wpnR', 'bone', sph(0.014, 6, 5), -0.022, 0.845, 0.008);
 
+  // ── third pass: alternative crests, skull helm, tongue, dewlap, javelins, charms ──
+  B.mat('tongue', { color: 0xc23a52, look: 'plain' });
+  // feather mohawk
+  B.j('altCrestB', 'head', 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const h = 0.16 - Math.abs(i - 2) * 0.022;
+    B.add('altCrestB', 'crest', cone(0.026, h, 5), 0, 0.245 + h * 0.35, 0.09 - i * 0.045, -0.35 - i * 0.17, 0, 0, 0.35, 1, 1);
+    B.add('altCrestB', 'bone', cyl(0.004, 0.004, h * 0.9, 4), 0, 0.245 + h * 0.33, 0.092 - i * 0.045, -0.35 - i * 0.17, 0, 0);
+  }
+  // twin swept fins
+  B.j('altCrestC', 'head', 0, 0, 0);
+  for (const s of SIDES) {
+    B.add('altCrestC', 'crest', ext([-0.06, 0, 0.0, 0.1, 0.06, 0.06, 0.12, 0.17, 0.19, 0.08, 0.24, 0.12, 0.22, -0.02, 0.1, -0.05], 0.01), s * 0.045, 0.235, 0.02, 0, PI / 2, -s * 0.5);
+    B.add('altCrestC', 'bone', cone(0.014, 0.07, 5), s * 0.07, 0.25, 0.07, 0.3, 0, -s * 0.5);
+  }
+  // beast-skull helm (veterans)
+  B.j('rareSkull', 'head', 0, 0, 0);
+  B.add('rareSkull', 'bone', shell(0.112, 0, TAU, 0, PI * 0.5, 14, 6), 0, 0.16, 0.035, 0.1, 0, 0, 1.04, 0.95, 1.18);
+  B.add('rareSkull', 'bone', sph(0.076, 10, 7), 0, 0.172, 0.19, 0.1, 0, 0, 1, 0.42, 1.55);
+  for (const s of SIDES) {
+    B.add('rareSkull', 'dark', sph(0.026, 8, 6), s * 0.05, 0.2, 0.125, 0, s * 0.4, 0, 1, 0.8, 1.2);
+    B.add('rareSkull', 'bone', cone(0.011, 0.04, 4), s * 0.045, 0.14, 0.27, PI, 0, 0);
+    B.add('rareSkull', 'bone', cone(0.011, 0.036, 4), s * 0.06, 0.14, 0.22, PI, 0, 0);
+  }
+  // forked tongue and throat dewlap
+  B.add('head', 'tongue', tube([0, 0.105, 0.26, 0, 0.09, 0.33, 0, 0.1, 0.38], 0.008, 8, 4));
+  for (const s of SIDES) B.add('head', 'tongue', cone(0.006, 0.045, 4), s * 0.012, 0.106, 0.398, PI / 2 - 0.2, 0, -s * 0.35);
+  B.add('head', 'belly', sph(0.052, 10, 7), 0, 0.055, 0.075, 0, 0, 0, 0.75, 1, 1.25);
+  B.add('head', 'crest', sph(0.03, 8, 6), 0, 0.03, 0.08, 0, 0, 0, 0.5, 1, 1.4);
+  // javelin quiver across the back
+  B.add('torso', 'leather', cyl(0.05, 0.04, 0.3, 8), -0.07, 0.24, -0.17, 0.15, 0, 0.5);
+  B.add('torso', 'crest', tor(0.05, 0.008, TAU, 10, 4), -0.135, 0.365, -0.19, PI / 2 + 0.15, 0, 0.5);
+  for (const [dx, dz, len] of [[0, 0, 0.3], [0.03, 0.02, 0.26], [-0.025, 0.02, 0.22]] as number[][]) {
+    B.add('torso', 'wood', cyl(0.008, 0.008, len, 5), -0.17 + dx - len * 0.24, 0.42 + len * 0.44, -0.2 + dz, 0.15, 0, 0.5);
+    B.add('torso', 'bone', cone(0.016, 0.07, 5), -0.17 + dx - len * 0.48 - 0.016, 0.42 + len * 0.88 + 0.03, -0.195 + dz, 0.15, 0, 0.5, 1, 1, 0.4);
+  }
+  // hip charms: small skull, pouch, obsidian knife on the thigh
+  B.add('hips', 'bone', sph(0.034, 8, 6), -0.145, -0.03, 0.08, 0, 0, 0, 1, 1.1, 1);
+  B.add('hips', 'dark', sph(0.01, 5, 4), -0.16, -0.025, 0.105);
+  B.add('hips', 'dark', sph(0.01, 5, 4), -0.138, -0.025, 0.112);
+  B.add('hips', 'leather', sph(0.045, 8, 6), 0.15, -0.02, 0.06, 0, 0, 0, 0.7, 1, 1);
+  B.add('legL', 'leather', tor(0.085, 0.01, TAU, 12, 4), 0, -0.07, 0, PI / 2, 0, 0);
+  B.add('legL', 'dark', cone(0.016, 0.1, 4), 0.088, -0.12, 0.01, PI, 0, 0, 1, 1, 0.4);
+  B.add('legL', 'bone', cyl(0.012, 0.012, 0.05, 6), 0.088, -0.045, 0.01);
+
   return B.finish(baseStyle({
     height: 1.38, ring: 0.55, hipY: 0.52, legU: 0.24, hunch: 0.18, stride: 0.55, swing: 0.4, bob: 0.035,
     cadence: 6.2, maxRate: 13, lean: 0.1, lieY: 0.16, attack: 'thrust',
@@ -1071,8 +1385,10 @@ function buildRattlekin(): Blueprint {
 // ── Emberling: fire salamander brute ─────────────────────────────────
 function buildEmberling(): Blueprint {
   const B = new Builder();
-  B.mat('rock', { color: 0x2c2420, rough: 0.92, emissive: 0xff5a12, ei: 2.8, cracks: true });
-  B.mat('plate', { color: 0x40342e });
+  B.accent(1, [0x2c2420, 0x3a3038, 0x4a3a2a, 0x20242c, 0x3a2a24]); // rock
+  B.hues = [0, 0, 0, -0.018, 0.035, 0, 0.52]; // most burn orange; a few red, yellow or blue-white
+  B.mat('rock', { accent: 1, color: 0x2c2420, rough: 0.92, emissive: 0xff5a12, ei: 2.8, cracks: true });
+  B.mat('plate', { accent: 1, color: 0x40342e });
   B.mat('magma', { color: 0xffa040, emissive: 0xff5a10, ei: 3.0, noShadow: true });
   B.mat('flame', { color: 0xff9030, emissive: 0xff6a10, ei: 3.2, noShadow: true });
   B.mat('flameC', { color: 0xfff0a0, emissive: 0xffd050, ei: 4.0, noShadow: true });
@@ -1180,6 +1496,33 @@ function buildEmberling(): Blueprint {
   B.add('flameH', 'flameC', sph(0.011, 5, 4), 0.04, 0.36, 0);
   B.add('flameH', 'flame', sph(0.01, 5, 4), -0.03, 0.44, 0.03);
 
+  // ── third pass: basalt horns, lava drool, spine ridge, chimney vents, geode back ──
+  for (const s of SIDES) {
+    const h = 'optHorn' + sn(s);
+    B.j(h, 'head', 0, 0, 0);
+    B.add(h, 'obsidian', tube([s * 0.15, 0.14, 0.02, s * 0.26, 0.2, 0.04, s * 0.27, 0.31, 0.12], 0.034, 8, 6));
+    B.add(h, 'obsidian', cone(0.034, 0.12, 6), s * 0.262, 0.36, 0.165, 0.75, 0, s * 0.1);
+    B.add(h, 'magma', tor(0.038, 0.008, TAU, 8, 4), s * 0.2, 0.165, 0.03, 0.3, 0, s * 0.9);
+    // chimney vents on the shoulders
+    B.add('torso', 'plate', cyl(0.045, 0.06, 0.1, 7), s * 0.17, 0.53, -0.13, -0.3, 0, -s * 0.25);
+    B.add('torso', 'magma', cyl(0.036, 0.036, 0.02, 7), s * 0.183, 0.575, -0.146, -0.3, 0, -s * 0.25);
+    B.add('flameA', 'flame', teardrop(0.035, 0.13, 6), s * 0.18, 0.12, 0.02);
+    B.add('flameA', 'flameC', teardrop(0.018, 0.08, 5), s * 0.18, 0.12, 0.02);
+    // stone knuckles
+    for (let i = -1; i <= 1; i++) B.add('fore' + sn(s), 'obsidian', cone(0.02, 0.05, 4), s * 0.03 + i * 0.03, -0.3, 0.055, PI / 2, 0, 0);
+  }
+  // molten drool and a stalactite beard
+  B.add('jaw', 'magma', teardrop(0.014, 0.09, 5), 0.04, -0.075, 0.17, PI, 0, 0);
+  B.add('jaw', 'magma', teardrop(0.01, 0.06, 5), -0.05, -0.065, 0.16, PI, 0, 0);
+  for (const dx of [-0.05, 0, 0.05]) B.add('jaw', 'obsidian', cone(0.02, 0.07 - Math.abs(dx) * 0.4, 4), dx, -0.1, 0.1, PI - 0.2, 0, 0);
+  // jagged ridge down the spine
+  for (let i = 0; i < 5; i++) B.add('torso', 'obsidian', cone(0.03, 0.12 - Math.abs(i - 1.5) * 0.02, 4), 0, 0.5 - i * 0.1, -0.2 - (i < 2 ? i * 0.04 : 0.08 - (i - 2) * 0.03), -1.0 - i * 0.12, 0, 0, 0.6, 1, 1);
+  // geode back: glowing crystals erupting between the shoulders (rare)
+  B.j('rareGeode', 'torso', 0, 0, 0);
+  for (const [x, y, z, h, rx, rz] of [[0.09, 0.5, -0.2, 0.22, -0.7, -0.35], [-0.08, 0.48, -0.21, 0.26, -0.6, 0.3], [0.02, 0.4, -0.25, 0.2, -1.1, 0.05], [-0.14, 0.38, -0.2, 0.15, -0.9, 0.6], [0.16, 0.38, -0.2, 0.14, -0.9, -0.7]] as number[][]) {
+    B.add('rareGeode', 'magma', cone(0.04, h, 5), x, y, z, rx, 0, rz);
+  }
+
   return B.finish(baseStyle({
     height: 1.25, ring: 0.68, hipY: 0.42, legU: 0.2, hunch: 0.45, stride: 0.5, swing: 0.5, bob: 0.045,
     cadence: 6.5, maxRate: 11, lean: 0.08, lieY: 0.26, attack: 'claw',
@@ -1193,9 +1536,12 @@ function buildEmberling(): Blueprint {
 // ── Gravemage: hooded necromancer scholar ────────────────────────────
 function buildGravemage(): Blueprint {
   const B = new Builder();
-  B.mat('robe', { color: 0x5a3492, double: true });
-  B.mat('robeD', { color: 0x321c56, double: true });
-  B.mat('robeL', { color: 0x7a52b8, double: true });
+  B.accent(1, [0x5a3492, 0x2a3a82, 0x7a2030, 0x35583a, 0x4a4450, 0x8a6a3a]); // robes
+  B.hues = [0, 0, 0.17, 0.4, -0.26]; // spell-light: green, blue, magenta, amber
+  B.eyes = [[0xd0ffe6, 0x60ffb0], [0xffffff, 0xa0d0ff], [0xffd0d0, 0xff4040], [0xfff0b0, 0xffc030]];
+  B.mat('robe', { accent: 1, color: 0x5a3492, double: true });
+  B.mat('robeD', { accent: 1, color: 0x321c56, double: true });
+  B.mat('robeL', { accent: 1, color: 0x7a52b8, double: true });
   B.mat('void', { color: 0x050308 });
   B.mat('bone', { color: 0xd6ceb4 });
   B.mat('wood', { color: 0x3c2b22 });
@@ -1322,6 +1668,59 @@ function buildGravemage(): Blueprint {
   B.add('head', 'trim', rbox(0.036, 0.036, 0.014), 0, 0.287, 0.112, 0.1, 0, PI / 4);
   B.add('head', 'orb', sph(0.012, 6, 5), 0, 0.287, 0.124);
 
+  // ── third pass: masks in the hood, crow, staff censer, finger-bone necklace, sleeve runes ──
+  B.mat('feather', { color: 0x15131c, look: 'hair' });
+  B.j('altMaskA', 'head', 0, 0, 0); // nothing but the eyes in the dark
+  // plague-doctor beak
+  B.j('altMaskB', 'head', 0, 0, 0);
+  B.add('altMaskB', 'bone', sph(0.09, 12, 9), 0, 0.132, 0.07, 0, 0, 0, 0.95, 1.12, 0.52);
+  B.add('altMaskB', 'bone', cone(0.05, 0.22, 8), 0, 0.085, 0.2, PI / 2 + 0.3, 0, 0, 1, 1, 0.85);
+  B.add('altMaskB', 'dark', rbox(0.004, 0.05, 0.12), 0, 0.08, 0.2, 0.3, 0, 0);
+  for (const s of SIDES) {
+    B.add('altMaskB', 'trim', tor(0.032, 0.007, TAU, 10, 4), s * 0.05, 0.15, 0.117, 0, 0, 0);
+    B.add('altMaskB', 'bone', sph(0.008, 4, 3), s * 0.03, 0.1, 0.16);
+  }
+  // antlered skull mask
+  B.j('altMaskC', 'head', 0, 0, 0);
+  B.add('altMaskC', 'bone', sph(0.088, 12, 9), 0, 0.14, 0.068, 0, 0, 0, 0.95, 1.08, 0.56);
+  B.add('altMaskC', 'bone', sph(0.05, 10, 7), 0, 0.075, 0.105, 0.2, 0, 0, 0.9, 0.9, 0.9);
+  B.add('altMaskC', 'dark', cone(0.016, 0.035, 3), 0, 0.105, 0.148, 0.3, 0, 0, 1, 1, 0.4);
+  for (let i = -2; i <= 2; i++) B.add('altMaskC', 'dark', rbox(0.005, 0.03, 0.006), i * 0.016, 0.055, 0.148 - Math.abs(i) * 0.004);
+  for (const s of SIDES) {
+    B.add('altMaskC', 'dark', sph(0.034, 8, 6), s * 0.05, 0.15, 0.1, 0, 0, s * 0.25, 1.2, 0.85, 0.5);
+    B.add('altMaskC', 'bone', tube([s * 0.09, 0.26, 0.03, s * 0.17, 0.36, 0.02, s * 0.2, 0.5, 0.05], 0.014, 10, 5));
+    B.add('altMaskC', 'bone', tube([s * 0.165, 0.35, 0.02, s * 0.25, 0.41, 0.0, s * 0.29, 0.5, 0.0], 0.01, 8, 4));
+    B.add('altMaskC', 'bone', tube([s * 0.19, 0.44, 0.035, s * 0.15, 0.5, 0.08, s * 0.14, 0.57, 0.09], 0.009, 8, 4));
+  }
+  // crow on the shoulder (rare)
+  B.j('rareCrow', 'torso', -0.2, 0.545, 0.0);
+  B.add('rareCrow', 'feather', sph(0.05, 10, 8), 0, 0.045, 0, -0.35, 0, 0, 0.8, 0.85, 1.45);
+  B.add('rareCrow', 'feather', sph(0.032, 8, 6), 0, 0.1, 0.055);
+  B.add('rareCrow', 'bone', cone(0.012, 0.05, 5), 0, 0.097, 0.1, PI / 2 + 0.2, 0, 0);
+  B.add('rareCrow', 'feather', cone(0.03, 0.12, 5), 0, 0.02, -0.1, -PI / 2 - 0.5, 0, 0, 1, 1, 0.3);
+  for (const s of SIDES) {
+    B.add('rareCrow', 'eye', sph(0.007, 4, 3), s * 0.02, 0.108, 0.075);
+    B.add('rareCrow', 'feather', sph(0.045, 8, 6), s * 0.035, 0.045, -0.02, -0.4, 0, 0, 0.3, 0.75, 1.5);
+    B.add('rareCrow', 'bone', cyl(0.004, 0.004, 0.03, 4), s * 0.015, -0.005, 0.01);
+  }
+  // censer swinging from the staff
+  B.add('wpnR', 'trim', rod(0, 0.66, 0.012, 0.05, 0.52, 0.03, 0.004, 4));
+  B.add('wpnR', 'trim', tor(0.034, 0.006, TAU, 10, 4), 0.05, 0.48, 0.03);
+  B.add('wpnR', 'trim', tor(0.034, 0.006, TAU, 10, 4), 0.05, 0.48, 0.03, 0, PI / 2, 0);
+  B.add('wpnR', 'trim', cone(0.03, 0.04, 6), 0.05, 0.525, 0.03);
+  B.add('wpnR', 'orb', sph(0.024, 8, 6), 0.05, 0.48, 0.03);
+  B.add('wpnR', 'trim', cone(0.014, 0.04, 5), 0.05, 0.435, 0.03, PI, 0, 0);
+  // finger-bone necklace over the mantle
+  for (let i = 0; i < 7; i++) {
+    const a = (i - 3) * 0.3;
+    B.add('torso', 'bone', cap(0.007, 0.04, 4), Math.sin(a) * 0.125, 0.455 - Math.cos(a) * 0.035, 0.1 + Math.cos(a) * 0.045, 0.5, 0, -a * 0.6);
+  }
+  // glowing sigils on the sleeves
+  for (const s of SIDES) {
+    B.add('fore' + sn(s), 'orb', tor(0.018, 0.004, TAU, 6, 3), s * 0.075, -0.12, 0.02, 0, PI / 2, 0);
+    B.add('fore' + sn(s), 'orb', rbox(0.004, 0.05, 0.006), s * 0.076, -0.12, 0.02);
+  }
+
   return B.finish(baseStyle({
     height: 1.52, ring: 0.55, hipY: 0.72, legU: 0.3, hunch: 0.06, stride: 0.3, swing: 0.15, bob: 0.02,
     cadence: 6, maxRate: 10, lean: 0.07, lieY: 0.17, attack: 'staff', atkDur: 0.5,
@@ -1335,13 +1734,18 @@ function buildGravemage(): Blueprint {
 // ── Thornwitch: briar sorceress ──────────────────────────────────────
 function buildThornwitch(): Blueprint {
   const B = new Builder();
-  B.mat('dress', { color: 0x9a1228, double: true });
+  B.accent(1, [0x9a1228, 0x5a1a7a, 0x1a2e6a, 0x1a5a3a, 0xa89878, 0xb04a10]); // gown
+  B.accent(2, [0xd01830, 0xb040e0, 0x4a80ff, 0xf0e8d0, 0xf0b020, 0xff7ab0]); // roses
+  B.accent(3, [0x140c16, 0xd8d4d0, 0x6a2416, 0x24402a, 0x3a1a4a]); // hair
+  B.tie = [1, 2];
+  B.eyes = [[0xe8ffc0, 0x90ff40], [0xe0c0ff, 0xa040ff], [0xffe0a0, 0xffa020], [0xffc0d0, 0xff4080]];
+  B.mat('dress', { accent: 1, color: 0x9a1228, double: true });
   B.mat('black', { color: 0x1a121c, double: true });
   B.mat('skin', { color: 0xe2dad0 });
-  B.mat('hair', { color: 0x140c16, double: true });
+  B.mat('hair', { accent: 3, color: 0x140c16, double: true });
   B.mat('thorn', { color: 0x4a3222 });
   B.mat('vine', { color: 0x356a2c });
-  B.mat('rose', { color: 0xd01830 });
+  B.mat('rose', { accent: 2, color: 0xd01830 });
   B.mat('eye', { color: 0xe8ffc0, emissive: 0x90ff40, ei: 2.8, noShadow: true });
 
   skel(B, { hipY: 0.78, hipW: 0.08, legU: 0.3, shY: 0.4, shW: 0.175, neckY: 0.46, armU: 0.25, armF: 0.23, legs: false });
@@ -1387,12 +1791,13 @@ function buildThornwitch(): Blueprint {
   B.add('hair', 'hair', limb(0.105, 0.035, 0.55, 1.15, 10), 0, 0, 0, 0, 0, 0, 1.25, 1, 0.5);
   for (const s of SIDES) B.add('hair', 'hair', limb(0.04, 0.012, 0.36, 1, 6), s * 0.095, 0.03, 0.075, -0.12, 0, s * 0.06);
   // crown of thorns
-  B.add('head', 'thorn', tor(0.097, 0.014, TAU, 16, 5), 0, 0.225, 0.0, PI / 2 + 0.12, 0, 0);
-  B.add('head', 'thorn', tor(0.1, 0.01, TAU, 16, 5), 0, 0.235, 0.0, PI / 2 + 0.02, 0, 0.1);
+  B.j('altCrownA', 'head', 0, 0, 0);
+  B.add('altCrownA', 'thorn', tor(0.097, 0.014, TAU, 16, 5), 0, 0.225, 0.0, PI / 2 + 0.12, 0, 0);
+  B.add('altCrownA', 'thorn', tor(0.1, 0.01, TAU, 16, 5), 0, 0.235, 0.0, PI / 2 + 0.02, 0, 0.1);
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * TAU;
     const hgt = i % 2 ? 0.1 : 0.16;
-    B.add('head', 'thorn', cone(0.014, hgt, 5), Math.sin(a) * 0.105, 0.24 + hgt * 0.42 + Math.cos(a) * 0.012, Math.cos(a) * 0.105, Math.cos(a) * 0.35, 0, -Math.sin(a) * 0.35);
+    B.add('altCrownA', 'thorn', cone(0.014, hgt, 5), Math.sin(a) * 0.105, 0.24 + hgt * 0.42 + Math.cos(a) * 0.012, Math.cos(a) * 0.105, Math.cos(a) * 0.35, 0, -Math.sin(a) * 0.35);
   }
 
   // arms with thorny pauldrons
@@ -1426,7 +1831,7 @@ function buildThornwitch(): Blueprint {
   B.add('whip5', 'thorn', cone(0.014, 0.08, 5), 0, wl + 0.04, 0);
 
   // ── detail pass: petal underskirt, roses, choker, collar thorns, spell seed ──
-  B.mat('dressL', { color: 0xc42a46, double: true });
+  B.mat('dressL', { accent: 1, color: 0xc42a46, double: true });
   B.mat('leaf', { color: 0x4a8a34, double: true });
   B.add('skirt', 'dressL', hem(lathe([0.335, -0.67, 0.278, -0.5, 0.203, -0.27, 0.146, -0.06], 24), 0.15, 8));
   const rose = (j: string, x: number, y: number, z: number, r: number): void => {
@@ -1463,6 +1868,58 @@ function buildThornwitch(): Blueprint {
     B.add('foreL', 'leaf', cone(0.016, 0.06, 4), Math.sin(a) * 0.045, -0.345, 0.05 + Math.cos(a) * 0.045, 0, 0, 0, 1, 1, 0.3);
   }
 
+  // ── third pass: witch hat / antler wreath, briar wings, glow moths, corset lacing ──
+  B.mat('moth', { color: 0xdcf0a0, emissive: 0xa0e850, ei: 1.5, double: true, noShadow: true });
+  // crooked wide-brimmed hat
+  B.j('altCrownB', 'head', 0, 0, 0);
+  B.add('altCrownB', 'black', cyl(0.215, 0.23, 0.012, 20), 0, 0.222, -0.005, 0.12, 0, 0.05);
+  B.add('altCrownB', 'black', cone(0.105, 0.2, 12), 0, 0.325, -0.02, 0.12, 0, 0.05);
+  B.add('altCrownB', 'black', cone(0.05, 0.17, 8), 0.005, 0.455, -0.065, -0.75, 0, 0.2);
+  B.add('altCrownB', 'dress', tor(0.1, 0.014, TAU, 16, 5), 0, 0.243, -0.008, PI / 2 + 0.12, 0, 0.05);
+  B.add('altCrownB', 'thorn', tor(0.215, 0.007, TAU, 20, 4), 0, 0.224, -0.005, PI / 2 + 0.12, 0, 0.05);
+  rose('altCrownB', 0.07, 0.255, 0.075, 0.032);
+  // antler wreath
+  B.j('altCrownC', 'head', 0, 0, 0);
+  B.add('altCrownC', 'vine', tor(0.1, 0.014, TAU, 16, 5), 0, 0.225, 0, PI / 2 + 0.1, 0, 0);
+  for (const s of SIDES) {
+    B.add('altCrownC', 'thorn', tube([s * 0.08, 0.23, 0.0, s * 0.15, 0.33, -0.02, s * 0.16, 0.47, 0.02], 0.013, 10, 5));
+    B.add('altCrownC', 'thorn', tube([s * 0.14, 0.32, -0.02, s * 0.23, 0.38, -0.04, s * 0.26, 0.47, -0.03], 0.009, 8, 4));
+    B.add('altCrownC', 'thorn', tube([s * 0.158, 0.4, 0.0, s * 0.11, 0.45, 0.04, s * 0.1, 0.52, 0.05], 0.008, 8, 4));
+    B.add('altCrownC', 'leaf', cone(0.02, 0.06, 4), s * 0.27, 0.49, -0.03, 0, 0, -s * 0.4, 1, 1, 0.3);
+    rose('altCrownC', s * 0.085, 0.235, 0.055, 0.026);
+  }
+  rose('altCrownC', 0, 0.24, 0.1, 0.03);
+  // briar wings arching up behind the shoulders
+  for (const s of SIDES) {
+    const b = 'optBriar' + sn(s);
+    B.j(b, 'torso', 0, 0, 0);
+    B.add(b, 'thorn', tube([s * 0.06, 0.26, -0.09, s * 0.2, 0.44, -0.17, s * 0.33, 0.66, -0.15, s * 0.3, 0.84, -0.06], 0.016, 14, 5));
+    B.add(b, 'thorn', tube([s * 0.2, 0.44, -0.17, s * 0.36, 0.46, -0.2, s * 0.46, 0.56, -0.16], 0.011, 10, 4));
+    B.add(b, 'thorn', cone(0.016, 0.07, 4), s * 0.29, 0.88, -0.035, 0.5, 0, s * 0.15);
+    for (const [x, y, z, rz] of [[0.14, 0.37, -0.15, -1.2], [0.27, 0.56, -0.17, -1.4], [0.335, 0.72, -0.12, -1.7], [0.3, 0.46, -0.19, 0.4], [0.42, 0.52, -0.18, -2.2]] as number[][]) {
+      B.add(b, 'thorn', cone(0.011, 0.055, 4), s * x, y, z, 0, 0, s * rz);
+    }
+    B.add(b, 'leaf', cone(0.03, 0.08, 4), s * 0.48, 0.59, -0.15, 0, 0, -s * 0.9, 1, 1, 0.25);
+    rose(b, s * 0.33, 0.67, -0.125, 0.032);
+  }
+  // glow moths circling her head
+  B.j('orb', 'torso', 0, 0.72, 0);
+  B.j('halo', 'orb', 0, 0, 0);
+  for (const [mx, my, mz] of [[0.3, 0.03, 0], [-0.24, -0.1, 0.12], [0.02, 0.1, -0.3]] as number[][]) {
+    B.add('halo', 'moth', sph(0.011, 5, 4), mx, my, mz, 0, 0, 0, 1, 1, 1.6);
+    for (const s of SIDES) {
+      B.add('halo', 'moth', cone(0.02, 0.045, 4), mx + s * 0.022, my + 0.016, mz + 0.004, 0, 0, -s * 0.95, 1, 1, 0.12);
+      B.add('halo', 'moth', cone(0.014, 0.03, 4), mx + s * 0.018, my - 0.004, mz - 0.01, 0, 0, -s * 1.9, 1, 1, 0.12);
+    }
+  }
+  // corset lacing down the bodice
+  for (let i = 0; i < 4; i++) {
+    const y = 0.07 + i * 0.058;
+    const z = 0.092 + i * 0.006;
+    B.add('torso', 'thorn', rod(-0.022, y, z, 0.022, y + 0.045, z + 0.004, 0.004, 4));
+    B.add('torso', 'thorn', rod(0.022, y, z, -0.022, y + 0.045, z + 0.004, 0.004, 4));
+  }
+
   return B.finish(baseStyle({
     height: 1.55, ring: 0.58, hipY: 0.78, legU: 0.3, hunch: 0, stride: 0.3, swing: 0.2, bob: 0.02,
     cadence: 6, maxRate: 10, lean: 0.05, lieY: 0.15, attack: 'whip', atkDur: 0.5,
@@ -1477,6 +1934,8 @@ function buildThornwitch(): Blueprint {
 // ── Bonewretch: raised skeleton ──────────────────────────────────────
 function buildBonewretch(): Blueprint {
   const B = new Builder();
+  B.accent(1, [0x3c3450, 0x5a2020, 0x2a4030, 0x4a4030, 0x20283a]); // cape
+  B.eyes = [[0xd0ffc0, 0x50ff40], [0xc0e8ff, 0x40a0ff], [0xe8c0ff, 0xa040ff], [0xffd0a0, 0xff6a10], [0xffc0c0, 0xff2020]]; // soul fire
   B.mat('bone', { color: 0xddd5ba });
   B.mat('boneD', { color: 0x9a9076 });
   B.mat('cloth', { color: 0x5c4a3a, double: true });
@@ -1584,16 +2043,17 @@ function buildBonewretch(): Blueprint {
   }
 
   // ── detail pass: soul fire, dented helm, tattered cape, arrow, shackle ──
-  B.mat('cape', { color: 0x3c3450, double: true });
+  B.mat('cape', { accent: 1, color: 0x3c3450, double: true });
   B.mat('fletch', { color: 0xb03a2a });
   B.add('torso', 'eye', teardrop(0.045, 0.16, 7), 0, 0.11, 0.025);
   B.add('torso', 'eye', sph(0.028, 8, 6), 0, 0.15, 0.03);
   // rusted helm: cap, neck guard, nasal, spike
-  B.add('head', 'rust', shell(0.126, 0, TAU, 0, PI * 0.37, 16, 6), 0, 0.175, 0, -0.1, 0, 0.1, 0.96, 1, 1.09);
-  B.add('head', 'rust', shell(0.127, PI * 1.5, 3.9, PI * 0.36, PI * 0.2, 12, 3), 0, 0.175, 0, -0.1, 0, 0.1, 0.97, 1, 1.09);
-  B.add('head', 'edge', tor(0.116, 0.008, TAU, 18, 4), -0.004, 0.225, 0.004, PI / 2 - 0.1, 0.1, 0, 0.96, 1.09, 1);
-  B.add('head', 'rust', rbox(0.024, 0.1, 0.014), 0, 0.185, 0.123, 0.12, 0, 0.04);
-  B.add('head', 'rust', cone(0.022, 0.08, 6), -0.012, 0.325, -0.012, -0.1, 0, 0.1);
+  B.j('altHelmA', 'head', 0, 0, 0);
+  B.add('altHelmA', 'rust', shell(0.126, 0, TAU, 0, PI * 0.37, 16, 6), 0, 0.175, 0, -0.1, 0, 0.1, 0.96, 1, 1.09);
+  B.add('altHelmA', 'rust', shell(0.127, PI * 1.5, 3.9, PI * 0.36, PI * 0.2, 12, 3), 0, 0.175, 0, -0.1, 0, 0.1, 0.97, 1, 1.09);
+  B.add('altHelmA', 'edge', tor(0.116, 0.008, TAU, 18, 4), -0.004, 0.225, 0.004, PI / 2 - 0.1, 0.1, 0, 0.96, 1.09, 1);
+  B.add('altHelmA', 'rust', rbox(0.024, 0.1, 0.014), 0, 0.185, 0.123, 0.12, 0, 0.04);
+  B.add('altHelmA', 'rust', cone(0.022, 0.08, 6), -0.012, 0.325, -0.012, -0.1, 0, 0.1);
   // tattered cape on its own joint so it sways
   B.j('cloak', 'torso', 0, 0.37, -0.1, 0.08, 0, 0);
   B.add('cloak', 'cape', ext([-0.14, 0, 0.14, 0, 0.16, -0.3, 0.1, -0.52, 0.055, -0.36, 0.0, -0.62, -0.06, -0.4, -0.105, -0.55, -0.16, -0.28], 0.008), 0, 0, 0);
@@ -1605,6 +2065,60 @@ function buildBonewretch(): Blueprint {
   // shackle and broken chain on the left wrist
   B.add('foreL', 'rust', tor(0.03, 0.009, TAU, 10, 4), 0, -0.215, 0, PI / 2, 0, 0);
   for (let i = 0; i < 3; i++) B.add('foreL', 'rust', tor(0.016, 0.005, TAU, 8, 4), 0.032, -0.24 - i * 0.027, 0, 0, i % 2 ? PI / 2 : 0, 0);
+
+  // ── third pass: other headgear, buckler, soul lantern, moss, rag wraps ──
+  B.mat('crown', { color: 0xa88838, metal: 0.8, rough: 0.5 });
+  B.mat('moss', { color: 0x4a6a2e, look: 'rock' });
+  // bare skull with a hatchet still lodged in it
+  B.j('altHelmB', 'head', 0, 0, 0);
+  B.add('altHelmB', 'wood', cyl(0.012, 0.014, 0.2, 6), 0.07, 0.36, -0.03, 0.2, 0, -0.75);
+  B.add('altHelmB', 'edge', ext([0, -0.045, 0.085, -0.07, 0.1, 0.06, 0, 0.04], 0.012, 0.003), 0.02, 0.27, -0.012, 0, 0, 0.8);
+  B.add('altHelmB', 'dark', rbox(0.006, 0.07, 0.05), 0.045, 0.265, 0.0, 0, 0, 0.8);
+  // horned half-helm
+  B.j('altHelmC', 'head', 0, 0, 0);
+  B.add('altHelmC', 'rust', shell(0.127, 0, TAU, 0, PI * 0.42, 16, 6), 0, 0.175, 0, 0.05, 0, -0.06, 0.97, 1, 1.09);
+  B.add('altHelmC', 'edge', tor(0.117, 0.009, TAU, 18, 4), 0.003, 0.212, -0.002, PI / 2 + 0.05, -0.06, 0, 0.97, 1.09, 1);
+  B.add('altHelmC', 'rust', rbox(0.02, 0.22, 0.012), 0, 0.26, 0.0, PI / 2, 0, 0, 1, 1, 1);
+  for (const s of SIDES) {
+    B.add('altHelmC', 'boneD', tube([s * 0.1, 0.24, 0, s * 0.19, 0.27, 0.0, s * 0.215, 0.38, 0.02], 0.024, 10, 6));
+    B.add('altHelmC', 'boneD', cone(0.024, 0.09, 6), s * 0.218, 0.425, 0.03, 0.2, 0, s * 0.05);
+    B.add('altHelmC', 'edge', tor(0.028, 0.008, TAU, 8, 4), s * 0.115, 0.245, 0, 0, PI / 2, 0);
+  }
+  // a dead king's tarnished crown, askew
+  B.j('altHelmD', 'head', 0, 0.01, 0, 0.1, 0, 0.22);
+  B.add('altHelmD', 'crown', cyl(0.106, 0.1, 0.05, 14, true), 0, 0.265, 0);
+  for (let i = 0; i < 7; i++) {
+    if (i === 4) continue; // a broken point
+    const a = (i / 7) * TAU;
+    B.add('altHelmD', 'crown', cone(0.022, 0.07, 4), Math.sin(a) * 0.103, 0.32, Math.cos(a) * 0.103);
+  }
+  B.add('altHelmD', 'eye', sph(0.014, 6, 5), 0, 0.268, 0.106);
+  // rusted buckler strapped to the left forearm
+  {
+    const d = lathe([0.0, 0.03, 0.05, 0.026, 0.06, 0.012, 0.12, 0.004, 0.125, -0.006, 0.0, -0.006], 16);
+    d.rotateZ(-PI / 2);
+    B.add('foreL', 'rust', d, 0.05, -0.11, 0);
+    const rim = tor(0.123, 0.009, TAU, 16, 4);
+    rim.rotateY(PI / 2);
+    B.add('foreL', 'edge', rim, 0.052, -0.11, 0);
+    for (let i = 0; i < 6; i++) B.add('foreL', 'edge', sph(0.009, 4, 3), 0.058, -0.11 + Math.cos(i * TAU / 6) * 0.095, Math.sin(i * TAU / 6) * 0.095);
+    B.add('foreL', 'dark', rbox(0.004, 0.09, 0.012), 0.062, -0.085, 0.045, 0.6, 0, 0); // old gash
+  }
+  // soul lantern hanging at the hip
+  B.add('hips', 'rust', rod(0.1, 0.03, 0.05, 0.125, -0.06, 0.07, 0.004, 4));
+  B.add('hips', 'rust', cone(0.034, 0.03, 6), 0.125, -0.07, 0.07);
+  B.add('hips', 'rust', cyl(0.032, 0.032, 0.008, 6), 0.125, -0.15, 0.07);
+  for (let i = 0; i < 4; i++) B.add('hips', 'rust', cyl(0.004, 0.004, 0.07, 4), 0.125 + Math.cos(i * PI / 2 + 0.6) * 0.028, -0.115, 0.07 + Math.sin(i * PI / 2 + 0.6) * 0.028);
+  B.add('hips', 'eye', teardrop(0.018, 0.05, 6), 0.125, -0.145, 0.07);
+  // moss and grave dirt
+  B.add('armL', 'moss', sph(0.04, 6, 5), -0.02, 0.082, 0.03, 0, 0, 0, 1.2, 0.35, 1);
+  B.add('head', 'moss', sph(0.035, 6, 5), -0.06, 0.2, -0.085, 0.6, 0, 0.5, 1.2, 0.4, 1);
+  B.add('shinR', 'moss', sph(0.026, 6, 5), -0.01, -0.1, 0.02, 0, 0, 0, 0.8, 1.6, 0.6);
+  // rag wraps with trailing ends
+  B.add('foreR', 'cloth', cyl(0.026, 0.024, 0.07, 8), 0, -0.07, 0);
+  B.add('foreR', 'cloth', ext([-0.015, 0, 0.015, 0, 0.02, -0.1, 0, -0.07, -0.012, -0.12], 0.003), -0.026, -0.1, 0, 0, PI / 2, 0.2);
+  B.add('shinL', 'cloth', cyl(0.03, 0.027, 0.06, 8), 0, -0.14, 0);
+  B.add('shinL', 'cloth', ext([-0.015, 0, 0.015, 0, 0.018, -0.08, -0.004, -0.1], 0.003), 0.03, -0.16, 0, 0, PI / 2, -0.2);
 
   return B.finish(baseStyle({
     height: 1.4, ring: 0.5, hipY: 0.6, legU: 0.28, hunch: 0.22, stride: 0.42, swing: 0.2, bob: 0.03,
@@ -1620,13 +2134,18 @@ function buildBonewretch(): Blueprint {
 // ── Hero Knight ──────────────────────────────────────────────────────
 function buildKnight(): Blueprint {
   const B = new Builder();
-  B.mat('steel', { color: 0xd0d6e0, metal: 0.85, rough: 0.3 });
-  B.mat('steelD', { color: 0x6e7684, metal: 0.8, rough: 0.48 });
+  B.accent(1, [0x2458d0, 0xb02030, 0x1e7a3a, 0x6a2ab0, 0x2a2a34, 0xd06a18, 0x18808a]); // livery
+  B.accent(2, [0xeeeef2, 0xeeeef2, 0xe8dcb0, 0xf0c838, 0xd8d8e0]); // second tincture
+  B.accent(3, [0xd0d6e0, 0xd0d6e0, 0xa8acb4, 0xc8b890, 0x7c8088]); // armour: bright, dull, bronzed, blackened
+  // Sir Brightbane: gilded plate, ivory and gold livery
+  B.champion = { accents: [0xf4f0e0, 0xd8a830, 0xf0d070], mats: {} };
+  B.mat('steel', { accent: 3, color: 0xd0d6e0, metal: 0.85, rough: 0.3 });
+  B.mat('steelD', { accent: 3, color: 0x6e7684, metal: 0.8, rough: 0.48 });
   B.mat('gold', { color: 0xe0b040, metal: 0.8, rough: 0.34 });
-  B.mat('blue', { color: 0x2458d0, double: true });
-  B.mat('white', { color: 0xeeeef2, double: true });
+  B.mat('blue', { accent: 1, color: 0x2458d0, double: true });
+  B.mat('white', { accent: 2, color: 0xeeeef2, double: true });
   B.mat('leather', { color: 0x4a3222 });
-  B.mat('plume', { color: 0x2a66ee });
+  B.mat('plume', { accent: 1, color: 0x2a66ee });
   B.mat('eye', { color: 0xe0f2ff, emissive: 0x80c8ff, ei: 2.4, noShadow: true });
 
   skel(B, { hipY: 0.78, hipW: 0.11, legU: 0.36, torsoY: 0.04, shY: 0.44, shW: 0.265, neckY: 0.53, armU: 0.28, armF: 0.26 });
@@ -1725,8 +2244,24 @@ function buildKnight(): Blueprint {
     const sx = 0.085, sy = -0.14, sz = 0.03;
     B.add('foreL', 'steel', orient(ext(ks(1.08), 0.02, 0.008)), sx - 0.008, sy, sz);
     B.add('foreL', 'blue', orient(ext(ks(0.97), 0.02, 0.006)), sx + 0.008, sy, sz);
-    B.add('foreL', 'white', orient(rbox(0.085, 0.56, 0.012, 0.004)), sx + 0.026, sy, sz - 0.03);
-    B.add('foreL', 'white', orient(rbox(0.36, 0.085, 0.012, 0.004)), sx + 0.026, sy, sz + 0.1);
+    // shield device: cross / chevrons / star
+    B.j('altDevA', 'foreL', 0, 0, 0);
+    B.add('altDevA', 'white', orient(rbox(0.085, 0.56, 0.012, 0.004)), sx + 0.026, sy, sz - 0.03);
+    B.add('altDevA', 'white', orient(rbox(0.36, 0.085, 0.012, 0.004)), sx + 0.026, sy, sz + 0.1);
+    B.j('altDevB', 'foreL', 0, 0, 0);
+    for (const dz of [0.13, -0.02, -0.17]) {
+      B.add('altDevB', 'white', orient(ext([-0.17, 0.07, 0, -0.07, 0.17, 0.07, 0.17, 0.15, 0, 0.01, -0.17, 0.15], 0.012)), sx + 0.02, sy, sz + dz, 0, 0, 0, dz < -0.1 ? 0.6 : 1, 1, 1);
+    }
+    B.j('altDevC', 'foreL', 0, 0, 0);
+    {
+      const st: number[] = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TAU;
+        const r = i % 2 ? 0.07 : i % 4 ? 0.12 : 0.17;
+        st.push(Math.sin(a) * r, Math.cos(a) * r);
+      }
+      B.add('altDevC', 'white', orient(ext(st, 0.012)), sx + 0.02, sy, sz + 0.02);
+    }
     B.add('foreL', 'gold', sph(0.05, 10, 7), sx + 0.03, sy, sz + 0.1, 0, 0, 0, 0.55, 1, 1);
     B.add('foreL', 'leather', tor(0.07, 0.014, TAU, 10, 4), 0.03, -0.12, 0, 0, 0, 0);
   }
@@ -1748,6 +2283,7 @@ function buildKnight(): Blueprint {
 
   // ── detail pass: cape, winged helm, fuller plume, clasps, rivets, dagger, spurs ──
   B.j('cloak', 'torso', 0, 0.48, -0.06, 0.05, 0, 0);
+  B.j('altCrestA', 'head', 0, 0, 0);
   B.add('cloak', 'blue', hem(lathe([0.37, -1.02, 0.34, -0.65, 0.28, -0.28, 0.21, -0.02], 16, PI - 1.0, 2.0), 0.05, 10), 0, 0, 0, 0, 0, 0, 1, 1, 0.72);
   B.add('cloak', 'white', lathe([0.362, -1.0, 0.332, -0.65, 0.272, -0.28, 0.202, -0.02], 16, PI - 0.96, 1.92), 0, 0, 0, 0, 0, 0, 1, 1, 0.72);
   B.add('cloak', 'gold', lathe([0.368, -0.93, 0.364, -0.895], 16, PI - 1.0, 2.0), 0, 0, 0, 0, 0, 0, 1, 1, 0.72);
@@ -1755,7 +2291,7 @@ function buildKnight(): Blueprint {
   B.add('torso', 'gold', tor(0.112, 0.01, TAU, 16, 4), 0, 0.472, 0, PI / 2, 0, 0, 1, 0.9, 1);
   for (const s of SIDES) {
     B.add('torso', 'gold', sph(0.032, 8, 6), s * 0.165, 0.475, 0.1, 0, 0, 0, 1, 1, 0.5);
-    B.add('head', 'gold', ext([0, 0, -0.03, 0.1, 0, 0.21, 0.04, 0.13, 0.075, 0.14, 0.055, 0.04], 0.008, 0.002), s * 0.146, 0.17, -0.005, -0.3, s * PI / 2, 0, 1.45);
+    B.add('altCrestA', 'gold', ext([0, 0, -0.03, 0.1, 0, 0.21, 0.04, 0.13, 0.075, 0.14, 0.055, 0.04], 0.008, 0.002), s * 0.146, 0.17, -0.005, -0.3, s * PI / 2, 0, 1.45);
     const a = 'arm' + sn(s);
     for (const dz of [-0.075, 0, 0.075]) B.add(a, 'gold', sph(0.014, 5, 4), s * (0.14 - Math.abs(dz) * 0.35), 0.05, dz);
     B.add('shin' + sn(s), 'gold', cone(0.018, 0.08, 5), 0, -0.375, -0.075, -PI / 2, 0, 0);
@@ -1777,6 +2313,66 @@ function buildKnight(): Blueprint {
   B.add('hips', 'leather', cyl(0.013, 0.013, 0.07, 6), 0.199, 0.045, 0.041, 0.15, 0, 0.12);
   B.add('hips', 'gold', sph(0.018, 6, 5), 0.194, 0.085, 0.047);
 
+  // ── third pass: other helm crests, scabbard, reliquary, champion regalia ──
+  B.mat('halo', { color: 0xfff0b0, emissive: 0xffc840, ei: 2.6, noShadow: true });
+  // coronet of fleurs
+  B.j('altCrestB', 'head', 0, 0, 0);
+  B.add('altCrestB', 'gold', cyl(0.136, 0.14, 0.035, 18, true), 0, 0.262, 0, 0, 0, 0, 1, 1, 1.06);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + 0.39;
+    B.add('altCrestB', 'gold', cone(0.02, i % 2 ? 0.05 : 0.085, 4), Math.sin(a) * 0.132, 0.3 + (i % 2 ? 0 : 0.016), Math.cos(a) * 0.14, 0, a, 0, 1, 1, 0.5);
+  }
+  // bull horns
+  B.j('altCrestC', 'head', 0, 0, 0);
+  for (const s of SIDES) {
+    B.add('altCrestC', 'steelD', cyl(0.036, 0.04, 0.03, 8), s * 0.142, 0.2, 0, 0, 0, PI / 2);
+    B.add('altCrestC', 'white', tube([s * 0.15, 0.2, 0, s * 0.24, 0.21, 0.01, s * 0.27, 0.32, 0.03], 0.027, 10, 6));
+    B.add('altCrestC', 'white', cone(0.027, 0.1, 6), s * 0.272, 0.37, 0.04, 0.2, 0, s * 0.05);
+  }
+  // scabbard on the left hip
+  B.add('hips', 'leather', cyl(0.028, 0.016, 0.62, 6), 0.19, -0.2, -0.1, 0.5, 0, 0.14, 1, 1, 0.55);
+  B.add('hips', 'gold', cyl(0.03, 0.03, 0.05, 6), 0.153, 0.065, 0.045, 0.5, 0, 0.14, 1, 1, 0.55);
+  B.add('hips', 'gold', cone(0.02, 0.07, 6), 0.232, -0.5, -0.265, PI + 0.5, 0, 0.14, 1, 1, 0.55);
+  B.add('hips', 'leather', rod(0.12, 0.06, 0.08, 0.16, 0.0, 0.01, 0.008, 4));
+  // reliquary and prayer beads at the belt
+  B.add('hips', 'gold', rbox(0.05, 0.065, 0.03), -0.06, -0.04, 0.165, 0.1, 0, 0);
+  B.add('hips', 'white', rbox(0.012, 0.04, 0.008), -0.06, -0.04, 0.183);
+  B.add('hips', 'white', rbox(0.03, 0.012, 0.008), -0.06, -0.032, 0.183);
+  for (let i = 0; i < 6; i++) B.add('hips', 'leather', sph(0.009, 5, 4), 0.05 + Math.sin(i * 0.6) * 0.03, 0.0 - i * 0.022, 0.172 - i * 0.004);
+  B.add('hips', 'gold', rbox(0.01, 0.036, 0.006), 0.062, -0.15, 0.15);
+  B.add('hips', 'gold', rbox(0.026, 0.01, 0.006), 0.062, -0.142, 0.15);
+  // engraved lames on the pauldrons, crest on the tabard skirt
+  for (const s of SIDES) {
+    const a = 'arm' + sn(s);
+    for (let i = 0; i < 2; i++) B.add(a, 'gold', tor(0.1 - i * 0.012, 0.005, PI, 4, 12), s * 0.02, 0.02 - i * 0.045, 0, PI / 2, 0, s > 0 ? -0.4 : 0.4 + PI, 1.05, 1.1, 1);
+  }
+  // ── champion regalia (Sir Brightbane only) ──
+  B.j('champCrown', 'head', 0, 0, 0);
+  B.add('champCrown', 'gold', cyl(0.142, 0.146, 0.04, 20, true), 0, 0.255, 0, 0, 0, 0, 1, 1, 1.06);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * TAU;
+    B.add('champCrown', 'gold', cone(0.02, i % 2 ? 0.08 : 0.15, 4), Math.sin(a) * 0.15, 0.31 + (i % 2 ? 0 : 0.03), Math.cos(a) * 0.158, Math.cos(a) * 0.3, 0, -Math.sin(a) * 0.3);
+  }
+  B.add('champCrown', 'halo', sph(0.02, 6, 5), 0, 0.258, 0.156);
+  for (const s of SIDES) {
+    B.add('champCrown', 'gold', ext([0, 0, -0.04, 0.14, 0, 0.3, 0.05, 0.18, 0.1, 0.2, 0.07, 0.05], 0.008, 0.002), s * 0.146, 0.16, -0.005, -0.3, s * PI / 2, 0, 1.5);
+  }
+  B.j('champHalo', 'head', 0, 0.2, -0.13);
+  B.add('champHalo', 'halo', tor(0.25, 0.012, TAU, 30, 5));
+  B.add('champHalo', 'halo', tor(0.2, 0.006, TAU, 26, 4));
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    B.add('champHalo', 'halo', cone(0.012, i % 2 ? 0.07 : 0.13, 4), Math.sin(a) * (0.27 + (i % 2 ? 0.03 : 0.06)), Math.cos(a) * (0.27 + (i % 2 ? 0.03 : 0.06)), 0, 0, 0, -a);
+  }
+  B.j('champBlade', 'wpnR', 0, 0, 0);
+  B.add('champBlade', 'halo', rbox(0.04, 0.64, 0.03, 0.004), 0, 0.47, 0, 0, -PI / 2, 0);
+  for (let i = 0; i < 5; i++) B.add('champBlade', 'halo', rbox(0.03, 0.012, 0.03), 0, 0.22 + i * 0.12, 0, 0, PI / 4, 0);
+  for (const s of SIDES) {
+    const j = 'champFin' + sn(s);
+    B.j(j, 'arm' + sn(s), 0, 0, 0);
+    B.add(j, 'gold', ext([-0.02, 0, 0.05, 0.04, 0.03, 0.2, 0.11, 0.1, 0.16, 0.16, 0.13, 0.02, 0.08, -0.03], 0.012, 0.003), s * 0.03, 0.09, -0.006, 0, s > 0 ? 0 : PI, 0);
+  }
+
   return B.finish(baseStyle({
     height: 1.72, ring: 0.62, hipY: 0.78, legU: 0.36, hunch: 0, stride: 0.42, swing: 0.3, bob: 0.03,
     cadence: 4.8, maxRate: 11, lean: 0.05, lieY: 0.2, attack: 'chop',
@@ -1790,16 +2386,19 @@ function buildKnight(): Blueprint {
 // ── Hero Archer ──────────────────────────────────────────────────────
 function buildArcher(): Blueprint {
   const B = new Builder();
-  B.mat('cloak', { color: 0x3a6e3c, double: true });
-  B.mat('cloakD', { color: 0x234a2a, double: true });
+  B.accent(1, [0x3a6e3c, 0x8a4a22, 0x4a6078, 0x6a3a6a, 0x9a8428, 0x5a5a5a]); // cloak
+  B.accent(2, [0x6a3c1c, 0xc8a050, 0x1e1612, 0xa0401a, 0x9a9a9a]); // hair
+  B.accent(3, [0xdcaa80, 0xb8805a, 0x8a5a3a, 0xf0c8a8]); // skin
+  B.mat('cloak', { accent: 1, color: 0x3a6e3c, double: true });
+  B.mat('cloakD', { accent: 1, color: 0x234a2a, double: true });
   B.mat('leather', { color: 0x8a5c32 });
   B.mat('leatherD', { color: 0x4a3020 });
-  B.mat('skin', { color: 0xdcaa80 });
+  B.mat('skin', { accent: 3, color: 0xdcaa80 });
   B.mat('cloth', { color: 0x4e4a38 });
   B.mat('wood', { color: 0x9a6228 });
   B.mat('string', { color: 0xf0e8d0 });
   B.mat('fletch', { color: 0xd0402c });
-  B.mat('hair', { color: 0x6a3c1c });
+  B.mat('hair', { accent: 2, color: 0x6a3c1c });
   B.mat('steel', { color: 0xc8ccd4, metal: 0.85, rough: 0.32 });
 
   skel(B, { hipY: 0.76, hipW: 0.09, legU: 0.36, torsoY: 0.03, shY: 0.42, shW: 0.195, neckY: 0.49, armU: 0.27, armF: 0.25 });
@@ -1893,7 +2492,7 @@ function buildArcher(): Blueprint {
 
   // ── detail pass: hood feather, layered mantle, scarf, shoulder guard, dagger, bow wraps ──
   B.mat('gold', { color: 0xd8a83a, metal: 0.8, rough: 0.36 });
-  B.mat('cloakL', { color: 0x5c9650, double: true });
+  B.mat('cloakL', { accent: 1, color: 0x5c9650, double: true });
   {
     const fs = [0, 0, 0.026, 0.06, 0.022, 0.17, 0, 0.22, -0.022, 0.17, -0.026, 0.06];
     B.add('head', 'fletch', ext(fs, 0.004), -0.112, 0.19, -0.03, -0.85, PI / 2, 0, 0.85);
@@ -1928,6 +2527,48 @@ function buildArcher(): Blueprint {
     B.add(sh, 'leatherD', sph(0.046, 8, 6), 0, -0.348, 0.112, 0, 0, 0, 1, 0.62, 1);
   }
 
+  // ── third pass: mask / war paint, braid, falcon, hunting horn, rope, throwing knives ──
+  B.mat('feather', { color: 0x6a4a2e, look: 'hair' });
+  B.j('altFaceA', 'head', 0, 0, 0);
+  // cloth half-mask
+  B.j('altFaceB', 'head', 0, 0, 0);
+  B.add('altFaceB', 'cloakD', sph(0.086, 12, 8), 0, 0.098, 0.04, 0.1, 0, 0, 0.98, 0.52, 1.0);
+  B.add('altFaceB', 'cloakD', cone(0.02, 0.05, 5), 0, 0.128, 0.11, PI / 2 - 0.2, 0, 0);
+  // red war paint on the cheeks and brow
+  B.j('altFaceC', 'head', 0, 0, 0);
+  for (const s of SIDES) {
+    B.add('altFaceC', 'fletch', rbox(0.04, 0.009, 0.006), s * 0.058, 0.122, 0.079, 0, s * 0.6, s * 0.25);
+    B.add('altFaceC', 'fletch', rbox(0.034, 0.008, 0.006), s * 0.06, 0.106, 0.075, 0, s * 0.6, s * 0.25);
+  }
+  B.add('altFaceC', 'fletch', rbox(0.01, 0.04, 0.006), 0, 0.18, 0.105, -0.3, 0, 0);
+  // long braid over the shoulder
+  for (let i = 0; i < 6; i++) B.add('head', 'hair', sph(0.02 - i * 0.0015, 6, 5), 0.075 - i * 0.004, 0.05 - i * 0.03, 0.07 + Math.sin(i * 0.5) * 0.012, 0, 0, 0, 1, 1.15, 1);
+  B.add('head', 'fletch', tor(0.014, 0.005, TAU, 6, 3), 0.053, -0.125, 0.076, PI / 2, 0, 0);
+  // falcon on the shoulder (rare)
+  B.j('rareFalcon', 'torso', 0.2, 0.47, 0.0);
+  B.add('rareFalcon', 'feather', sph(0.05, 10, 8), 0, 0.055, 0, -0.5, 0, 0, 0.8, 0.9, 1.4);
+  B.add('rareFalcon', 'string', sph(0.036, 8, 6), 0, 0.045, 0.03, -0.5, 0, 0, 0.8, 0.9, 1);
+  B.add('rareFalcon', 'feather', sph(0.03, 8, 6), 0, 0.118, 0.04);
+  B.add('rareFalcon', 'gold', cone(0.011, 0.035, 5), 0, 0.108, 0.075, PI / 2 + 0.7, 0, 0);
+  B.add('rareFalcon', 'feather', cone(0.03, 0.12, 5), 0, 0.0, -0.085, -PI / 2 - 0.9, 0, 0, 1, 1, 0.3);
+  for (const s of SIDES) {
+    B.add('rareFalcon', 'dark', sph(0.007, 4, 3), s * 0.019, 0.125, 0.06);
+    B.add('rareFalcon', 'feather', sph(0.046, 8, 6), s * 0.037, 0.05, -0.02, -0.55, 0, 0, 0.3, 0.8, 1.5);
+    B.add('rareFalcon', 'gold', cyl(0.004, 0.004, 0.03, 4), s * 0.015, 0.0, 0.01);
+  }
+  // hunting horn, rope coil, thigh knives
+  B.add('hips', 'string', tube([-0.02, -0.02, -0.17, -0.1, -0.08, -0.16, -0.17, -0.04, -0.1], 0.02, 10, 6));
+  B.add('hips', 'gold', tor(0.026, 0.007, TAU, 8, 4), -0.185, -0.03, -0.085, 0, 0.9, 0.5);
+  B.add('hips', 'gold', tor(0.02, 0.006, TAU, 8, 4), -0.03, -0.025, -0.172, 0, PI / 2, 0);
+  B.add('hips', 'leatherD', tor(0.05, 0.014, TAU, 10, 5), 0.1, -0.06, -0.14, 0.2, 0.5, 0);
+  B.add('hips', 'leatherD', tor(0.044, 0.014, TAU, 10, 5), 0.11, -0.065, -0.15, 0.2, 0.5, 0);
+  B.add('legR', 'leatherD', tor(0.078, 0.009, TAU, 12, 4), 0, -0.1, 0, PI / 2, 0, 0);
+  B.add('legR', 'leatherD', tor(0.074, 0.009, TAU, 12, 4), 0, -0.17, 0, PI / 2, 0, 0);
+  for (const dz of [-0.02, 0.025]) {
+    B.add('legR', 'steel', cone(0.012, 0.075, 4), -0.08, -0.155, dz, PI, 0, 0, 0.4, 1, 1);
+    B.add('legR', 'leatherD', cyl(0.008, 0.008, 0.04, 5), -0.08, -0.095, dz);
+  }
+
   return B.finish(baseStyle({
     height: 1.58, ring: 0.52, hipY: 0.76, legU: 0.36, hunch: 0, stride: 0.5, swing: 0.4, bob: 0.03,
     cadence: 4.9, maxRate: 12, lean: 0.07, lieY: 0.15, attack: 'bow', atkDur: 0.6,
@@ -1941,14 +2582,17 @@ function buildArcher(): Blueprint {
 // ── Nightleech: gaunt high-collared drinker ──────────────────────────
 function buildNightleech(): Blueprint {
   const B = new Builder();
-  B.mat('pale', { color: 0xd8c6bc });
+  B.accent(1, [0xa01836, 0x5a1a8a, 0x146a44, 0x1a3a9a, 0x9a7418, 0x8a8a94]); // lining and waistcoat
+  B.accent(2, [0x120a0e, 0xdcd8d4, 0x6a6a72, 0x5a0a12]); // hair
+  B.eyes = [[0xff8080, 0xff1828], [0xffd080, 0xffa010], [0xe0b0ff, 0xb030ff], [0xffffff, 0xc0d0ff]];
+  B.mat('pale', { color: 0xe0d2cc, look: 'plain' });
   B.mat('paleD', { color: 0x94797a });
   B.mat('cloak', { color: 0x2c0a18, double: true });
-  B.mat('lining', { color: 0xa01836, double: true });
+  B.mat('lining', { accent: 1, color: 0xa01836, double: true });
   B.mat('coat', { color: 0x221828 });
-  B.mat('vest', { color: 0x74142c });
+  B.mat('vest', { accent: 1, color: 0x74142c });
   B.mat('leather', { color: 0x1c1216 });
-  B.mat('hair', { color: 0x120a0e });
+  B.mat('hair', { accent: 2, color: 0x120a0e });
   B.mat('lace', { color: 0xece6de });
   B.mat('claw', { color: 0xe8ded0 });
   B.mat('silver', { color: 0xc8ccd8, metal: 0.85, rough: 0.3 });
@@ -1994,9 +2638,10 @@ function buildNightleech(): Blueprint {
   B.add('head', 'pale', sph(0.105, 18, 14), 0, 0.13, 0, 0, 0, 0, 0.9, 1.18, 0.98);
   B.add('head', 'pale', cone(0.06, 0.1, 8), 0, 0.045, 0.035, PI - 0.25, 0, 0, 1, 1, 0.8);
   B.add('head', 'pale', cap(0.014, 0.075, 5), 0, 0.172, 0.086, 0, 0, PI / 2);
-  B.add('head', 'hair', shell(0.118, 0, TAU, 0, PI * 0.38, 18, 8), 0, 0.155, -0.012, -0.3, 0, 0, 0.95, 1.1, 1.05);
-  B.add('head', 'hair', sph(0.095, 12, 8), 0, 0.15, -0.05, 0, 0, 0, 0.95, 1.12, 0.9);
-  B.add('head', 'hair', cone(0.03, 0.09, 4), 0, 0.215, 0.09, PI - 0.6, 0, 0, 1, 1, 0.5); // widow's peak
+  B.j('altHairA', 'head', 0, 0, 0);
+  B.add('altHairA', 'hair', shell(0.118, 0, TAU, 0, PI * 0.38, 18, 8), 0, 0.155, -0.012, -0.3, 0, 0, 0.95, 1.1, 1.05);
+  B.add('altHairA', 'hair', sph(0.095, 12, 8), 0, 0.15, -0.05, 0, 0, 0, 0.95, 1.12, 0.9);
+  B.add('altHairA', 'hair', cone(0.03, 0.09, 4), 0, 0.215, 0.09, PI - 0.6, 0, 0, 1, 1, 0.5); // widow's peak
   B.add('head', 'paleD', cone(0.018, 0.065, 5), 0, 0.112, 0.112, 1.9, 0, 0);
   B.add('head', 'dark', rbox(0.06, 0.014, 0.01), 0, 0.06, 0.092);
   for (const s of SIDES) {
@@ -2050,6 +2695,44 @@ function buildNightleech(): Blueprint {
     B.add('halo', 'eye', sph(0.006, 4, 3), bx - 0.009, by + 0.006, ry ? 0.03 : -0.03);
   }
 
+  // ── third pass: other hair, rapier, monocle, watch chain, signet rings, shoulder claws ──
+  // long straight hair down the back
+  B.j('altHairB', 'head', 0, 0, 0);
+  B.add('altHairB', 'hair', shell(0.118, 0, TAU, 0, PI * 0.42, 18, 8), 0, 0.155, -0.012, -0.25, 0, 0, 0.97, 1.1, 1.05);
+  B.add('altHairB', 'hair', cap(0.06, 0.3, 8), 0, -0.02, -0.085, 0.12, 0, 0, 1.55, 1, 0.5);
+  B.add('altHairB', 'hair', cone(0.03, 0.09, 4), 0, 0.215, 0.09, PI - 0.6, 0, 0, 1, 1, 0.5);
+  for (const s of SIDES) B.add('altHairB', 'hair', cap(0.018, 0.2, 5), s * 0.088, 0.07, 0.02, 0.05, 0, s * 0.06, 1, 1, 0.7);
+  // bald, ridged and ancient
+  B.j('altHairC', 'head', 0, 0, 0);
+  for (let i = 0; i < 4; i++) B.add('altHairC', 'paleD', sph(0.022, 6, 5), 0, 0.245 - i * 0.006 - (i > 1 ? (i - 1) * 0.02 : 0), 0.045 - i * 0.045, 0, 0, 0, 0.6, 0.5, 1.2);
+  for (const s of SIDES) {
+    B.add('altHairC', 'paleD', tube([s * 0.03, 0.22, 0.07, s * 0.06, 0.2, 0.02, s * 0.05, 0.19, -0.04], 0.004, 8, 3));
+    B.add('altHairC', 'pale', cone(0.02, 0.08, 5), s * 0.165, 0.215, -0.03, -0.3, 0, -s * 0.9, 1, 1, 0.45);
+  }
+  // rapier at the hip
+  B.j('optRapier', 'hips', 0.12, 0.06, 0.0, 0.55, 0, 0.12);
+  B.add('optRapier', 'leather', cyl(0.012, 0.006, 0.52, 6), 0, -0.26, 0);
+  B.add('optRapier', 'silver', cone(0.008, 0.03, 5), 0, -0.53, 0, PI, 0, 0);
+  B.add('optRapier', 'silver', cyl(0.007, 0.007, 0.1, 6), 0, 0.06, 0);
+  B.add('optRapier', 'silver', sph(0.014, 6, 5), 0, 0.118, 0);
+  B.add('optRapier', 'silver', tor(0.032, 0.005, PI, 10, 4), 0, 0.045, 0.01, 0, PI / 2, PI / 2);
+  B.add('optRapier', 'silver', cyl(0.03, 0.03, 0.006, 10), 0, 0.005, 0);
+  B.add('optRapier', 'gem', sph(0.008, 5, 4), 0, 0.118, 0.012);
+  // monocle on a chain
+  B.j('rareMonocle', 'head', 0, 0, 0);
+  B.add('rareMonocle', 'silver', tor(0.03, 0.005, TAU, 12, 4), -0.038, 0.14, 0.101);
+  B.add('rareMonocle', 'silver', tube([-0.066, 0.13, 0.095, -0.09, 0.06, 0.07, -0.07, 0.0, 0.06], 0.003, 8, 3));
+  // pocket-watch chain across the waistcoat
+  B.add('torso', 'silver', tube([0.0, 0.17, 0.11, 0.045, 0.13, 0.108, 0.085, 0.16, 0.088], 0.004, 8, 3));
+  B.add('torso', 'silver', cyl(0.016, 0.016, 0.006, 8), 0.088, 0.15, 0.092, PI / 2, 0, 0);
+  // signet rings and wing-claws on the shoulders
+  for (const s of SIDES) {
+    B.add('fore' + sn(s), 'silver', tor(0.012, 0.004, TAU, 6, 3), s * 0.012, -0.37, 0.01, PI / 2, 0, 0);
+    B.add('fore' + sn(s), 'gem', sph(0.006, 4, 3), s * 0.012, -0.37, 0.024);
+    B.add('arm' + sn(s), 'claw', cone(0.014, 0.085, 5), s * 0.045, 0.095, -0.02, -0.3, 0, -s * 0.5);
+    B.add('arm' + sn(s), 'claw', cone(0.011, 0.06, 5), s * 0.075, 0.07, -0.02, -0.3, 0, -s * 0.9);
+  }
+
   return B.finish(baseStyle({
     height: 1.72, ring: 0.52, hipY: 0.68, legU: 0.33, hunch: 0.16, stride: 0.5, swing: 0.25, bob: 0.025,
     cadence: 5.2, lean: 0.14, attack: 'claw',
@@ -2062,8 +2745,11 @@ function buildNightleech(): Blueprint {
 // ── Forgebrute: hunched anvil-backed smith ───────────────────────────
 function buildForgebrute(): Blueprint {
   const B = new Builder();
-  B.mat('hide', { color: 0x9a5a32 });
-  B.mat('hideD', { color: 0x6a3818 });
+  B.accent(1, [0xb0a89c, 0x2a2420, 0xb05a20, 0xe0dcd0, 0x6a4a2a]); // beard
+  B.accent(2, [0x9a5a32, 0x7a6a5a, 0x8a4a3a, 0x6a7a4a, 0xb07a52, 0x5a5a6a]); // hide
+  B.eyes = [[0xfff0a0, 0xffa020], [0xffc0a0, 0xff5010], [0xd0f0ff, 0x60c0ff], [0xfff0a0, 0xffa020]];
+  B.mat('hide', { accent: 2, color: 0x9a5a32 });
+  B.mat('hideD', { accent: 2, color: 0x6a3818 });
   B.mat('apron', { color: 0x3a2a1c });
   B.mat('wood', { color: 0x6a4626 });
   B.mat('tusk', { color: 0xe6dcc0 });
@@ -2121,18 +2807,19 @@ function buildForgebrute(): Blueprint {
   B.add('wpnR', 'magma', rbox(0.12, 0.12, 0.012), 0, 0.45, 0.14);
 
   // ── detail pass: braided beard, bigger tusks, helm nasal, hot ingot, banded hammer, tools ──
-  B.mat('beard', { color: 0xb0a89c });
+  B.mat('beard', { accent: 1, color: 0xb0a89c });
   B.mat('brass', { color: 0xb08838, metal: 0.8, rough: 0.35 });
-  B.add('head', 'beard', sph(0.075, 12, 8), 0, -0.015, 0.1, 0.3, 0, 0, 1.25, 0.8, 0.7);
+  B.j('altBeardA', 'head', 0, 0, 0);
+  B.add('altBeardA', 'beard', sph(0.075, 12, 8), 0, -0.015, 0.1, 0.3, 0, 0, 1.25, 0.8, 0.7);
   B.add('head', 'hideD', cap(0.022, 0.15, 6), 0, 0.15, 0.118, 0, 0, PI / 2);
   B.add('head', 'iron', rbox(0.032, 0.1, 0.02), 0, 0.165, 0.145, 0.35, 0, 0);
   B.add('head', 'brass', tor(0.02, 0.005, TAU, 10, 4), 0, 0.068, 0.187, 0.3, 0, 0);
   B.add('head', 'brass', tor(0.022, 0.006, TAU, 10, 4), 0.2, 0.085, -0.012);
   for (const s of SIDES) {
     B.add('head', 'tusk', cone(0.028, 0.125, 7), s * 0.103, 0.078, 0.132, 0.15, 0, -s * 0.35);
-    B.add('head', 'beard', cone(0.026, 0.1, 5), s * 0.05, 0.055, 0.155, 0.2, 0, -s * 2.0);
-    B.add('head', 'beard', limb(0.03, 0.016, 0.15, 1.1, 6), s * 0.05, -0.05, 0.125, -0.2, 0, s * 0.12);
-    B.add('head', 'iron', tor(0.021, 0.007, TAU, 8, 4), s * 0.064, -0.165, 0.149, PI / 2, 0, 0);
+    B.add('altBeardA', 'beard', cone(0.026, 0.1, 5), s * 0.05, 0.055, 0.155, 0.2, 0, -s * 2.0);
+    B.add('altBeardA', 'beard', limb(0.03, 0.016, 0.15, 1.1, 6), s * 0.05, -0.05, 0.125, -0.2, 0, s * 0.12);
+    B.add('altBeardA', 'iron', tor(0.021, 0.007, TAU, 8, 4), s * 0.064, -0.165, 0.149, PI / 2, 0, 0);
     for (const a of [0.55, 1.05]) B.add('head', 'brass', sph(0.012, 5, 4), s * Math.sin(a) * 0.14, 0.168, 0.02 + Math.cos(a) * 0.14);
     B.add('torso', 'brass', rbox(0.045, 0.05, 0.02), s * 0.165, 0.43, 0.215, -0.5, 0, 0);
     const f = 'fore' + sn(s);
@@ -2163,6 +2850,57 @@ function buildForgebrute(): Blueprint {
   B.add('hips', 'ironD', rod(0.085, -0.11, 0.218, 0.105, 0.03, 0.232, 0.008, 5));
   B.add('hips', 'magma', tor(0.038, 0.011, PI * 1.35, 10, 5), -0.19, -0.02, 0.13, 0, -0.6, PI * 0.82);
 
+  // ── third pass: other beards, goggles, jaw guard, arm chain, brands, belt tools ──
+  B.mat('lens', { color: 0x30180c, emissive: 0xff7a20, ei: 1.8, metal: 0.3, rough: 0.15 });
+  B.mat('tattoo', { color: 0x2c1a12, look: 'plain' });
+  // great bushy forked beard
+  B.j('altBeardB', 'head', 0, 0, 0);
+  B.add('altBeardB', 'beard', sph(0.1, 12, 9), 0, -0.03, 0.1, 0.3, 0, 0, 1.3, 1.0, 0.75);
+  for (const s of SIDES) {
+    B.add('altBeardB', 'beard', cone(0.055, 0.2, 7), s * 0.045, -0.16, 0.11, PI - 0.1, 0, s * 0.18, 1, 1, 0.7);
+    B.add('altBeardB', 'beard', sph(0.05, 8, 6), s * 0.11, 0.03, 0.1, 0, 0, 0, 0.7, 1.2, 0.8);
+    B.add('altBeardB', 'beard', cone(0.026, 0.1, 5), s * 0.05, 0.055, 0.155, 0.2, 0, -s * 2.0);
+  }
+  // shaved chin, enormous handlebar moustache
+  B.j('altBeardC', 'head', 0, 0, 0);
+  B.add('altBeardC', 'hideD', sph(0.07, 10, 7), 0, -0.01, 0.1, 0.3, 0, 0, 1.2, 0.7, 0.7);
+  for (const s of SIDES) {
+    B.add('altBeardC', 'beard', tube([s * 0.01, 0.058, 0.165, s * 0.1, 0.03, 0.15, s * 0.17, 0.06, 0.12, s * 0.19, 0.13, 0.11], 0.022, 12, 6));
+    B.add('altBeardC', 'beard', sph(0.022, 6, 5), s * 0.19, 0.14, 0.11);
+  }
+  // forge goggles pushed up on the helm
+  B.j('optGoggles', 'head', 0, 0, 0);
+  B.add('optGoggles', 'apron', tor(0.158, 0.014, TAU, 20, 4), 0, 0.2, -0.005, PI / 2 - 0.3, 0, 0);
+  for (const s of SIDES) {
+    B.add('optGoggles', 'brass', cyl(0.04, 0.044, 0.03, 10), s * 0.058, 0.218, 0.128, PI / 2 - 0.55, 0, 0);
+    B.add('optGoggles', 'lens', sph(0.036, 8, 6), s * 0.058, 0.228, 0.14, -0.55, 0, 0, 1, 1, 0.3);
+  }
+  // iron jaw guard (rare)
+  B.j('rareMuzzle', 'head', 0, 0, 0);
+  B.add('rareMuzzle', 'ironD', tor(0.125, 0.012, 2.6, 5, 12), 0, 0.03, 0.03, PI / 2, 0, 0.27, 1.1, 1, 1);
+  B.add('rareMuzzle', 'ironD', tor(0.125, 0.012, 2.6, 5, 12), 0, 0.085, 0.02, PI / 2, 0, 0.27, 1.12, 1, 1);
+  for (const dx of [-0.07, -0.025, 0.025, 0.07]) B.add('rareMuzzle', 'iron', cyl(0.008, 0.008, 0.075, 5), dx, 0.058, 0.145 - Math.abs(dx) * 0.25);
+  // chain wound round the left arm, ending in a hook
+  for (let i = 0; i < 4; i++) B.add('armL', 'ironD', tor(0.108 - i * 0.004, 0.013, TAU, 12, 5), 0, -0.06 - i * 0.045, 0, PI / 2 + (i % 2 ? 0.22 : -0.18), 0, 0.1);
+  for (let i = 0; i < 3; i++) B.add('armL', 'ironD', tor(0.02, 0.006, TAU, 8, 4), 0.1, -0.24 - i * 0.032, 0.02, 0, i % 2 ? PI / 2 : 0, 0);
+  B.add('armL', 'iron', tor(0.03, 0.008, PI * 1.2, 5, 10), 0.1, -0.36, 0.02, 0, 0, PI * 0.9);
+  // guild brands on the right arm, burn scars on the left
+  B.add('armR', 'tattoo', tor(0.106, 0.006, TAU, 12, 3), 0, -0.1, 0, PI / 2, 0, 0);
+  B.add('armR', 'tattoo', tor(0.103, 0.006, TAU, 12, 3), 0, -0.13, 0, PI / 2, 0, 0);
+  for (let i = 0; i < 4; i++) B.add('armR', 'tattoo', cone(0.016, 0.04, 3), -0.1, -0.19, -0.03 + i * 0.025, 0, 0, PI / 2, 1, 1, 0.3);
+  B.add('foreL', 'hideD', sph(0.04, 8, 6), 0.07, -0.08, 0.03, 0, 0, 0, 0.3, 1.5, 1);
+  B.add('foreL', 'hideD', sph(0.03, 8, 6), 0.06, -0.14, -0.04, 0, 0, 0, 0.3, 1.2, 1);
+  // belt: chisels, punch, and a brand-iron still glowing
+  for (const [x, len] of [[-0.17, 0.12], [-0.135, 0.1], [-0.2, 0.09]] as number[][]) {
+    B.add('hips', 'iron', cyl(0.009, 0.005, len, 5), x, -0.03 - len / 2, 0.15 - Math.abs(x + 0.17) * 0.3, 0.12, 0, 0);
+    B.add('hips', 'wood', cyl(0.013, 0.013, 0.045, 6), x, 0.0, 0.153 - Math.abs(x + 0.17) * 0.3, 0.12, 0, 0);
+  }
+  B.add('hips', 'wood', cyl(0.014, 0.014, 0.1, 6), 0.22, 0.04, 0.06, 0.2, 0, -0.3);
+  B.add('hips', 'ironD', cyl(0.008, 0.008, 0.2, 5), 0.25, -0.1, 0.035, 0.2, 0, -0.3);
+  B.add('hips', 'magma', rbox(0.045, 0.02, 0.045), 0.283, -0.2, 0.014, 0.2, 0, -0.3);
+  // soot-black fingertips and a cracked tusk cap
+  for (const s of SIDES) B.add('fore' + sn(s), 'tattoo', sph(0.05, 8, 6), 0, -0.36, 0.01, 0, 0, 0, 1, 0.5, 0.9);
+
   return B.finish(baseStyle({
     height: 1.55, ring: 0.66, hipY: 0.46, legU: 0.22, hunch: 0.34, stride: 0.45, swing: 0.3, bob: 0.035,
     cadence: 5, maxRate: 10, lean: 0.1, attack: 'chop', atkDur: 0.5,
@@ -2176,11 +2914,15 @@ function buildForgebrute(): Blueprint {
 // ── Ironhide: slow shell of riveted plate ────────────────────────────
 function buildIronhide(): Blueprint {
   const B = new Builder();
-  B.mat('hide', { color: 0x59604e });
-  B.mat('hideD', { color: 0x373c30 });
+  B.accent(1, [0x59604e, 0x8a7a5a, 0x4a5560, 0x6a4a3a, 0x8a8e84]); // hide
+  B.accent(2, [0xa83020, 0xe8e0d0, 0x2a5aa8, 0xd8a820, 0x3a8a4a]); // war paint and banner
+  B.accent(3, [0x6c757e, 0x8a7a5a, 0x4a4e56, 0x7a5a4a]); // plate: steel, bronze, black iron, rusted
+  B.eyes = [[0xfff0c0, 0xffc050], [0xffc0b0, 0xff4020], [0xc0ffd0, 0x50ff80]];
+  B.mat('hide', { accent: 1, color: 0x59604e });
+  B.mat('hideD', { accent: 1, color: 0x373c30 });
   B.mat('tusk', { color: 0xe6dcc0 });
-  B.mat('plate', { color: 0x6c757e, metal: 0.82, rough: 0.34 });
-  B.mat('plateD', { color: 0x343a42, metal: 0.72, rough: 0.46 });
+  B.mat('plate', { accent: 3, color: 0x6c757e, metal: 0.82, rough: 0.34 });
+  B.mat('plateD', { accent: 3, color: 0x343a42, metal: 0.72, rough: 0.46 });
   B.mat('brass', { color: 0xb08838, metal: 0.8, rough: 0.35 });
   B.mat('eye', { color: 0xfff0c0, emissive: 0xffc050, ei: 3.6, noShadow: true });
 
@@ -2278,6 +3020,48 @@ function buildIronhide(): Blueprint {
     B.add('tail3', 'plateD', cone(0.035, 0.11, 6), 0, 0, -0.39, -PI / 2, 0, 0);
   }
 
+  // ── third pass: war paint, banner, brow armour, chains, scars ──
+  B.mat('paint', { accent: 2, color: 0xa83020, look: 'plain', double: true });
+  B.mat('wood', { color: 0x5a3c24 });
+  // painted stripes over the shell plates (same transform as the plates, a hair larger)
+  for (let i = 0; i < 3; i++) {
+    const r = 0.47 - i * 0.07 + 0.004;
+    for (const s of SIDES) {
+      B.add('torso', 'paint', shell(r, PI / 2 - s * 0.95 - 0.09, 0.18, PI * 0.1, PI * 0.3, 3, 6), 0, 0.14 + i * 0.13, -0.06 - i * 0.015, -0.22, 0, 0, 1.3, 0.95, 1.05);
+      if (i === 0) B.add('torso', 'paint', shell(r, PI / 2 - s * 1.35 - 0.06, 0.12, PI * 0.14, PI * 0.26, 3, 6), 0, 0.14, -0.06, -0.22, 0, 0, 1.3, 0.95, 1.05);
+    }
+  }
+  // war banner on a back pole (some carry one)
+  B.j('optBanner', 'torso', -0.16, 0.6, -0.26, -0.12, 0, 0.05);
+  B.add('optBanner', 'wood', cyl(0.018, 0.022, 0.86, 6), 0, 0.4, 0);
+  B.add('optBanner', 'wood', cyl(0.013, 0.013, 0.4, 6), 0, 0.78, 0, 0, 0, PI / 2);
+  B.add('optBanner', 'tusk', sph(0.045, 8, 6), 0, 0.86, 0, 0, 0, 0, 1, 1.1, 1);
+  B.add('optBanner', 'dark', sph(0.012, 5, 4), 0.018, 0.865, 0.036);
+  B.add('optBanner', 'dark', sph(0.012, 5, 4), -0.018, 0.865, 0.036);
+  B.add('optBanner', 'paint', ext([-0.17, 0, 0.17, 0, 0.17, -0.38, 0.09, -0.3, 0.0, -0.42, -0.09, -0.31, -0.17, -0.4], 0.004), 0, 0.77, -0.012);
+  B.add('optBanner', 'tusk', tube([-0.07, 0.6, 0.0, -0.1, 0.52, 0.0, -0.05, 0.47, 0.0], 0.012, 8, 4));
+  B.add('optBanner', 'tusk', tube([0.07, 0.6, 0.0, 0.1, 0.52, 0.0, 0.05, 0.47, 0.0], 0.012, 8, 4));
+  for (const s of SIDES) B.add('optBanner', 'plateD', sph(0.014, 5, 4), s * 0.195, 0.78, 0);
+  // brow armour: nothing / spiked brow plate / riveted face cage
+  B.j('altBrowA', 'head', 0, 0, 0);
+  B.j('altBrowB', 'head', 0, 0, 0);
+  B.add('altBrowB', 'plate', shell(0.182, 0, TAU, 0, PI * 0.3, 14, 5), 0, 0.04, 0.03, 0.45, 0, 0, 1.15, 0.92, 1);
+  B.add('altBrowB', 'brass', tor(0.148, 0.009, TAU, 16, 4), 0, 0.142, 0.08, PI / 2 + 0.45, 0, 0, 1.15, 1, 1);
+  B.add('altBrowB', 'plateD', cone(0.03, 0.13, 6), 0, 0.235, 0.115, 0.55, 0, 0);
+  B.j('altBrowC', 'head', 0, 0, 0);
+  B.add('altBrowC', 'plateD', tor(0.185, 0.014, PI, 5, 14), 0, 0.05, 0.03, 0, 0, 0, 1.15, 0.95, 1);
+  B.add('altBrowC', 'plateD', tor(0.185, 0.014, PI, 5, 14), 0, 0.05, 0.03, 0, PI / 2, 0, 1, 0.95, 1.15);
+  B.add('altBrowC', 'plateD', tor(0.19, 0.014, TAU, 5, 18), 0, 0.06, 0.03, PI / 2, 0, 0, 1.15, 1, 1);
+  for (const [x, z] of [[0.21, 0.03], [-0.21, 0.03], [0, 0.22], [0, -0.16]]) B.add('altBrowC', 'brass', sph(0.02, 6, 5), x, 0.06, z);
+  // chains hanging off the lowest plate, a scar across the snout, notched ears
+  for (const s of SIDES) {
+    for (let i = 0; i < 4; i++) B.add('torso', 'plateD', tor(0.026, 0.008, TAU, 8, 4), s * 0.54, 0.12 - i * 0.042, 0.17, 0, i % 2 ? PI / 2 : 0, 0);
+    B.add('torso', 'plateD', sph(0.03, 6, 5), s * 0.54, -0.06, 0.17);
+    B.add('head', 'hideD', cone(0.03, 0.09, 4), s * 0.2, 0.12, -0.06, 0, 0, -s * 1.0, 1, 1, 0.4);
+  }
+  B.add('head', 'dark', rbox(0.16, 0.012, 0.012), 0.03, -0.02, 0.2, 0.2, 0.2, 0.5);
+  B.add('head', 'paint', sph(0.05, 8, 6), 0, 0.165, 0.11, 0.5, 0, 0, 1.4, 0.2, 0.9);
+
   return B.finish(baseStyle({
     height: 1.45, ring: 0.85, hipY: 0.42, legU: 0.19, hunch: 0.12, stride: 0.34, swing: 0.18, bob: 0.03,
     cadence: 4, maxRate: 8, lean: 0.05, lieY: 0.3, attack: 'claw', atkDur: 0.55,
@@ -2290,8 +3074,12 @@ function buildIronhide(): Blueprint {
 // ── Ashreaver: horned cinder colossus ────────────────────────────────
 function buildAshreaver(): Blueprint {
   const B = new Builder();
-  B.mat('rock', { color: 0x34140e, rough: 0.9, emissive: 0xff3a08, ei: 2.4, cracks: true });
-  B.mat('plate', { color: 0x4a2014 });
+  B.accent(1, [0x4a2014, 0x2a2430, 0x4a3a14, 0x3a1430]); // crust plates
+  B.accent(2, [0x34140e, 0x1c1c24, 0x3a2410, 0x2a0e1c]); // rock
+  B.tie = [1, 2];
+  B.hues = [0, 0, 0, -0.018, 0.03];
+  B.mat('rock', { accent: 2, color: 0x34140e, rough: 0.9, emissive: 0xff3a08, ei: 2.4, cracks: true });
+  B.mat('plate', { accent: 1, color: 0x4a2014 });
   B.mat('horn', { color: 0x1c100e, rough: 0.45, metal: 0.4 });
   B.mat('iron', { color: 0x52505a, metal: 0.8, rough: 0.4 });
   B.mat('magma', { color: 0xffa040, emissive: 0xff5a10, ei: 3.0, noShadow: true });
@@ -2403,6 +3191,46 @@ function buildAshreaver(): Blueprint {
     B.j('flameT', 'tail3', 0, 0, -0.26, -1.1, 0, 0);
     B.add('flameT', 'flame', teardrop(0.07, 0.28));
     B.add('flameT', 'flameC', teardrop(0.036, 0.16), 0, 0.02, 0.03);
+  }
+
+  // ── third pass: folded demon wings, chest chain and padlock, brand, back spines ──
+  B.mat('wingM', { accent: 1, color: 0x9a3018, double: true, look: 'leather' });
+  for (const s of SIDES) {
+    const w = 'dwing' + sn(s);
+    B.j(w, 'torso', s * 0.2, 0.66, -0.26, 0.1, s * 0.72, 0);
+    // wing plane is local XY: arm up to the wrist, three fingers fanning down, scalloped membrane between
+    const m = new THREE.Shape();
+    m.moveTo(0, 0);
+    m.lineTo(0.42, 0.78);
+    m.lineTo(1.0, 0.12);
+    m.quadraticCurveTo(0.74, 0.2, 0.74, -0.34);
+    m.quadraticCurveTo(0.52, -0.06, 0.4, -0.6);
+    m.quadraticCurveTo(0.24, -0.22, 0.02, -0.34);
+    m.lineTo(0, 0);
+    B.add(w, 'wingM', new THREE.ShapeGeometry(m, 5), 0, 0, 0, 0, 0, 0, s, 1, 1);
+    B.add(w, 'horn', tube([0, 0, 0, 0.16, 0.46, 0, 0.42, 0.78, 0], 0.04, 10, 7), 0, 0, 0, 0, 0, 0, s, 1, 1);
+    for (const [tx, ty, r] of [[1.0, 0.12, 0.022], [0.74, -0.34, 0.02], [0.4, -0.6, 0.018]]) {
+      B.add(w, 'horn', rod(0.42, 0.78, 0, tx, ty, 0, r, 6), 0, 0, 0, 0, 0, 0, s, 1, 1);
+      B.add(w, 'bone', cone(0.02, 0.07, 5), s * tx, ty - 0.03, 0, PI, 0, 0);
+    }
+    B.add(w, 'bone', cone(0.034, 0.16, 6), s * 0.43, 0.86, 0, 0, 0, -s * 0.2);
+    B.add(w, 'horn', sph(0.055, 8, 6), s * 0.42, 0.78, 0);
+    // back spines
+    for (let i = 0; i < 4; i++) B.add('torso', 'horn', cone(0.04, 0.2 - i * 0.025, 6), s * 0.07, 0.72 - i * 0.16, -0.3 + (i > 1 ? (i - 1) * 0.05 : 0), -1.2 - i * 0.1, 0, -s * 0.25);
+  }
+  // heavy chain slung across the chest with a glowing padlock
+  B.add('torso', 'iron', tube([0.4, 0.76, 0.1, 0.2, 0.56, 0.37, -0.12, 0.3, 0.34, -0.3, 0.1, 0.16], 0.026, 16, 6));
+  for (let i = 0; i < 7; i++) {
+    const t = i / 6;
+    B.add('torso', 'iron', tor(0.04, 0.012, TAU, 8, 4), 0.37 - t * 0.62, 0.73 - t * 0.56, 0.16 + Math.sin(t * PI) * 0.22, 0.4, i % 2 ? PI / 2 : 0.2, 0);
+  }
+  B.add('torso', 'iron', rbox(0.11, 0.12, 0.05), -0.02, 0.36, 0.385, 0.25, 0, 0.3);
+  B.add('torso', 'iron', tor(0.04, 0.012, PI, 5, 10), -0.035, 0.425, 0.365, 0.25, 0, 0.3);
+  B.add('torso', 'magma', sph(0.022, 6, 5), -0.02, 0.36, 0.412);
+  B.add('torso', 'magma', rbox(0.01, 0.05, 0.01), -0.014, 0.33, 0.41, 0.25, 0, 0.3);
+  // molten brand on the left pectoral
+  for (const [x, y, len, rz] of [[0.2, 0.58, 0.11, 0], [0.165, 0.6, 0.07, 1.0], [0.235, 0.6, 0.07, -1.0], [0.2, 0.53, 0.08, PI / 2]] as number[][]) {
+    B.add('torso', 'magma', rbox(0.012, len, 0.012), x, y, 0.305 - Math.abs(x - 0.2) * 0.5, 0.2, 0.25, rz);
   }
 
   return B.finish(baseStyle({
@@ -2799,6 +3627,10 @@ function poseBiped(P: Pose, action: RigAction, c: PoseCtx): void {
     if (action === 'held') P.r('cloak', -0.2, 0, Math.sin(tt * 2.3) * 0.12);
     if (action === 'prisoner' || action === 'pray') P.r('cloak', -0.3, 0, 0);
   }
+  for (const s of SIDES) {
+    const w = 'dwing' + sn(s);
+    if (P.has(w)) P.r(w, lying ? 0.4 : Math.sin(tt * 1.3) * 0.04, s * (lying ? 0.45 : (action === 'attack' ? -0.3 : 0) + Math.sin(tt * 1.3 + 0.6) * 0.07), 0);
+  }
   if (P.has('plume')) P.r('plume', lying ? 0 : (action === 'walk' ? -0.12 * c.amt : 0) + Math.sin(tt * 2.2) * 0.04, 0, lying ? 0 : Math.sin(tt * 1.7) * 0.05);
   if (P.has('tabF')) {
     const lf = action === 'walk' ? c.amt : 0;
@@ -2959,8 +3791,15 @@ export class CreatureRig {
   private castGlow = 0;
   private lift = 0;
   private disposed = false;
+  private isChampion = false;
+  private readonly pick = [0, 0, 0];
 
-  constructor(kind: CreatureKind) {
+  /**
+   * @param look optional seed. Two rigs of the same kind with different seeds differ in livery,
+   *   build, headgear and eye colour; the same seed always gives the same individual. Omit for
+   *   the canonical look.
+   */
+  constructor(kind: CreatureKind, look?: number) {
     this.kind = kind;
     const bp = (this.bp = getBlueprint(kind));
     this.height = bp.style.height;
@@ -3016,6 +3855,121 @@ export class CreatureRig {
     }
     const str = this.jmap.get('string');
     if (str) str.scale.z = 0.001;
+    this.applyLook(look);
+  }
+
+  /** Per-individual variation. Joints named opt* are optional extras, alt* are exclusive choices, champ* are champion-only. */
+  private applyLook(look?: number): void {
+    const bp = this.bp;
+    const rnd = look === undefined || !Number.isFinite(look) ? null : mulberry((Math.floor(look) ^ 0x9e3779b9) >>> 0);
+    if (rnd) for (let i = 0; i < 3; i++) rnd();
+    for (let c = 0; c < 3; c++) {
+      const n = bp.accents[c].length;
+      this.pick[c] = rnd && n ? Math.min(n - 1, Math.floor(rnd() * n)) : 0;
+    }
+    if (bp.tie.length > 1) {
+      const lead = this.pick[bp.tie[0] - 1];
+      for (const ch of bp.tie) this.pick[ch - 1] = Math.min(lead, Math.max(0, bp.accents[ch - 1].length - 1));
+    }
+    this.setAccents(this.pick.map((i, c) => bp.accents[c][i] ?? null));
+
+    const alts: THREE.Group[] = [];
+    const rolls = new Map<string, boolean>();
+    for (const j of this.joints) {
+      if (j.name.startsWith('champ')) j.visible = false;
+      else if (j.name.startsWith('alt')) alts.push(j);
+      else if (j.name.startsWith('opt') || j.name.startsWith('rare')) {
+        // left/right twins (optSpotL, optSpotR) share one roll
+        const stem = j.name.replace(/[LR]$/, '');
+        let on = rolls.get(stem);
+        if (on === undefined) {
+          on = j.name.startsWith('opt') ? (rnd ? rnd() < 0.62 : true) : rnd ? rnd() < 0.26 : false;
+          rolls.set(stem, on);
+        }
+        j.visible = on;
+      }
+    }
+    const groups = new Map<string, THREE.Group[]>();
+    for (const j of alts) {
+      const g = j.name.slice(0, -1);
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push(j);
+    }
+    for (const list of groups.values()) {
+      const keep = rnd ? Math.min(list.length - 1, Math.floor(rnd() * list.length)) : 0;
+      list.forEach((j, i) => (j.visible = i === keep));
+    }
+    if (!rnd) return;
+
+    // build: overall size, girth and head size
+    const size = 0.94 + rnd() * 0.13;
+    const girth = 0.96 + rnd() * 0.1;
+    this.joints[0].scale.set(size * girth, size, size * girth);
+    this.jmap.get('head')?.scale.setScalar(0.96 + rnd() * 0.11);
+    // complexion: a small brightness and warmth shift on everything that is not an accent
+    const b = 0.92 + rnd() * 0.14;
+    const w = (rnd() - 0.5) * 0.07;
+    for (const m of this.mats) {
+      const u = m.mat.userData.rigU as RigUniforms | undefined;
+      if (u && (m.key === MATTE || m.key === MATTE_D)) u.uRigTint.value.setRGB(b * (1 + w), b, b * (1 - w));
+    }
+    if (bp.hues.length) {
+      const h = bp.hues[Math.min(bp.hues.length - 1, Math.floor(rnd() * bp.hues.length))];
+      if (h !== 0) {
+        for (const m of this.mats) {
+          const def = bp.mats[m.key];
+          if (!def || def.emissive === undefined || m.key === 'eye' || m.key === 'gold' || m.key === 'gem') continue;
+          m.baseE.offsetHSL(h, 0, 0);
+          m.mat.emissive.copy(m.baseE);
+          if (def.noShadow) m.mat.color.offsetHSL(h, 0, 0);
+        }
+      }
+    }
+    if (bp.eyes.length) {
+      const [col, em] = bp.eyes[Math.min(bp.eyes.length - 1, Math.floor(rnd() * bp.eyes.length))];
+      const eye = this.matByKey.get('eye');
+      if (eye) {
+        eye.mat.color.setHex(col);
+        eye.baseE.setHex(em);
+        eye.mat.emissive.setHex(em);
+      }
+    }
+  }
+
+  private setAccents(cols: (number | null)[]): void {
+    const bp = this.bp;
+    for (const m of this.mats) {
+      const u = m.mat.userData.rigU as RigUniforms | undefined;
+      if (u) cols.forEach((c, i) => { if (c !== null) u.uRigAcc.value[i].setHex(c); });
+      const def = bp.mats[m.key];
+      if (def?.accent && !isMatte(def)) {
+        const c = cols[def.accent - 1];
+        const base = bp.accents[def.accent - 1][0];
+        if (c === null || base === undefined) continue;
+        _c1.setHex(def.color);
+        _c2.setHex(base);
+        m.mat.color.setHex(c);
+        m.mat.color.r *= _c1.r / Math.max(1e-4, _c2.r);
+        m.mat.color.g *= _c1.g / Math.max(1e-4, _c2.g);
+        m.mat.color.b *= _c1.b / Math.max(1e-4, _c2.b);
+        if (def.emissive !== undefined && def.opacity !== undefined) {
+          m.baseE.copy(m.mat.color).multiplyScalar(0.5);
+          m.mat.emissive.copy(m.baseE);
+        }
+      }
+    }
+  }
+
+  private applyChampion(): void {
+    this.isChampion = true;
+    const ch = this.bp.champion;
+    for (const j of this.joints) {
+      if (j.name.startsWith('champ')) j.visible = true;
+      else if (j.name.startsWith('rare')) j.visible = false;
+    }
+    if (!ch) return;
+    this.setAccents(ch.accents);
+    for (const [key, hex] of Object.entries(ch.mats)) this.matByKey.get(key)?.mat.color.setHex(hex);
   }
 
   /** Make the walk/idle cycles deterministic (used by the dev viewer). */
@@ -3048,6 +4002,7 @@ export class CreatureRig {
     const speed = Math.max(0, fin(s.moveSpeed));
     const action: RigAction = s.action ?? 'idle';
     const c = this.ctx;
+    if (s.champion && !this.isChampion) this.applyChampion();
 
     if (action !== this.action) {
       if (this.action !== null) {

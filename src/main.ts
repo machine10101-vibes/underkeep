@@ -41,7 +41,7 @@ try {
 let last = performance.now();
 let frameErrors = 0;
 function frame(now: number): void {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   if (game) {
     try {
@@ -105,6 +105,10 @@ if (
     params.get('shot') === '65' ||
     params.get('shot') === '6.5-fow' ||
     params.get('shot') === '6.5-fortify' ||
+    params.get('shot') === '7' ||
+    params.get('shot') === '7.0' ||
+    params.get('shot') === '8' ||
+    params.get('shot') === '8.0' ||
     params.get('shot') === '7.1' ||
     params.get('shot') === '71' ||
     params.get('shot') === '7.1-lava' ||
@@ -144,7 +148,47 @@ if (
     params.get('shot') === '7.4-roster' ||
     params.get('shot') === '74-roster' ||
     params.get('shot') === '7.4-flee' ||
-    params.get('shot') === '74-flee')
+    params.get('shot') === '74-flee' ||
+    params.get('shot') === '10' ||
+    params.get('shot') === 'pass10' ||
+    params.get('shot') === '10.1' ||
+    params.get('shot') === '101' ||
+    params.get('shot') === '10.8' ||
+    params.get('shot') === '108' ||
+    params.get('shot') === '10.8-buried' ||
+    params.get('shot') === '10.8-claimed' ||
+    params.get('shot') === '10.9' ||
+    params.get('shot') === '109' ||
+    params.get('shot') === '10.10' ||
+    params.get('shot') === '1010' ||
+    params.get('shot') === '10.11' ||
+    params.get('shot') === '1011' ||
+    params.get('shot') === '10.12' ||
+    params.get('shot') === '1012' ||
+    params.get('shot') === '10.13' ||
+    params.get('shot') === '1013' ||
+    params.get('shot') === '10.14' ||
+    params.get('shot') === '1014' ||
+    params.get('shot') === '10.15' ||
+    params.get('shot') === '1015' ||
+    params.get('shot') === '10.16' ||
+    params.get('shot') === '1016' ||
+    params.get('shot') === '10.18' ||
+    params.get('shot') === '1018' ||
+    params.get('shot') === '10.19' ||
+    params.get('shot') === '1019' ||
+    params.get('shot') === '10.20' ||
+    params.get('shot') === '1020' ||
+    params.get('shot') === '10.21' ||
+    params.get('shot') === '1021' ||
+    params.get('shot') === '10.22' ||
+    params.get('shot') === '1022' ||
+    params.get('shot') === '10.23' ||
+    params.get('shot') === '1023' ||
+    params.get('shot') === '10.24' ||
+    params.get('shot') === '1024' ||
+    params.get('shot') === '10.25' ||
+    params.get('shot') === '1025')
 ) {
   // Auto-arrange evidence shots
   setTimeout(() => {
@@ -163,14 +207,55 @@ if (
       preparePass64Shot?: () => void;
       preparePass64bShot?: () => void;
       preparePass65Shot?: (focus?: 'fow' | 'fortify' | 'both') => void;
+      preparePass7Shot?: () => void;
+      preparePass8Shot?: () => void;
       preparePass71Shot?: (focus?: 'lava' | 'bridge' | 'possess' | 'payday' | 'both') => void;
       preparePass72Shot?: (focus?: 'minimap' | 'mission' | 'workshop' | 'worker' | 'both') => void;
       preparePass73Shot?: (focus?: 'prison' | 'torture' | 'graveyard' | 'efficiency' | 'both') => void;
       preparePass74Shot?: (focus?: 'temple' | 'combatPit' | 'roster' | 'flee' | 'both') => void;
+      preparePass10Shot?: () => void;
+      preparePass101Shot?: () => void;
+      preparePass108Shot?: (focus?: 'buried' | 'claimed' | 'both') => void;
+      preparePass109Shot?: () => void;
+      preparePass1011Shot?: () => void;
+      preparePass1012Shot?: () => void;
+      preparePass1013Shot?: () => void;
+      preparePass1014Shot?: () => void;
+      preparePass1015Shot?: () => void;
+      preparePass1016Shot?: () => void;
+      preparePass1018Shot?: () => void;
+      preparePass1019Shot?: () => void;
+      preparePass1020Shot?: () => void;
+      preparePass1021Shot?: () => void;
+      preparePass1022Shot?: () => void;
+      preparePass1023Shot?: () => void;
+      preparePass1024Shot?: () => void;
+      preparePass1025Shot?: () => void;
     };
     g.hud.hideOverlay();
     const shot = params.get('shot');
-    if (shot === '7.4-temple' || shot === '74-temple') g.preparePass74Shot?.('temple');
+    if (shot === '10.25' || shot === '1025') g.preparePass1025Shot?.();
+    else if (shot === '10.24' || shot === '1024') g.preparePass1024Shot?.();
+    else if (shot === '10.23' || shot === '1023') g.preparePass1023Shot?.();
+    else if (shot === '10.22' || shot === '1022') g.preparePass1022Shot?.();
+    else if (shot === '10.21' || shot === '1021') g.preparePass1021Shot?.();
+    else if (shot === '10.20' || shot === '1020') g.preparePass1020Shot?.();
+    else if (shot === '10.19' || shot === '1019') g.preparePass1019Shot?.();
+    else if (shot === '10.18' || shot === '1018') g.preparePass1018Shot?.();
+    else if (shot === '10.16' || shot === '1016') g.preparePass1016Shot?.();
+    else if (shot === '10.15' || shot === '1015') g.preparePass1015Shot?.();
+    else if (shot === '10.14' || shot === '1014') g.preparePass1014Shot?.();
+    else if (shot === '10.13' || shot === '1013') g.preparePass1013Shot?.();
+    else if (shot === '10.12' || shot === '1012') g.preparePass1012Shot?.();
+    else if (shot === '10.11' || shot === '1011') g.preparePass1011Shot?.();
+    else if (shot === '10.10' || shot === '1010' || shot === '10.9' || shot === '109') g.preparePass109Shot?.();
+    else if (shot === '10.8-buried') g.preparePass108Shot?.('buried');
+    else if (shot === '10.8-claimed' || shot === '10.8' || shot === '108') g.preparePass108Shot?.('claimed');
+    else if (shot === '10.1' || shot === '101') g.preparePass101Shot?.();
+    else if (shot === '10' || shot === 'pass10') g.preparePass10Shot?.();
+    else if (shot === '8' || shot === '8.0') g.preparePass8Shot?.();
+    else if (shot === '7' || shot === '7.0') g.preparePass7Shot?.();
+    else if (shot === '7.4-temple' || shot === '74-temple') g.preparePass74Shot?.('temple');
     else if (shot === '7.4-combat' || shot === '74-combat') g.preparePass74Shot?.('combatPit');
     else if (shot === '7.4-roster' || shot === '74-roster') g.preparePass74Shot?.('roster');
     else if (shot === '7.4-flee' || shot === '74-flee') g.preparePass74Shot?.('flee');
@@ -215,4 +300,57 @@ if (
     else if (params.get('pass') === '3') g.preparePass3Shot?.();
     else g.preparePass4Shot?.();
   }, 400);
+}
+
+if (game && (params.get('studio') === '1' || params.get('shot') === 'studio')) {
+  setTimeout(() => {
+    const g = game as unknown as { hud: { hideOverlay: () => void }; openStudio?: () => void };
+    g.hud.hideOverlay();
+    g.openStudio?.();
+  }, 500);
+}
+
+if (game && params.get('smoke') === '1') {
+  setTimeout(() => {
+    const g = game as unknown as { hud: { hideOverlay: () => void }; runGuideSmoke?: (s?: number) => unknown };
+    g.hud.hideOverlay();
+    const result = g.runGuideSmoke?.(16);
+    let el = document.getElementById('smoke-result');
+    if (!el) {
+      el = document.createElement('pre');
+      el.id = 'smoke-result';
+      el.setAttribute('data-smoke', '1');
+      document.body.appendChild(el);
+    }
+    el.textContent = JSON.stringify(result ?? { error: 'no-smoke' });
+    const r = result as {
+      mined?: boolean;
+      extraDigMarks?: number;
+      stuckHaul?: number;
+      resumedDig?: boolean;
+    } | null;
+    const ok = !!r?.mined && (r.extraDigMarks ?? 1) === 0 && (r.stuckHaul ?? 1) === 0 && r.resumedDig === true;
+    document.title = `smoke:${ok ? 'ok' : 'fail'}`;
+  }, 600);
+}
+
+if (game && params.get('audit') === '1') {
+  setTimeout(() => {
+    const g = game as unknown as {
+      hud: { hideOverlay: () => void };
+      runPlaytestAudit?: () => Record<string, boolean>;
+    };
+    g.hud.hideOverlay();
+    const result = g.runPlaytestAudit?.() ?? { error: true };
+    let el = document.getElementById('smoke-result');
+    if (!el) {
+      el = document.createElement('pre');
+      el.id = 'smoke-result';
+      el.setAttribute('data-audit', '1');
+      document.body.appendChild(el);
+    }
+    el.textContent = JSON.stringify(result);
+    const ok = Object.values(result).every((v) => v === true);
+    document.title = `audit:${ok ? 'ok' : 'fail'}`;
+  }, 600);
 }

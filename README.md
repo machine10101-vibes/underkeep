@@ -4,9 +4,9 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 ## Play online
 
-**https://machine10101-vibes.github.io/underkeep/?v=pass7.4**
+**https://machine10101-vibes.github.io/underkeep/?v=pass37**
 
-Pass 7.4: Temple prayer/mood/talisman, Combat Pit veteran leveling, creature roster sheet, flee & drag wounded to Lair (keeps Prison/Torture/Graveyard/efficiency + prior systems).
+Pass 10 play: the keeper loop follows the classic dungeon-keeper playthrough — dig, claim, fortify, rooms, Portal, payday, Heart defense — with Underkeep names and unique gold-cost workers. Pass 10.1: Scrabblers keep digging when the vault is full, and Dig paint marks only the tiles you sweep. Pass 10.2: **Studio (V)** inspects every creature, item, enemy, and room mesh. Pass 10.6: torch-lit cavern (no dig-load brightness snaps), Prison/Workshop loops actually tick, HUD stays on-screen. Pass 10.7: Fortify is a Keeper mark only; the first hero party waits until the keep is built. Pass 10.8: the Portal is a 3×3 gateway buried on the map — dig to it and claim it; it cannot be built. Pass 10.9: Scrabblers chip only tagged blocks; gold reads as ore in dirt. Pass 10.10: graphics hiccups resume without a forced reload; gold nuggets read clearly in the dirt. Pass 10.11: gold chunks sit on the cube tops so the keeper overview sees the same ore as the side faces. Pass 10.12: gold ore no longer wears a lid border; tagged soil uses that gold edge instead of a red square. Pass 10.13: wall torches throw brighter, farther pools of light. Pass 10.14: the last graphics hiccup was 12 high-intensity torch PointLights plus bloom lighting hundreds of gold chunks — now a 4-light pool, no default bloom, instanced nuggets. Pass 10.15: minions and heroes wear distinct silhouettes that match their names. Pass 10.16: each species gets readable anatomy — beetle worker, dragonfly scout, skull fighter, lava salamander, hooded mage, thorn mistress, hunched wretch, plate knight, woods archer. Pass 10.17: flyers path lava, Fortify stops when you unmark, Heart HP and prison state persist, Dig/Claim paint on press, camera and Hand feel tighter. Pass 10.18: another species-detail pass, plus gaits and strikes that match each body — scuttle, flap, limp, lunge, chop, draw. Pass 10.19: each species plays a real strike — wind-up, hit, and follow-through — with gaits that match the body (scuttle, limp, slither, heavy march). Pass 10.20: tools sit in fists, the archer draws with the right hand, and humanoid arms bend at the elbow so walks and chops read as real. Pass 10.21: another species-true body pass — beetle horn and split elytra, dragonfly eyes and banded tail, skull brow and ribs, salamander maw, void-cowl mage, hourglass witch, hunched wretch, T-visor knight, hooded ranger with a face. Pass 10.22: the hero archer wears one cowl on one head, and holds a vertical recurve and a fletched arrow instead of a torus and a stick. Pass 10.23: living idles and species gaits — antennae twitch, jaws chatter, hair sways, dragonfly hovers, and Studio walks use each kind’s real cadence. Pass 10.24: another species-true body pass — beetle horn and split elytra from above, dragonfly stinger and banded tail, skull brow and zygoma, salamander snout and lava ridge, void-cowl mage, hourglass witch with a thicker lash, floor-scraping wretch, punched T-visor knight, one-head ranger. Pass 10.25: clearer species silhouettes (wider beetle seam, thicker recurve, brighter salamander ridge) plus keeper-loop fixes — save/load keeps job targets and beds, last-worker death no longer wipes the dungeon, hero waves no longer vault carved ore, Scrabblers cannot eat/sleep. Pass 11 is this same build, now live: doors shut behind your minions and break under heroes, archers rob the Treasury, Cave-In and Ashreaver are in the spell book, and time can pause or run at 2× / 3×. Pass 12: a **Forgebrute** claims the Workshop and stocks spike kits once research hits rank 2 (or the shop is 9 tiles), and an **Ironhide** is the slow hungry wall that heroes strike first. Later waves bring a larger party. Pass 13: a Graveyard of six tiles drinks hero corpses into a **Nightleech**. A Thornwitch in the Torture chamber converts faster, two minions in the Combat Pit level faster, and Temple tiles raise the mana ceiling. Pass 14: the north arch is the **Hero Gate**. Every raid enters through it. It cannot be dug or sold — door the tile in front of it. Pass 15: Library rank 3 (**Dread Scholarship**) cuts every mana spell by a fifth. A missed payday names the gold still owed. Pass 16: the **Ashreaver** is a horned cinder colossus with its own stride, not a generic body. Pass 17: before the first raid, the wave line names the missing step — claim the Portal, build a Lair, or claim more land — and the Mission stat stays on screen on a phone. Pass 18: raids arrive in a **formation** — a column, then a wedge, then a line. Knights stand in front, archers behind. Pass 19: minions split their fights. A second fighter peels toward the next hero instead of dogpiling the first name in the list. Pass 20: a minion standing in the **Temple** wards the Heart. Prayer soaks 30% of each blow, and the strike rings a ward chime. Pass 21: that ward is a **gold ring** around the Heart, and it fades when the prayer stops. Pass 22: a new game is either the **Basin** (the gate north of the Heart) or the **Cleft** (the gate to the east, the north shut). Pass 23: a captive in the **Prison** drips a ransom — 80 for a knight, 48 for an archer, 140 for Sir Brightbane — and does not starve until that purse is empty. Move them to the Torture chamber and the coins stop. Pass 24: if a job's tile cannot be stepped on, the creature walks to the nearest open neighbor instead of stalling. Pass 25: a creature carrying gold wears a **bag**, and a Prison captive keeps it on until the ransom purse is empty. Pass 26: a minion walks to the **nearest open seat** in a room, and a second body takes the next seat. Gold hauls to the nearest Treasury. Pass 27: a short payday makes them **sulk** — no training, prayer, or gambling for 40 seconds. A second empty purse while they are still sulking sends the lowest-mood minion out. A backwards frame step no longer rewinds the clock. Pass 28: Library rank 4 is **Grave Rite**. A Nightleech standing in the Graveyard regains 8 health a second. Mana spells stay a fifth cheaper from rank 3. Pass 29: the **Wagerden** stakes 8 gold a spin. A win pays double. A loss keeps the stake. An empty purse or a full Treasury closes the table. Pass 30: a **Combat Pit** level leaves the minion bloodied for 20 seconds, and strikes in that window hit 20% harder. Pass 31: new games may be the **Stair**, with the Hero Gate south of the Heart and the north shut. Basin and the Cleft are unchanged. Pass 32: a developed keep's extra knight arrives as a **flanker**, off the formation. Sir Brightbane stays with the main party. Pass 33: a Thornwitch in the **Torture** chamber breaks a captive in 4 seconds and the next raid waits 20 seconds longer. Each captive does it once. Pass 34: a creature waits on a body in the next tile, then **sidesteps** around them. They still walk through if the way is sealed, and they still step onto their goal. Pass 35: chases, guard posts, and heroes carrying gold actually move. Rebuilding the same path every frame had pinned them on the tile they already stood on. A door that shuts in front of a hero is still bashed. The extra flanker waits until the keep has grown past the starter claim. Pass 36: strikes follow the chase, so two fighters hit two heroes. A possessed minion fights. Heal stands a downed ally back up. The Ashreaver answers the banner. Gold from a kill, a find, or a cave-in stops at a full vault. Pass 37: mobs no longer step backward when their path refreshes, and they no longer freeze behind someone who is already walking on. An idle body still makes them sidestep.
 
 Works on desktop and phones (touch controls).
 
@@ -29,34 +29,52 @@ npm run preview
 
 `vite` `base` is `/underkeep/` for GitHub Pages project hosting.
 
+Publish a finished pass to the live site:
+
+```bash
+npm run publish:pages
+```
+
+Pushes to `main` also deploy via `.github/workflows/deploy-pages.yml`.
+
 ## Desktop controls
 
 | Input | Action |
 |-------|--------|
 | **LMB** | Use tool · Hand: pick up · empty+selection: attack-move · shift-click: multi-select |
-| **RMB** | Slap creature · Cancel tile mark · Drop held creature |
+| **RMB** | Slap creature · Cancel tile mark · Drop held creature · Door tool on a closed door braces it (45 gold) |
+| **Door left-click** | Place, latch open, or close. A latched-open door stays open. A closed door only swings for your minions, then shuts. |
 | **Space** | Drop held creature |
 | **WASD / Arrows** | Pan camera |
 | **Mouse wheel** | Zoom |
-| **[ / ]** or **middle-drag** | Rotate camera |
-| **Home** | Centre on the Dungeon Heart |
-| **Z** / **X** | Pause · cycle game speed (1× / 2× / 3×) |
 | **1** | Hand / Select (shift-click / drag-box multi-select) |
 | **2** | Dig mark |
 | **3** | Claim mark |
 | **4** | Fortify mark |
-| **5–0** | Rooms: Treasury, Lair, Hatchery, Training, Library, Portal |
+| **5–9** | Rooms: Treasury, Lair, Hatchery, Training, Library |
+| **0** | Focus the map Portal (cannot be built) |
+| **X** | Sell room / door / trap (half gold back) |
 | **Q** | Create Scrabbler (gold; cost scales) |
 | **E** | Speed Burst (mana) — haste all minions |
 | **R** | Lightning (mana) — strike nearest hero |
 | **T** | Heal (mana; Library research unlock) |
 | **P** | Possess (mana) — FP control one minion; Esc exits |
+| **I** | Sight of Evil (mana) — reveal fog around a click |
+| **Z** | Call to Arms (mana) — muster fighters to a tile |
+| **Shift+Z** | Call the Ashreaver (mana; Library research or a Temple) |
+| **G** | Cave-In (mana) — then click earth, gold, or a fortified wall |
+| **Shift+H / F / O** | Focus camera on Heart / fight / Portal |
+| **−** / **=** | Slower / faster simulation (pause, 1×, 2×, 3×) |
+| **\\** | Pause / resume |
+| **Minimap click** | Swing the camera there |
+| **🔊** | Mute toggle (top bar) |
+| **O** | Door tool |
 | **B** / **N** | Wooden / Stone bridge over lava or water |
 | **U** | Workshop room |
 | **J** / **K** / **H** | Prison / Torture Chamber / Graveyard |
 | **M** / **C** | Temple / Combat Pit |
-| **O** / **F** / **Y** | Door / Sentry turret / Rally flag |
 | **L** | Creature roster sheet |
+| **V** | Model Studio — orbit every 3D mesh (Esc closes) |
 
 ## Mobile / touch controls
 
@@ -77,36 +95,29 @@ Dropping a creature into a fight **stuns** them briefly (DK2-style).
 
 ## Phase 1 loop
 
-1. Mark earth/gold for digging; Scrabblers dig & mine.
+1. Mark earth / gold / **gem seams** for digging; Scrabblers chip **only tagged blocks** (mark a path to buried ore). Gems never run dry. Gold walls are dirt with ore chunks, not solid gold.
 2. Mark dirt to **claim**; claimed tiles regenerate **mana**.
-3. Fortify adjacent earth walls.
-4. Build rooms on claimed tiles (costs gold).
-5. Place a **Portal**; attract **Skitterwing**, **Rattlekin**, **Emberling** when thresholds are met.
-6. Minions sleep (Lair), eat (Hatchery), train (Training).
-7. Hero waves march toward the Heart (first at 4:00, growing each time, a Champion leads the last) — **survive 5 waves** OR bank **6000 gold** to win. The Heart has 600 HP and slowly heals when no hero is near.
-8. **Fog of war** — unexplored tiles stay dark until dig/claim / LOS from claimed land.
-9. Idle Scrabblers **auto-fortify** soft earth walls adjacent to claimed territory (rock stays impassable). Fortified walls can still be dug out, just slowly.
-10. **Workshop** — Scrabblers craft free door/Sentry kits (or discounted gold builds).
-11. **Minimap** — explored/claimed overview with Heart marker.
-10. **Lava** burns non-resistant units; Scrabblers will not path across — build **wooden/stone bridges**.
-11. **Possess** a minion (mana) for temporary FP steering; Esc returns to Keeper view.
-12. **Payday** drains wages from the Treasury; empty coffers crash moods.
-13. **Treasury capacity** — the Heart holds 1500 gold; every Treasury tile adds 450.
-14. **Lair beds cap your army** — the Portal only sends minions while there is a free bed.
-15. **Doors** let your minions through but stop heroes until they batter them down (220 HP). **Sentries** are permanent turrets that shoot any hero in sight.
-16. **Ranged units** (Emberling, Gravemage, Hero Archer) fire projectiles and need line of sight.
-17. **Prison → Torture / Graveyard** — knocked-out heroes are dragged to the Prison, converted in the Torture Chamber, or left to starve and rise as Bonewretches.
+3. Fortify adjacent earth walls (never gold or gems).
+4. Build rooms on claimed tiles (costs gold). **Sell** a room to recover half.
+5. Dig to the **Portal** buried in the earth and **claim** it — it cannot be built or sold. Then attract **Skitterwing**, **Rattlekin**, **Emberling**, **Gravemage** (first Portal holds 15; each extra chamber +5). A Workshop of 4 tiles and a Lair brings a **Forgebrute**. A large Hatchery plus Training or a Combat Pit brings an **Ironhide**. No Lair space, and the veil stays shut.
+6. Minions sleep (Lair), eat (Hatchery), train (Training — costs gold), gamble (**Wagerden**).
+7. **Scrabblers never eat or sleep.** Slap them to work harder. Drop one on the Heart to reclaim half its gold.
+8. Hero waves march through the **Hero Gate** (the north arch) toward the Heart — **survive 3 waves** OR gather **2500 gold** (needs Treasury space) to win. The gate cannot be dug or sold.
+9. **Fog of war** — unexplored tiles stay dark until dig/claim, or **Sight of Evil**.
+10. **Fortify** is a Keeper mark — idle Scrabblers claim dug dirt, they do not brick walls on their own.
+11. **Payday** and **Heart HP** sit on the top bar. Workers defend the Heart instead of fleeing.
+12. **Call to Arms** musters fighters. **Possess**, lava/bridges, and Workshop remain. A Thornwitch in the Torture chamber converts faster. A Graveyard of six tiles drinks hero corpses into **Nightleeches**; starved captives still rise as Bonewretches. Temple tiles raise the mana ceiling. Two minions in the Combat Pit level faster.
 
 ## Stack
 
 Vite + TypeScript + Three.js. Everything is procedural — no external art assets:
 
-- `src/rendering/pbr.ts` — tileable PBR surface sets (albedo / normal / roughness-metalness / emissive).
-- `src/rendering/terrain.ts` — chunked terrain mesher (8×8 tile chunks, only changed chunks rebuild).
-- `src/rendering/props.ts` — room furniture, doors, turrets, bridges, the Heart pedestal.
-- `src/rendering/creatureRigs.ts` — jointed, animated creature models (`dev/rigs.html` is a viewer).
-- `src/rendering/fx.ts` — pooled GPU particles, projectiles, lightning.
-- `src/rendering/DungeonRenderer.ts` — lighting, post-processing (MSAA, bloom, ACES tone mapping), quality tiers. Add `?q=high|medium|low` to the URL to lock a tier; otherwise it adapts to frame rate.
+- `src/rendering/pbr.ts` — tileable PBR surface sets.
+- `src/rendering/terrain.ts` — chunked terrain mesher (only changed chunks rebuild).
+- `src/rendering/props.ts` — room furniture, doors, traps, bridges, the Hero Gate.
+- `src/rendering/creatureRigs.ts` — jointed, animated creature models.
+- `src/rendering/fx.ts` — pooled particles, projectiles, lightning.
+- `src/rendering/DungeonRenderer.ts` — lighting and post-processing. Add `?q=high|medium|low` to the URL to lock a quality tier; otherwise it adapts to frame rate.
 
 ## Roster (original names)
 
@@ -116,3 +127,10 @@ Vite + TypeScript + Three.js. Everything is procedural — no external art asset
 | Scout flyer | Skitterwing |
 | Early melee | Rattlekin |
 | Fire unit | Emberling |
+| Researcher | Gravemage |
+| Manufacturer | Forgebrute |
+| Tank | Ironhide |
+| Torture specialist | Thornwitch |
+| Undead | Bonewretch |
+| Grave drinker | Nightleech |
+| Elite call-in | Ashreaver |

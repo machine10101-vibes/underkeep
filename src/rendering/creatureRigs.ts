@@ -1615,6 +1615,280 @@ function buildArcher(): Blueprint {
   }));
 }
 
+// ── Nightleech: gaunt high-collared drinker ──────────────────────────
+function buildNightleech(): Blueprint {
+  const B = new Builder();
+  B.mat('pale', { color: 0xd8c6bc });
+  B.mat('paleD', { color: 0x9c8480 });
+  B.mat('cloak', { color: 0x3a0c1a, double: true });
+  B.mat('lining', { color: 0x8a1430, double: true });
+  B.mat('leather', { color: 0x241418 });
+  B.mat('hair', { color: 0x120a0e });
+  B.mat('claw', { color: 0xe8ded0 });
+  B.mat('silver', { color: 0xc8ccd8, metal: 0.85, rough: 0.3 });
+  B.mat('gem', { color: 0xff3040, emissive: 0xc01020, ei: 2.6, noShadow: true });
+  B.mat('eye', { color: 0xff8080, emissive: 0xff1828, ei: 4.0, noShadow: true });
+
+  skel(B, { hipY: 0.68, hipW: 0.09, legU: 0.33, torsoY: 0.03, lean: 0.16, shY: 0.42, shW: 0.19, neckY: 0.48, headLean: -0.1, armU: 0.3, armF: 0.3 });
+
+  B.add('hips', 'leather', sph(0.11, 14, 10), 0, 0.02, 0, 0, 0, 0, 1.05, 0.85, 0.85);
+  B.add('hips', 'silver', tor(0.11, 0.012, TAU, 18, 5), 0, 0.08, 0, PI / 2, 0, 0, 1, 0.8, 1);
+  B.add('torso', 'leather', lathe([0.001, 0, 0.1, 0.02, 0.11, 0.16, 0.16, 0.34, 0.17, 0.42, 0.09, 0.48, 0.001, 0.5], 16), 0, 0, 0, 0, 0, 0, 1, 1, 0.75);
+  for (let i = 0; i < 4; i++) B.add('torso', 'silver', sph(0.014, 6, 5), 0, 0.12 + i * 0.08, 0.12);
+  B.add('torso', 'gem', sph(0.028, 8, 6), 0, 0.45, 0.11);
+  // standing collar and long split cape
+  for (const s of SIDES) {
+    B.add('torso', 'cloak', ext([0, 0, 0.14, 0.1, 0.16, 0.34, 0.05, 0.2], 0.01, 0.003), s * 0.04, 0.42, -0.09, -0.25, 0, 0, s, 1, 1);
+    B.add('torso', 'lining', ext([0, 0.02, 0.1, 0.1, 0.12, 0.27, 0.04, 0.17], 0.008), s * 0.045, 0.43, -0.075, -0.25, 0, 0, s, 1, 1);
+  }
+  B.add('torso', 'cloak', hem(lathe([0.34, -0.68, 0.27, -0.4, 0.19, -0.02, 0.2, 0.34, 0.11, 0.47], 22, PI * 0.45, PI * 1.1), 0.09, 9), 0, 0.02, -0.02);
+  B.add('torso', 'lining', hem(lathe([0.33, -0.66, 0.26, -0.4, 0.18, -0.02, 0.19, 0.33, 0.1, 0.46], 22, PI * 0.47, PI * 1.06), 0.09, 9), 0, 0.02, -0.015);
+
+  B.add('head', 'pale', sph(0.105, 18, 14), 0, 0.13, 0, 0, 0, 0, 0.92, 1.18, 0.98);
+  B.add('head', 'pale', cone(0.06, 0.1, 8), 0, 0.045, 0.035, PI - 0.25, 0, 0, 1, 1, 0.8);
+  B.add('head', 'hair', shell(0.118, 0, TAU, 0, PI * 0.38, 18, 8), 0, 0.155, -0.012, -0.3, 0, 0, 0.95, 1.1, 1.05);
+  B.add('head', 'hair', cone(0.03, 0.09, 4), 0, 0.215, 0.09, PI - 0.6, 0, 0, 1, 1, 0.5); // widow's peak
+  B.add('head', 'paleD', cone(0.018, 0.06, 5), 0, 0.11, 0.112, 1.9, 0, 0);
+  B.add('head', 'dark', rbox(0.055, 0.012, 0.01), 0, 0.06, 0.092);
+  for (const s of SIDES) {
+    B.add('head', 'dark', sph(0.028, 8, 6), s * 0.038, 0.14, 0.083, 0, 0, 0, 1.2, 0.8, 0.5);
+    B.add('head', 'eye', sph(0.012, 8, 6), s * 0.038, 0.14, 0.098);
+    B.add('head', 'hair', cap(0.008, 0.05, 4), s * 0.042, 0.175, 0.098, 0, 0, PI / 2 + s * 0.35);
+    B.add('head', 'pale', cone(0.022, 0.1, 6), s * 0.11, 0.15, -0.005, 0, 0, -s * 0.9, 1, 1, 0.45);
+    B.add('head', 'claw', cone(0.008, 0.035, 5), s * 0.018, 0.042, 0.096, PI, 0, 0);
+  }
+
+  for (const s of SIDES) {
+    const a = 'arm' + sn(s);
+    const f = 'fore' + sn(s);
+    B.add(a, 'cloak', sph(0.055, 10, 8));
+    B.add(a, 'leather', limb(0.04, 0.03, 0.3, 1, 8));
+    B.add(f, 'leather', limb(0.03, 0.024, 0.2, 1.1, 8));
+    B.add(f, 'cloak', cone(0.07, 0.17, 10), 0, -0.14, 0);
+    B.add(f, 'pale', limb(0.02, 0.016, 0.12, 1, 6), 0, -0.19, 0);
+    hand(B, f, 'pale', -0.31, 0.034, s, 'claw', 0.07);
+    const l = 'leg' + sn(s);
+    const sh = 'shin' + sn(s);
+    B.add(l, 'leather', limb(0.052, 0.036, 0.33, 1, 9));
+    B.add(sh, 'dark', limb(0.04, 0.026, 0.31, 1.1, 9));
+    foot(B, sh, 'dark', -0.33, 0.045);
+  }
+
+  return B.finish(baseStyle({
+    height: 1.72, ring: 0.52, hipY: 0.68, legU: 0.33, hunch: 0.16, stride: 0.5, swing: 0.25, bob: 0.025,
+    cadence: 5.2, lean: 0.14, attack: 'claw',
+    stance: (P) => {
+      for (const s of SIDES) { P.r('arm' + sn(s), -0.35, 0, s * 0.22); P.r('fore' + sn(s), -0.7); }
+    },
+  }));
+}
+
+// ── Forgebrute: hunched anvil-backed smith ───────────────────────────
+function buildForgebrute(): Blueprint {
+  const B = new Builder();
+  B.mat('hide', { color: 0x9a5a32 });
+  B.mat('hideD', { color: 0x6a3818 });
+  B.mat('apron', { color: 0x3a2a1c });
+  B.mat('wood', { color: 0x6a4626 });
+  B.mat('tusk', { color: 0xe6dcc0 });
+  B.mat('iron', { color: 0x8d9398, metal: 0.82, rough: 0.34 });
+  B.mat('ironD', { color: 0x484c52, metal: 0.75, rough: 0.48 });
+  B.mat('magma', { color: 0xffa040, emissive: 0xff5a10, ei: 2.8, noShadow: true });
+  B.mat('eye', { color: 0xfff0a0, emissive: 0xffa020, ei: 3.4, noShadow: true });
+
+  skel(B, { hipY: 0.46, hipW: 0.17, legU: 0.22, torsoY: 0.03, lean: 0.34, shY: 0.42, shW: 0.36, neckY: 0.43, neckZ: 0.14, headLean: -0.3, armU: 0.3, armF: 0.28 });
+
+  B.add('hips', 'hideD', sph(0.2, 14, 10), 0, 0.02, 0, 0, 0, 0, 1.15, 0.85, 0.95);
+  B.add('hips', 'apron', tor(0.21, 0.034, TAU, 20, 6), 0, 0.09, 0, PI / 2, 0, 0, 1.08, 0.92, 1);
+  B.add('hips', 'iron', rbox(0.1, 0.08, 0.03), 0, 0.09, 0.21);
+  B.add('hips', 'apron', rbox(0.3, 0.34, 0.025), 0, -0.1, 0.19, -0.08, 0, 0);
+
+  B.add('torso', 'hide', sph(0.27, 18, 14), 0, 0.2, 0.01, 0, 0, 0, 1.12, 1, 0.95);
+  B.add('torso', 'hide', sph(0.24, 18, 12), 0, 0.37, -0.03, 0, 0, 0, 1.55, 0.85, 1);
+  B.add('torso', 'apron', shell(0.29, PI / 2, 1.7, 0.3 * PI, 0.5 * PI, 14, 8), 0, 0.2, 0.01, 0, 0, 0, 1.12, 1, 0.96);
+  // anvil strapped across the shoulders
+  B.add('torso', 'ironD', rbox(0.3, 0.1, 0.2), 0, 0.5, -0.24, 0.35, 0, 0);
+  B.add('torso', 'iron', rbox(0.46, 0.09, 0.24), 0, 0.59, -0.27, 0.35, 0, 0);
+  B.add('torso', 'iron', cone(0.07, 0.2, 10), 0.32, 0.59, -0.27, 0, 0, -PI / 2);
+  for (const s of SIDES) B.add('torso', 'apron', tor(0.27, 0.022, TAU, 22, 5), s * 0.16, 0.27, -0.01, 0.1, PI / 2, 0, 1, 1.05, 1);
+  B.add('torso', 'magma', sph(0.03, 8, 6), 0, 0.2, 0.27);
+
+  B.add('head', 'hide', sph(0.145, 16, 12), 0, 0.1, 0, 0, 0, 0, 1.08, 0.95, 1);
+  B.add('head', 'hideD', sph(0.1, 12, 8), 0, 0.045, 0.07, 0, 0, 0, 1.25, 0.75, 0.9);
+  B.add('head', 'hide', sph(0.05, 8, 6), 0, 0.1, 0.14, 0, 0, 0, 1.2, 0.8, 0.9);
+  B.add('head', 'ironD', tor(0.13, 0.028, PI, 14, 6), 0, 0.17, 0.02, PI / 2 - 0.2, 0, PI);
+  B.add('head', 'iron', shell(0.155, 0, TAU, 0, PI * 0.36, 16, 8), 0, 0.11, -0.005, -0.15, 0, 0);
+  for (const s of SIDES) {
+    B.add('head', 'dark', sph(0.03, 8, 6), s * 0.055, 0.125, 0.118, 0, 0, 0, 1.1, 0.8, 0.5);
+    B.add('head', 'eye', sph(0.014, 8, 6), s * 0.055, 0.125, 0.135);
+    B.add('head', 'tusk', cone(0.022, 0.07, 7), s * 0.095, 0.045, 0.14, 0.1, 0, -s * 0.45);
+    B.add('head', 'hide', cone(0.04, 0.11, 7), s * 0.165, 0.12, -0.01, 0, 0, -s * 1.3, 1, 1, 0.5);
+  }
+
+  for (const s of SIDES) {
+    const a = 'arm' + sn(s);
+    const f = 'fore' + sn(s);
+    B.add(a, 'hide', sph(0.11, 12, 10));
+    B.add(a, 'hide', limb(0.095, 0.072, 0.3, 1.15, 10));
+    B.add(f, 'hide', limb(0.075, 0.068, 0.27, 1.2, 10));
+    B.add(f, 'ironD', cyl(0.083, 0.08, 0.1, 12), 0, -0.2, 0);
+    hand(B, f, 'hideD', -0.33, 0.072, s);
+    const l = 'leg' + sn(s);
+    const sh = 'shin' + sn(s);
+    B.add(l, 'hideD', limb(0.11, 0.085, 0.22, 1.1, 10));
+    B.add(sh, 'apron', limb(0.085, 0.07, 0.19, 1, 10));
+    B.add(sh, 'ironD', sph(0.09, 12, 8), 0, -0.2, 0.05, 0, 0, 0, 1, 0.65, 1.5);
+  }
+  // forge hammer
+  B.j('wpnR', 'foreR', 0, -0.33, 0.03);
+  B.add('wpnR', 'wood', cyl(0.024, 0.028, 0.5, 8), 0, 0.16, 0);
+  B.add('wpnR', 'iron', rbox(0.15, 0.15, 0.27, 0.025), 0, 0.45, 0);
+  B.add('wpnR', 'magma', rbox(0.12, 0.12, 0.012), 0, 0.45, 0.14);
+
+  return B.finish(baseStyle({
+    height: 1.55, ring: 0.66, hipY: 0.46, legU: 0.22, hunch: 0.34, stride: 0.45, swing: 0.3, bob: 0.035,
+    cadence: 5, maxRate: 10, lean: 0.1, attack: 'chop', atkDur: 0.5,
+    stance: (P) => {
+      P.r('armR', -0.35, 0, -0.2); P.r('foreR', -0.7); P.r('wpnR', 1.25, 0, 0);
+      P.r('armL', -0.25, 0, 0.3); P.r('foreL', -0.45);
+    },
+  }));
+}
+
+// ── Ironhide: slow shell of riveted plate ────────────────────────────
+function buildIronhide(): Blueprint {
+  const B = new Builder();
+  B.mat('hide', { color: 0x59604e });
+  B.mat('hideD', { color: 0x373c30 });
+  B.mat('tusk', { color: 0xe6dcc0 });
+  B.mat('plate', { color: 0x6c757e, metal: 0.82, rough: 0.34 });
+  B.mat('plateD', { color: 0x343a42, metal: 0.72, rough: 0.46 });
+  B.mat('brass', { color: 0xb08838, metal: 0.8, rough: 0.35 });
+  B.mat('eye', { color: 0xfff0c0, emissive: 0xffc050, ei: 3.6, noShadow: true });
+
+  skel(B, { hipY: 0.42, hipW: 0.27, legU: 0.19, torsoY: 0.02, lean: 0.12, shY: 0.36, shW: 0.55, neckY: 0.42, neckZ: 0.3, headLean: -0.1, armU: 0.27, armF: 0.27 });
+
+  B.add('hips', 'plateD', sph(0.33, 18, 12), 0, 0.03, 0, 0, 0, 0, 1.2, 0.7, 0.95);
+  B.add('hips', 'brass', tor(0.36, 0.028, TAU, 26, 6), 0, 0.08, 0, PI / 2, 0, 0, 1.13, 0.9, 1);
+  B.add('torso', 'hide', sph(0.38, 22, 16), 0, 0.22, 0.02, 0, 0, 0, 1.25, 0.95, 0.95);
+  // overlapping shell plates
+  for (let i = 0; i < 3; i++) {
+    const r = 0.47 - i * 0.07;
+    B.add('torso', i === 1 ? 'plateD' : 'plate', shell(r, 0, TAU, 0, PI * 0.42, 26, 8), 0, 0.14 + i * 0.13, -0.06 - i * 0.015, -0.22, 0, 0, 1.3, 0.95, 1.05);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = PI * 0.15 + (i / 8) * PI * 1.7 + PI / 2;
+    B.add('torso', 'brass', sph(0.028, 8, 6), Math.sin(a) * 0.56, 0.34, -0.06 + Math.cos(a) * 0.45);
+  }
+  for (const [y, z] of [[0.72, -0.08], [0.66, -0.3], [0.52, -0.46]] as const) {
+    B.add('torso', 'plateD', cone(0.055, 0.17, 7), 0, y, z, -0.5 - (0.72 - y) * 3, 0, 0);
+  }
+
+  B.add('head', 'hide', sph(0.17, 16, 12), 0, 0.04, 0.03, 0, 0, 0, 1.15, 0.9, 1);
+  B.add('head', 'plate', shell(0.19, 0, TAU, 0, PI * 0.45, 18, 8), 0, 0.06, 0.02, 0.15, 0, 0, 1.2, 0.95, 1.05);
+  B.add('head', 'plateD', rbox(0.34, 0.05, 0.08), 0, 0.085, 0.19);
+  B.add('head', 'hideD', sph(0.12, 12, 8), 0, -0.045, 0.1, 0, 0, 0, 1.3, 0.7, 0.9);
+  for (const s of SIDES) {
+    B.add('head', 'eye', sph(0.022, 8, 6), s * 0.075, 0.045, 0.19);
+    B.add('head', 'tusk', tube([s * 0.11, -0.08, 0.15, s * 0.19, -0.11, 0.24, s * 0.22, 0.0, 0.31], 0.028, 12, 7), 0, 0, 0);
+    B.add('head', 'tusk', cone(0.028, 0.07, 7), s * 0.22, 0.035, 0.32, 0.25, 0, -s * 0.2);
+  }
+
+  for (const s of SIDES) {
+    const a = 'arm' + sn(s);
+    const f = 'fore' + sn(s);
+    B.add(a, 'plate', shell(0.19, 0, TAU, 0, PI * 0.55, 18, 8), s * 0.02, 0, 0, 0, 0, -s * 0.45);
+    B.add(a, 'brass', tor(0.18, 0.016, TAU, 20, 5), s * 0.02, -0.02, 0, PI / 2, -s * 0.45, 0);
+    B.add(a, 'hide', limb(0.12, 0.1, 0.27, 1.1, 12));
+    B.add(f, 'plateD', limb(0.105, 0.125, 0.24, 1, 12));
+    B.add(f, 'brass', tor(0.122, 0.014, TAU, 18, 5), 0, -0.22, 0, PI / 2, 0, 0);
+    hand(B, f, 'hideD', -0.33, 0.1, s, 'tusk', 0.06);
+    const l = 'leg' + sn(s);
+    const sh = 'shin' + sn(s);
+    B.add(l, 'hide', limb(0.15, 0.12, 0.2, 1.1, 12));
+    B.add(sh, 'plateD', limb(0.12, 0.13, 0.17, 1, 12));
+    B.add(sh, 'plate', sph(0.14, 14, 10), 0, -0.19, 0.05, 0, 0, 0, 1, 0.6, 1.3);
+  }
+
+  return B.finish(baseStyle({
+    height: 1.45, ring: 0.85, hipY: 0.42, legU: 0.19, hunch: 0.12, stride: 0.34, swing: 0.18, bob: 0.03,
+    cadence: 4, maxRate: 8, lean: 0.05, lieY: 0.3, attack: 'claw', atkDur: 0.55,
+    stance: (P) => {
+      for (const s of SIDES) { P.r('arm' + sn(s), -0.15, 0, s * 0.24); P.r('fore' + sn(s), -0.35); }
+    },
+  }));
+}
+
+// ── Ashreaver: horned cinder colossus ────────────────────────────────
+function buildAshreaver(): Blueprint {
+  const B = new Builder();
+  B.mat('rock', { color: 0x34140e, rough: 0.9, emissive: 0xff3a08, ei: 2.4, cracks: true });
+  B.mat('plate', { color: 0x4a2014 });
+  B.mat('horn', { color: 0x1c100e, rough: 0.45, metal: 0.4 });
+  B.mat('iron', { color: 0x52505a, metal: 0.8, rough: 0.4 });
+  B.mat('magma', { color: 0xffa040, emissive: 0xff5a10, ei: 3.0, noShadow: true });
+  B.mat('flame', { color: 0xff7020, emissive: 0xff4808, ei: 3.0, noShadow: true });
+  B.mat('flameC', { color: 0xfff0a0, emissive: 0xffd050, ei: 4.0, noShadow: true });
+  B.mat('eye', { color: 0xfff8d0, emissive: 0xffd060, ei: 4.2, noShadow: true });
+
+  skel(B, { hipY: 0.86, hipW: 0.17, legU: 0.42, torsoY: 0.04, lean: 0.2, shY: 0.6, shW: 0.45, neckY: 0.68, neckZ: 0.08, headLean: -0.18, armU: 0.44, armF: 0.42 });
+
+  B.add('hips', 'rock', sph(0.21, 16, 12), 0, 0.02, 0, 0, 0, 0, 1.2, 0.85, 0.95);
+  B.add('hips', 'iron', tor(0.23, 0.036, TAU, 22, 6), 0, 0.09, 0, PI / 2, 0, 0, 1.1, 0.88, 1);
+  B.add('hips', 'plate', ext([-0.14, 0.07, 0.14, 0.07, 0.1, -0.32, 0, -0.42, -0.1, -0.32], 0.035, 0.008), 0, 0, 0.21, -0.06, 0, 0);
+
+  B.add('torso', 'rock', sph(0.26, 20, 14), 0, 0.22, 0, 0, 0, 0, 1.05, 1.15, 0.9);
+  B.add('torso', 'rock', sph(0.34, 22, 16), 0, 0.5, -0.01, 0, 0, 0, 1.45, 0.95, 0.95);
+  for (const s of SIDES) B.add('torso', 'plate', sph(0.19, 16, 10), s * 0.17, 0.52, 0.17, 0.1, s * 0.25, 0, 1.15, 0.85, 0.6);
+  B.add('torso', 'magma', sph(0.07, 12, 8), 0, 0.42, 0.29, 0, 0, 0, 0.8, 1.6, 0.5);
+  for (let i = 0; i < 4; i++) B.add('torso', 'horn', cone(0.055, 0.22 - i * 0.02, 7), 0, 0.72 - i * 0.16, -0.31 + i * 0.03, -1.0 - i * 0.12, 0, 0);
+
+  B.add('head', 'rock', sph(0.17, 18, 12), 0, 0.12, 0.02, 0, 0, 0, 1, 1, 1.05);
+  B.add('head', 'plate', sph(0.11, 12, 8), 0, 0.05, 0.12, 0, 0, 0, 1.1, 0.75, 1);
+  B.add('head', 'plate', rbox(0.3, 0.06, 0.1), 0, 0.18, 0.14, 0.15, 0, 0);
+  B.add('head', 'magma', rbox(0.11, 0.014, 0.02), 0, 0.03, 0.225);
+  for (const s of SIDES) {
+    B.add('head', 'eye', sph(0.024, 8, 6), s * 0.065, 0.14, 0.17, 0, 0, 0, 1.4, 0.7, 0.6);
+    B.add('head', 'horn', tube([s * 0.13, 0.2, 0.02, s * 0.3, 0.27, 0.0, s * 0.39, 0.45, 0.04], 0.052, 14, 9), 0, 0, 0);
+    B.add('head', 'horn', cone(0.05, 0.22, 9), s * 0.41, 0.55, 0.07, 0.25, 0, -s * 0.2);
+    B.add('head', 'horn', cone(0.022, 0.08, 6), s * 0.05, 0.015, 0.2, -0.1, 0, 0);
+  }
+  B.j('flameH', 'head', 0, 0.27, -0.02);
+  B.add('flameH', 'flame', teardrop(0.085, 0.34, 10), 0, 0, 0);
+  B.add('flameH', 'flameC', teardrop(0.045, 0.2, 8), 0, 0.01, 0.01);
+
+  for (const s of SIDES) {
+    const a = 'arm' + sn(s);
+    const f = 'fore' + sn(s);
+    B.add(a, 'plate', sph(0.19, 16, 10), s * 0.03, 0.02, 0, 0, 0, -s * 0.4, 1.1, 0.85, 1.05);
+    B.add(a, 'horn', cone(0.06, 0.22, 7), s * 0.14, 0.17, 0, 0, 0, -s * 0.8);
+    B.add(a, 'rock', limb(0.12, 0.085, 0.44, 1.15, 12));
+    B.add(f, 'rock', limb(0.09, 0.08, 0.4, 1.25, 12));
+    B.add(f, 'iron', cyl(0.108, 0.1, 0.13, 14), 0, -0.3, 0);
+    hand(B, f, 'plate', -0.49, 0.088, s, 'horn', 0.07);
+    const l = 'leg' + sn(s);
+    const sh = 'shin' + sn(s);
+    B.add(l, 'rock', limb(0.14, 0.095, 0.42, 1.15, 12));
+    B.add(sh, 'plate', sph(0.09, 10, 8), 0, 0, 0.04);
+    B.add(sh, 'rock', limb(0.095, 0.065, 0.36, 1.2, 12));
+    B.add(sh, 'horn', sph(0.11, 12, 8), 0, -0.39, 0.06, 0, 0, 0, 1.05, 0.65, 1.55);
+  }
+  // cinder cleaver
+  B.j('wpnR', 'foreR', 0, -0.49, 0.03);
+  B.add('wpnR', 'horn', cyl(0.03, 0.035, 0.75, 8), 0, 0.22, 0);
+  B.add('wpnR', 'iron', ext([0, 0.42, 0.1, 0.4, 0.3, 0.5, 0.33, 0.66, 0.24, 0.82, 0.06, 0.86, 0, 0.76], 0.035, 0.008), 0, 0, 0, 0, -PI / 2, 0);
+  B.add('wpnR', 'magma', tube([0, 0.5, 0.29, 0, 0.66, 0.31, 0, 0.8, 0.22], 0.016, 10, 6), 0, 0, 0);
+
+  return B.finish(baseStyle({
+    height: 2.35, ring: 0.8, hipY: 0.86, legU: 0.42, hunch: 0.2, stride: 0.45, swing: 0.3, bob: 0.04,
+    cadence: 4.4, maxRate: 9, lean: 0.1, lieY: 0.24, attack: 'chop', atkDur: 0.55,
+    stance: (P) => {
+      P.r('armR', -0.3, 0, -0.3); P.r('foreR', -0.55); P.r('wpnR', 1.2, 0, 0);
+      P.r('armL', -0.15, 0, 0.34); P.r('foreL', -0.4);
+    },
+  }));
+}
+
 const BUILDERS: Record<string, () => Blueprint> = {
   [CreatureKind.Scrabbler]: buildScrabbler,
   [CreatureKind.Skitterwing]: buildSkitterwing,
@@ -1625,6 +1899,10 @@ const BUILDERS: Record<string, () => Blueprint> = {
   [CreatureKind.Bonewretch]: buildBonewretch,
   [CreatureKind.HeroKnight]: buildKnight,
   [CreatureKind.HeroArcher]: buildArcher,
+  nightleech: buildNightleech,
+  forgebrute: buildForgebrute,
+  ironhide: buildIronhide,
+  ashreaver: buildAshreaver,
 };
 
 const blueprintCache = new Map<string, Blueprint>();

@@ -1,10 +1,18 @@
-import { DoorState, MarkType, RoomType, TILE_SIZE, Tile, TileKind, TrapType, Vec2 } from './types';
+import { DoorState, MapLayout, MarkType, RoomType, TILE_SIZE, Tile, TileKind, TrapType, Vec2, isDiggableKind } from './types';
 
 export class Grid {
   readonly width: number;
   readonly height: number;
   readonly tiles: Tile[];
   heartPos: Vec2 = { x: 0, y: 0 };
+  /** Center of the map-placed Portal chamber (DK2: found, not built). */
+  portalPos: Vec2 = { x: 0, y: 0 };
+  /** Approach arch the hero parties march through. */
+  gatePos: Vec2 = { x: 0, y: 0 };
+  /** Basin opens north, the Cleft east, the Stair south. */
+  layout: MapLayout = 'basin';
+  /** One step from the gate toward the Heart. */
+  gateForward: Vec2 = { x: 0, y: 1 };
 
   constructor(width = 48, height = 48) {
     this.width = width;
@@ -27,10 +35,10 @@ export class Grid {
           trap: TrapType.None,
           rally: false,
           explored: false,
-          doorHp: 0,
         });
       }
     }
+    this.layout = this.pickLayout();
     this.generate();
   }
 
@@ -59,6 +67,35 @@ export class Grid {
       x: (x - this.width / 2 + 0.5) * TILE_SIZE,
       z: (y - this.height / 2 + 0.5) * TILE_SIZE,
     };
+  }
+
+  private pickLayout(): MapLayout {
+    try {
+      const forced = localStorage.getItem('underkeep-layout');
+      if (forced === 'basin' || forced === 'cleft' || forced === 'stair') {
+        localStorage.removeItem('underkeep-layout');
+        return forced;
+      }
+    } catch {
+      /* private mode */
+    }
+    const roll = Math.random();
+    if (roll < 1 / 3) return 'stair';
+    if (roll < 2 / 3) return 'cleft';
+    return 'basin';
+  }
+
+  /** Far tile of the starter road, and the chamber tile that opens onto it. */
+  private approach(): { gate: Vec2; mouthDx: number; mouthDy: number } {
+    const cx = this.heartPos.x;
+    const cy = this.heartPos.y;
+    if (this.layout === 'cleft') {
+      return { gate: { x: Math.min(this.width - 4, cx + 8), y: cy }, mouthDx: 3, mouthDy: 0 };
+    }
+    if (this.layout === 'stair') {
+      return { gate: { x: cx, y: Math.min(this.height - 4, cy + 8) }, mouthDx: 0, mouthDy: 3 };
+    }
+    return { gate: { x: cx, y: Math.max(3, cy - 8) }, mouthDx: 0, mouthDy: -3 };
   }
 
   private generate(): void {
@@ -128,10 +165,9 @@ export class Grid {
           t.kind = TileKind.Claimed;
           t.claimedProgress = 1;
         } else if (dist === 3) {
-          // leave earth walls around chamber, carve a corridor north
-          if (!(dx === 0 && dy === -3)) {
-            // keep as earth (wall of chamber)
-          } else {
+          const approach = this.approach();
+          const mouth = dx === approach.mouthDx && dy === approach.mouthDy;
+          if (mouth) {
             t.kind = TileKind.Claimed;
             t.claimedProgress = 1;
           }
@@ -139,16 +175,9 @@ export class Grid {
       }
     }
 
-    // Open corridor toward north for hero path later
-    for (let y = cy - 8; y < cy - 3; y++) {
-      for (let x = cx - 1; x <= cx + 1; x++) {
-        const t = this.get(x, y);
-        if (t && t.kind !== TileKind.Rock && t.kind !== TileKind.Heart) {
-          t.kind = TileKind.Claimed;
-          t.claimedProgress = 1;
-        }
-      }
-    }
+    if (this.layout === 'cleft') this.claimRoad(cx + 4, cy - 1, cx + 8, cy + 1);
+    else if (this.layout === 'stair') this.claimRoad(cx - 1, cy + 4, cx + 1, cy + 8);
+    else this.claimRoad(cx - 1, cy - 8, cx + 1, cy - 4);
 
     // Guaranteed gold vein on diggable faces adjacent to the starting claimed area
     // (south + east of heart) so new games always show bright gold without wandering.
@@ -182,18 +211,198 @@ export class Grid {
     // Thin lava seam south-east for bridge demos
     for (let i = 0; i < 5; i++) {
       const t = this.get(cx + 6 + (i % 2), cy + 6 + Math.floor(i / 2));
-      if (t && (t.kind === TileKind.Earth || t.kind === TileKind.Gold)) {
-        t.kind = TileKind.Lava;
-        t.goldAmount = 0;
-        t.fortified = false;
-      }
+        if (t && (t.kind === TileKind.Earth || t.kind === TileKind.Gold)) {
+          t.kind = TileKind.Lava;
+          t.goldAmount = 0;
+          t.fortified = false;
+        }
     }
     // Small water moat pocket north-west
     this.paintHazardBlob(cx - 8, cy - 8, 2, TileKind.Water);
 
+    // Gem seam — infinite gold, east of the plaza (after hazards so lava cannot eat it)
+    {
+      const gx = Math.min(this.width - 6, cx + 9);
+      const gy = Math.max(4, cy + 1);
+      for (const [dx, dy] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [2, 0],
+      ] as const) {
+        const t = this.get(gx + dx, gy + dy);
+        if (t && (t.kind === TileKind.Earth || t.kind === TileKind.Gold)) {
+          t.kind = TileKind.Gem;
+          t.goldAmount = 9999;
+          t.fortified = false;
+        }
+      }
+    }
+
+    // Neutral Portal chamber — buried in the earth; the Keeper must dig to it
+    this.placeMapPortal();
+    this.placeHeroGate();
+
     // Place a few torches on claimed tiles near walls
     this.refreshTorches();
     this.seedExploration();
+  }
+
+  /**
+   * DK2 Portal: a 3×3 gateway found on the map, never built.
+   * Picked at random among legal chambers, then buried until the Keeper digs in.
+   */
+  private placeMapPortal(): void {
+    const hx = this.heartPos.x;
+    const hy = this.heartPos.y;
+    const candidates: Vec2[] = [];
+    for (let y = 4; y < this.height - 4; y++) {
+      for (let x = 4; x < this.width - 4; x++) {
+        if (Math.max(Math.abs(x - hx), Math.abs(y - hy)) < 8) continue;
+        if (this.portalChamberFits(x, y)) candidates.push({ x, y });
+      }
+    }
+    if (candidates.length) {
+      const pick = candidates[Math.floor(Math.random() * candidates.length)];
+      this.carvePortalChamber(pick.x, pick.y);
+      this.portalPos = pick;
+      return;
+    }
+    const fallback = { x: Math.max(5, hx - 10), y: Math.max(5, Math.min(this.height - 6, hy)) };
+    this.carvePortalChamber(fallback.x, fallback.y);
+    this.portalPos = fallback;
+  }
+
+  /** Claim a rectangular starter road, punching rock so the gate cannot be buried. */
+  private claimRoad(x0: number, y0: number, x1: number, y1: number): void {
+    const xa = Math.min(x0, x1);
+    const xb = Math.max(x0, x1);
+    const ya = Math.min(y0, y1);
+    const yb = Math.max(y0, y1);
+    for (let y = ya; y <= yb; y++) {
+      for (let x = xa; x <= xb; x++) {
+        const t = this.get(x, y);
+        if (t && t.kind !== TileKind.Heart) {
+          t.kind = TileKind.Claimed;
+          t.claimedProgress = 1;
+          t.goldAmount = 0;
+          t.fortified = false;
+        }
+      }
+    }
+  }
+
+  /**
+   * The Hero Gate sits at the mouth of the starter corridor.
+   * Basin: north. The Cleft: east. The Stair: south.
+   */
+  private placeHeroGate(): void {
+    const { gate } = this.approach();
+    const x = gate.x;
+    const y = gate.y;
+    const t = this.get(x, y);
+    if (!t || t.kind === TileKind.Heart) {
+      this.aimGate();
+      return;
+    }
+    t.kind = TileKind.HeroGate;
+    t.room = RoomType.None;
+    t.fortified = false;
+    t.goldAmount = 0;
+    t.mark = MarkType.None;
+    t.door = DoorState.None;
+    t.trap = TrapType.None;
+    t.explored = true;
+    this.gatePos = { x, y };
+    this.aimGate();
+  }
+
+  /** Old saves have no arch. Stamp the approach mouth when that tile is still open floor. */
+  restoreHeroGate(): void {
+    const existing = this.tiles.find((t) => t.kind === TileKind.HeroGate);
+    if (existing) {
+      existing.room = RoomType.None;
+      existing.fortified = false;
+      existing.explored = true;
+      this.gatePos = { x: existing.x, y: existing.y };
+      this.aimGate();
+      return;
+    }
+    const { gate } = this.approach();
+    const x = gate.x;
+    const y = gate.y;
+    const t = this.get(x, y);
+    if (
+      t &&
+      t.room === RoomType.None &&
+      (t.kind === TileKind.Claimed || t.kind === TileKind.Dirt || t.kind === TileKind.Earth)
+    ) {
+      t.kind = TileKind.HeroGate;
+      t.fortified = false;
+      t.goldAmount = 0;
+      t.explored = true;
+      this.gatePos = { x, y };
+      this.aimGate();
+      return;
+    }
+    this.gatePos = { x: 0, y: 0 };
+    this.aimGate();
+  }
+
+  private aimGate(): void {
+    const dx = this.heartPos.x - this.gatePos.x;
+    const dy = this.heartPos.y - this.gatePos.y;
+    if (this.gatePos.x === 0 && this.gatePos.y === 0) {
+      this.gateForward = { x: 0, y: 1 };
+      return;
+    }
+    if (Math.abs(dx) >= Math.abs(dy)) this.gateForward = { x: Math.sign(dx) || 1, y: 0 };
+    else this.gateForward = { x: 0, y: Math.sign(dy) || 1 };
+  }
+
+  private portalChamberFits(cx: number, cy: number): boolean {
+    const hx = this.heartPos.x;
+    const hy = this.heartPos.y;
+    if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy)) < 8) return false;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const t = this.get(cx + dx, cy + dy);
+        if (!t) return false;
+        if (t.kind === TileKind.Heart || t.kind === TileKind.Rock || t.kind === TileKind.Gem) return false;
+        if (t.kind === TileKind.Claimed) return false;
+        if (t.kind === TileKind.Lava || t.kind === TileKind.Water) return false;
+        if (t.room !== RoomType.None) return false;
+      }
+    }
+    return true;
+  }
+
+  private carvePortalChamber(cx: number, cy: number): boolean {
+    const cells: Tile[] = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const t = this.get(cx + dx, cy + dy);
+        if (!t) return false;
+        if (t.kind === TileKind.Heart || t.kind === TileKind.Rock || t.kind === TileKind.Gem) return false;
+        if (t.kind === TileKind.Claimed) return false;
+        cells.push(t);
+      }
+    }
+    for (const t of cells) {
+      t.kind = TileKind.Dirt;
+      t.room = RoomType.Portal;
+      t.goldAmount = 0;
+      t.fortified = false;
+      t.digProgress = 0;
+      t.claimedProgress = 0;
+      t.mark = MarkType.None;
+      t.explored = false;
+      t.door = DoorState.None;
+      t.trap = TrapType.None;
+      t.rally = false;
+    }
+    return true;
   }
 
   /** Carve a soft blob of lava/water into diggable earth (keeps clear of heart). */
@@ -233,7 +442,7 @@ export class Grid {
       ];
       for (const [dx, dy] of dirs) {
         const n = this.get(t.x + dx, t.y + dy);
-        if (n && (n.kind === TileKind.Earth || n.kind === TileKind.Gold || n.kind === TileKind.Rock || n.fortified)) {
+        if (n && (isDiggableKind(n.kind) || n.kind === TileKind.Rock || n.fortified)) {
           t.torch = true;
           break;
         }
@@ -245,8 +454,7 @@ export class Grid {
     const t = this.get(x, y);
     if (!t) return true;
     return (
-      t.kind === TileKind.Earth ||
-      t.kind === TileKind.Gold ||
+      isDiggableKind(t.kind) ||
       t.kind === TileKind.Rock ||
       t.fortified
     );
@@ -273,6 +481,7 @@ export class Grid {
       t.kind === TileKind.Dirt ||
       t.kind === TileKind.Claimed ||
       t.kind === TileKind.Heart ||
+      t.kind === TileKind.HeroGate ||
       t.kind === TileKind.BridgeWood ||
       t.kind === TileKind.BridgeStone
     ) {
@@ -295,6 +504,7 @@ export class Grid {
         (n.kind === TileKind.Dirt ||
           n.kind === TileKind.Claimed ||
           n.kind === TileKind.Heart ||
+          n.kind === TileKind.HeroGate ||
           n.kind === TileKind.BridgeWood ||
           n.kind === TileKind.BridgeStone)
     );
@@ -302,86 +512,54 @@ export class Grid {
 
   isDiggable(x: number, y: number): boolean {
     const t = this.get(x, y);
-    // Fortified walls can still be dug out by the Keeper's own workers — just slowly
     if (!t) return false;
-    return t.kind === TileKind.Earth || t.kind === TileKind.Gold;
-  }
-
-  /* ---- per-frame census (rooms are queried dozens of times a frame by the job AI) ---- */
-  private censusValid = false;
-  private roomCounts: number[] = [];
-  private roomLists: Tile[][] = [];
-  private claimedCount = 0;
-  private largestCache = new Map<number, number>();
-
-  /** Recount rooms / claimed land. Call once per frame and after bulk edits. */
-  recount(): void {
-    const counts: number[] = [];
-    const lists: Tile[][] = [];
-    let claimed = 0;
-    for (const t of this.tiles) {
-      if (t.kind === TileKind.Claimed || t.kind === TileKind.Heart) claimed++;
-      if (t.room !== RoomType.None) {
-        counts[t.room] = (counts[t.room] ?? 0) + 1;
-        (lists[t.room] ??= []).push(t);
-      }
-    }
-    this.roomCounts = counts;
-    this.roomLists = lists;
-    this.claimedCount = claimed;
-    this.largestCache.clear();
-    this.censusValid = true;
+    if (!isDiggableKind(t.kind)) return false;
+    // Player Dig marks tear down auto-fortified earth so the opening excavation can happen
+    if (t.fortified && t.mark !== MarkType.Dig) return false;
+    return true;
   }
 
   countClaimed(): number {
-    if (!this.censusValid) this.recount();
-    return this.claimedCount;
+    let n = 0;
+    for (const t of this.tiles) {
+      if (t.kind === TileKind.Claimed || t.kind === TileKind.Heart) n++;
+    }
+    return n;
   }
 
   countRoom(room: RoomType): number {
-    if (!this.censusValid) this.recount();
-    return this.roomCounts[room] ?? 0;
+    let n = 0;
+    for (const t of this.tiles) if (t.room === room) n++;
+    return n;
   }
 
-  /** Tiles of a room type (from the last census — do not mutate). */
-  roomTiles(room: RoomType): readonly Tile[] {
-    if (!this.censusValid) this.recount();
-    return this.roomLists[room] ?? [];
-  }
-
-  /** Straight-line visibility between two tiles (no solid tile in between). */
-  hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
-    let x = Math.round(x0);
-    let y = Math.round(y0);
-    const ex = Math.round(x1);
-    const ey = Math.round(y1);
-    const dx = Math.abs(ex - x);
-    const dy = Math.abs(ey - y);
-    const sx = x < ex ? 1 : -1;
-    const sy = y < ey ? 1 : -1;
-    let err = dx - dy;
-    let guard = 0;
-    while ((x !== ex || y !== ey) && guard++ < 64) {
-      const e2 = err * 2;
-      if (e2 > -dy) {
-        err -= dy;
-        x += sx;
-      }
-      if (e2 < dx) {
-        err += dx;
-        y += sy;
-      }
-      if ((x !== ex || y !== ey) && this.isSolid(x, y)) return false;
+  /** Claimed tiles of a room — unclaimed map Portals do not count. */
+  countClaimedRoom(room: RoomType): number {
+    let n = 0;
+    for (const t of this.tiles) {
+      if (t.room === room && t.kind === TileKind.Claimed) n++;
     }
-    return true;
+    return n;
+  }
+
+  hasClaimedPortal(): boolean {
+    return this.countClaimedRoom(RoomType.Portal) > 0;
+  }
+
+  /** Recompute the gateway center from Portal tiles (save restore / extra chambers). */
+  restorePortalPos(): void {
+    const pts = this.tiles.filter((t) => t.room === RoomType.Portal);
+    if (!pts.length) return;
+    const minX = Math.min(...pts.map((t) => t.x));
+    const maxX = Math.max(...pts.map((t) => t.x));
+    const minY = Math.min(...pts.map((t) => t.y));
+    const maxY = Math.max(...pts.map((t) => t.y));
+    this.portalPos = { x: Math.round((minX + maxX) / 2), y: Math.round((minY + maxY) / 2) };
   }
 
   /** Largest 4-connected contiguous block of a room type. */
   largestContiguousRoom(room: RoomType): number {
     if (room === RoomType.None) return 0;
-    if (!this.censusValid) this.recount();
-    const cached = this.largestCache.get(room);
-    if (cached !== undefined) return cached;
     const seen = new Set<string>();
     let best = 0;
     for (const start of this.tiles) {
@@ -404,7 +582,6 @@ export class Grid {
       }
       if (size > best) best = size;
     }
-    this.largestCache.set(room, best);
     return best;
   }
 
@@ -428,10 +605,60 @@ export class Grid {
     return this.neighbors4(x, y).some((t) => this.isWalkable(t.x, t.y));
   }
 
+  /**
+   * Open marked face a Scrabbler may chip.
+   * Only tagged earth/gold/gem is legal — never an unmarked neighbor
+   * used as a shortcut tunnel.
+   */
+  findDiggableFace(x: number, y: number): Vec2 | null {
+    const start = this.get(x, y);
+    if (!start || !isDiggableKind(start.kind) || start.mark !== MarkType.Dig) return null;
+    if (this.isReachableSolid(x, y)) return { x, y };
+    const seen = new Set<string>([`${x},${y}`]);
+    const q: Vec2[] = [{ x, y }];
+    let guard = 0;
+    while (q.length && guard++ < 256) {
+      const cur = q.shift()!;
+      for (const n of this.neighbors4(cur.x, cur.y)) {
+        const key = `${n.x},${n.y}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!isDiggableKind(n.kind) || n.mark !== MarkType.Dig) continue;
+        if (n.fortified && n.mark !== MarkType.Dig) continue;
+        if (this.isReachableSolid(n.x, n.y)) return { x: n.x, y: n.y };
+        q.push({ x: n.x, y: n.y });
+      }
+    }
+    return null;
+  }
+
+  /** Tiles workers may chip: only blocks the Keeper tagged Dig. */
+  activeDigWorkKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const t of this.tiles) {
+      if (t.mark !== MarkType.Dig || !isDiggableKind(t.kind)) continue;
+      keys.add(`${t.x},${t.y}`);
+    }
+    return keys;
+  }
+
   hasAdjacentClaimed(x: number, y: number): boolean {
     return this.neighbors4(x, y).some(
-      (t) => t.kind === TileKind.Claimed || t.kind === TileKind.Heart
+      (t) => t.kind === TileKind.Claimed || t.kind === TileKind.Heart || t.kind === TileKind.HeroGate
     );
+  }
+
+  /** False when solid rock, earth or a fortified wall stands between two tiles. */
+  hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
+    const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 4);
+    for (let i = 1; i < steps; i++) {
+      const x = Math.round(x0 + ((x1 - x0) * i) / steps);
+      const y = Math.round(y0 + ((y1 - y0) * i) / steps);
+      if ((x === Math.round(x0) && y === Math.round(y0)) || (x === Math.round(x1) && y === Math.round(y1))) continue;
+      const t = this.get(x, y);
+      if (t && (t.fortified || t.kind === TileKind.Rock || isDiggableKind(t.kind))) return false;
+    }
+    return true;
   }
 
   /** True if a closed door blocks heroes on this tile. Creatures may open/pass. */
@@ -449,7 +676,7 @@ export class Grid {
     let walk = 0;
     let roomAdj = false;
     for (const n of this.neighbors4(x, y)) {
-      if (n.fortified || n.kind === TileKind.Earth || n.kind === TileKind.Gold || n.kind === TileKind.Rock) {
+      if (n.fortified || isDiggableKind(n.kind) || n.kind === TileKind.Rock) {
         solid++;
       }
       if (
@@ -457,6 +684,7 @@ export class Grid {
         (n.kind === TileKind.Dirt ||
           n.kind === TileKind.Claimed ||
           n.kind === TileKind.Heart ||
+          n.kind === TileKind.HeroGate ||
           n.kind === TileKind.BridgeWood ||
           n.kind === TileKind.BridgeStone)
       ) {
@@ -476,9 +704,12 @@ export class Grid {
   seedExploration(): void {
     for (const t of this.tiles) t.explored = false;
     for (const t of this.tiles) {
+      // Buried map Portals stay fogged — the Keeper must dig to the wound.
+      if (t.room === RoomType.Portal) continue;
       if (
         t.kind === TileKind.Claimed ||
         t.kind === TileKind.Heart ||
+        t.kind === TileKind.HeroGate ||
         t.kind === TileKind.Dirt
       ) {
         t.explored = true;
@@ -487,9 +718,11 @@ export class Grid {
     // LOS: solids adjacent to claimed/heart are visible wall faces
     for (const t of this.tiles) {
       if (!t.explored) continue;
+      if (t.room === RoomType.Portal) continue;
       if (
         t.kind !== TileKind.Claimed &&
         t.kind !== TileKind.Heart &&
+        t.kind !== TileKind.HeroGate &&
         t.kind !== TileKind.Dirt
       ) {
         continue;
@@ -522,6 +755,22 @@ export class Grid {
     return changed;
   }
 
+  /** Peel fog in a disc. Sight only — rock stays rock. */
+  revealArea(cx: number, cy: number, radius: number): boolean {
+    let changed = false;
+    const r2 = radius * radius;
+    for (const t of this.tiles) {
+      const dx = t.x - cx;
+      const dy = t.y - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      if (!t.explored) {
+        t.explored = true;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   /**
    * Expand LOS from all claimed/heart/dirt — call after claim or dig-open.
    * Cheap enough for coalesced rebuild path (not every chip).
@@ -529,9 +778,11 @@ export class Grid {
   revealFromTerritory(): boolean {
     let changed = false;
     for (const t of this.tiles) {
+      if (t.room === RoomType.Portal && t.kind !== TileKind.Claimed) continue;
       if (
         t.kind !== TileKind.Claimed &&
         t.kind !== TileKind.Heart &&
+        t.kind !== TileKind.HeroGate &&
         t.kind !== TileKind.Dirt
       ) {
         continue;
@@ -555,66 +806,13 @@ export class Grid {
     return !!t && t.explored;
   }
 
-  // --- A* scratch buffers (reused: pathfinding runs many times per second) ---
-  private pfG: Float32Array | null = null;
-  private pfCame: Int32Array | null = null;
-  private pfStamp: Int32Array | null = null;
-  private pfClosed: Int32Array | null = null;
-  private pfRun = 0;
-  private heapKeys: number[] = [];
-  private heapF: number[] = [];
-
-  private heapPush(k: number, f: number): void {
-    const keys = this.heapKeys;
-    const fs = this.heapF;
-    let i = keys.length;
-    keys.push(k);
-    fs.push(f);
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (fs[p] <= f) break;
-      keys[i] = keys[p];
-      fs[i] = fs[p];
-      i = p;
-    }
-    keys[i] = k;
-    fs[i] = f;
-  }
-
-  private heapPop(): number {
-    const keys = this.heapKeys;
-    const fs = this.heapF;
-    const top = keys[0];
-    const lk = keys.pop()!;
-    const lf = fs.pop()!;
-    const n = keys.length;
-    if (n > 0) {
-      let i = 0;
-      for (;;) {
-        let c = i * 2 + 1;
-        if (c >= n) break;
-        if (c + 1 < n && fs[c + 1] < fs[c]) c++;
-        if (fs[c] >= lf) break;
-        keys[i] = keys[c];
-        fs[i] = fs[c];
-        i = c;
-      }
-      keys[i] = lk;
-      fs[i] = lf;
-    }
-    return top;
-  }
-
-  /**
-   * A* pathfinding on walkable tiles (goal may be diggable solid when explicitly targeted).
-   * `forHero` treats closed doors as walls; `ignoreDoors` lets a hero plan THROUGH them (to batter them down).
-   */
+  /** A* pathfinding on walkable tiles (goal may be diggable solid when explicitly targeted). */
   findPath(
     sx: number,
     sy: number,
     gx: number,
     gy: number,
-    opts?: { forHero?: boolean; allowHazard?: boolean }
+    opts?: { forHero?: boolean; allowHazard?: boolean; blocked?: Set<number> }
   ): Vec2[] | null {
     sx = Math.round(sx);
     sy = Math.round(sy);
@@ -622,92 +820,68 @@ export class Grid {
     gy = Math.round(gy);
     if (!this.inBounds(sx, sy) || !this.inBounds(gx, gy)) return null;
     if (sx === gx && sy === gy) return [{ x: gx, y: gy }];
-    const W = this.width;
-    const n = W * this.height;
-    if (!this.pfG || this.pfG.length !== n) {
-      this.pfG = new Float32Array(n);
-      this.pfCame = new Int32Array(n);
-      this.pfStamp = new Int32Array(n);
-      this.pfClosed = new Int32Array(n);
-      this.pfRun = 0;
-    }
-    const g = this.pfG;
-    const came = this.pfCame!;
-    const stamp = this.pfStamp!;
-    const closed = this.pfClosed!;
-    const run = ++this.pfRun;
+
+    const key = (x: number, y: number) => y * this.width + x;
+    const open: { x: number; y: number; f: number }[] = [{ x: sx, y: sy, f: 0 }];
+    const came = new Map<number, number>();
+    const gScore = new Map<number, number>();
+    gScore.set(key(sx, sy), 0);
+    const closed = new Set<number>();
+    const h = (x: number, y: number) => Math.abs(x - gx) + Math.abs(y - gy);
     const forHero = !!opts?.forHero;
     const allowHazard = !!opts?.allowHazard;
-    const goalKey = gy * W + gx;
-    const goalTile = this.tiles[goalKey];
-    const goalOk =
-      goalTile.kind === TileKind.Earth || goalTile.kind === TileKind.Gold
-        ? true
-        : goalTile.kind === TileKind.Heart;
-    this.heapKeys.length = 0;
-    this.heapF.length = 0;
-    const startKey = sy * W + sx;
-    g[startKey] = 0;
-    stamp[startKey] = run;
-    came[startKey] = -1;
-    this.heapPush(startKey, 0);
-    const DX = [1, -1, 0, 0];
-    const DY = [0, 0, 1, -1];
+    const blocked = opts?.blocked;
+    const passable = (nx: number, ny: number): boolean => {
+      if (blocked && blocked.has(key(nx, ny)) && !(nx === gx && ny === gy)) return false;
+      if (forHero && this.blocksHero(nx, ny)) return false;
+      if (this.isWalkable(nx, ny, { allowHazard })) return true;
+      // Allow stepping onto diggable goal only (stand-in for adjacent jobs uses walkable goals)
+      if (nx === gx && ny === gy && this.isDiggable(nx, ny)) return true;
+      if (nx === gx && ny === gy && (nx === this.heartPos.x && ny === this.heartPos.y)) return true;
+      return false;
+    };
+    const stepCost = (nx: number, ny: number): number => {
+      const t = this.get(nx, ny);
+      if (!t) return 1;
+      if (t.kind === TileKind.Lava) return 4; // slow / discourage
+      if (t.kind === TileKind.Water) return 3;
+      return 1;
+    };
+
     let guard = 0;
-    while (this.heapKeys.length && guard++ < 6000) {
-      const ck = this.heapPop();
-      if (closed[ck] === run) continue;
-      closed[ck] = run;
-      if (ck === goalKey) {
-        const path: Vec2[] = [];
+    while (open.length && guard++ < 5000) {
+      open.sort((a, b) => a.f - b.f);
+      const cur = open.shift()!;
+      const ck = key(cur.x, cur.y);
+      if (closed.has(ck)) continue;
+      closed.add(ck);
+      if (cur.x === gx && cur.y === gy) {
+        const path: Vec2[] = [{ x: gx, y: gy }];
         let k = ck;
-        while (k !== -1) {
-          path.push({ x: k % W, y: (k / W) | 0 });
-          k = came[k];
+        while (came.has(k)) {
+          const prev = came.get(k)!;
+          path.push({ x: prev % this.width, y: Math.floor(prev / this.width) });
+          k = prev;
         }
         path.reverse();
         return path;
       }
-      const cx = ck % W;
-      const cy = (ck / W) | 0;
-      const cg = g[ck];
-      for (let d = 0; d < 4; d++) {
-        const nx = cx + DX[d];
-        const ny = cy + DY[d];
-        if (nx < 0 || ny < 0 || nx >= W || ny >= this.height) continue;
-        const nk = ny * W + nx;
-        if (closed[nk] === run) continue;
-        const t = this.tiles[nk];
-        let cost = 1;
-        if (nk === goalKey && goalOk) {
-          cost = 1;
-        } else {
-          if (t.fortified) continue;
-          const k = t.kind;
-          if (
-            k === TileKind.Dirt ||
-            k === TileKind.Claimed ||
-            k === TileKind.Heart ||
-            k === TileKind.BridgeWood ||
-            k === TileKind.BridgeStone
-          ) {
-            cost = 1;
-          } else if (allowHazard && k === TileKind.Lava) {
-            cost = 4;
-          } else if (allowHazard && k === TileKind.Water) {
-            cost = 3;
-          } else {
-            continue;
-          }
-          // Heroes can batter closed doors down, but would rather walk around
-          if (forHero && t.door === DoorState.Closed) cost += 9;
-        }
-        const tent = cg + cost;
-        if (stamp[nk] !== run || tent < g[nk]) {
-          stamp[nk] = run;
-          g[nk] = tent;
-          came[nk] = ck;
-          this.heapPush(nk, tent + Math.abs(nx - gx) + Math.abs(ny - gy));
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (!this.inBounds(nx, ny) || !passable(nx, ny)) continue;
+        const nk = key(nx, ny);
+        if (closed.has(nk)) continue;
+        const tent = (gScore.get(ck) ?? Infinity) + stepCost(nx, ny);
+        if (tent < (gScore.get(nk) ?? Infinity)) {
+          came.set(nk, ck);
+          gScore.set(nk, tent);
+          open.push({ x: nx, y: ny, f: tent + h(nx, ny) });
         }
       }
     }
@@ -731,7 +905,7 @@ export class Grid {
     ] as const) {
       const ax = tx + dx;
       const ay = ty + dy;
-      if (!this.isWalkable(ax, ay)) continue;
+      if (!this.isWalkable(ax, ay, { allowHazard: !!opts?.allowHazard })) continue;
       if (opts?.forHero && this.blocksHero(ax, ay)) continue;
       const p = this.findPath(sx, sy, ax, ay, opts);
       if (p && (!best || p.length < best.length)) best = p;

@@ -6,7 +6,9 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Grid } from '../game/Grid';
-import { MarkType, TILE_SIZE, TileKind } from '../game/types';
+import { CreatureKind, DoorState, MarkType, RoomType, TILE_SIZE, Tile, TileKind, TrapType } from '../game/types';
+import { CreatureRig } from './creatureRigs';
+import { makeHealthFlower, makeKeeperHand } from './meshes';
 import { FxSystem } from './fx';
 import { configurePbr, surface, surfaceMaterial } from './pbr';
 import { DOOR_HALF_WIDTH, PropGeo, SENTRY_HEAD_Y, doorLeafGeo, sentryHeadGeo } from './props';
@@ -119,6 +121,11 @@ interface PoolLight {
 }
 
 export class DungeonRenderer {
+  private selectRing!: THREE.Mesh;
+  private keeperHand!: THREE.Group;
+  private heartWardRing: THREE.Mesh | null = null;
+  private goldHoard = new THREE.Group();
+  private shake = 0;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
@@ -457,6 +464,16 @@ export class DungeonRenderer {
     this.cursor.renderOrder = 4;
     this.cursor.visible = false;
     this.scene.add(this.cursor);
+
+    this.selectRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.85, 0.05, 6, 40),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe060).multiplyScalar(1.6), transparent: true, opacity: 0.95, depthWrite: false })
+    );
+    this.selectRing.rotation.x = Math.PI / 2;
+    this.selectRing.visible = false;
+    this.keeperHand = makeKeeperHand();
+    this.keeperHand.visible = false;
+    this.scene.add(this.selectRing, this.keeperHand, this.goldHoard);
 
     this.fx = new FxSystem(this.quality !== 'high');
     this.scene.add(this.fx.group);
@@ -845,7 +862,110 @@ export class DungeonRenderer {
     this.handLight.intensity = 7;
   }
 
+  setSelectRing(wx: number, wz: number, visible: boolean): void {
+    this.selectRing.visible = visible;
+    if (visible) this.selectRing.position.set(wx, 0.09, wz);
+  }
+
+  /** The keeper's claw follows the pointer in Hand mode. */
+  setKeeperHand(wx: number, wz: number, visible: boolean, grabbing = false, hoverY = 4.6): void {
+    this.keeperHand.visible = visible;
+    if (!visible) return;
+    const y = grabbing ? hoverY + 0.55 : hoverY;
+    const dx = this.camera.position.x - wx;
+    const dz = this.camera.position.z - wz;
+    const len = Math.hypot(dx, dz) || 1;
+    this.keeperHand.position.set(wx + (dx / len) * 1.35, y, wz + (dz / len) * 1.35);
+    this.keeperHand.rotation.set(grabbing ? 0.42 : 0.12, grabbing ? 0.35 : 0.15, grabbing ? -0.25 : Math.sin(this.clock * 3) * 0.06);
+  }
+
+  /** Gold ring around the Heart while a minion stands praying in the Temple. */
+  setHeartWard(active: boolean): void {
+    if (!this.heartWardRing) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.2, 0.04, 8, 48),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd860).multiplyScalar(1.8), transparent: true, opacity: 0.8, depthWrite: false })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.55;
+      this.heart.add(ring);
+      this.heartWardRing = ring;
+    }
+    this.heartWardRing.visible = active;
+  }
+
+  /** Coin heaps around the Heart grow with stored gold — no terrain rebuild. */
+  setHeartGold(amount: number, hx: number, hz: number): void {
+    if (this.goldHoard.children.length === 0) this.buildHoard();
+    const total = this.goldHoard.children.length;
+    const shown = amount < 80 ? 0 : Math.min(total, 1 + Math.floor((amount / 2800) * total));
+    this.goldHoard.visible = shown > 0;
+    this.goldHoard.position.set(hx, 0, hz);
+    for (let i = 0; i < total; i++) this.goldHoard.children[i].visible = i < shown;
+  }
+
+  private buildHoard(): void {
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffc22e, metalness: 0.9, roughness: 0.3, emissive: 0x4a2c00 });
+    const coin = new THREE.CylinderGeometry(0.085, 0.085, 0.022, 12);
+    const spots: Array<[number, number]> = [
+      [1.25, 0.5], [-1.3, 0.35], [0.45, 1.35], [1.45, -0.45], [-1.05, -0.8], [-0.5, 1.3], [0.9, -1.15], [-0.2, -1.4],
+    ];
+    const d = new THREE.Object3D();
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const [x, z] of spots) {
+      const heap = new THREE.InstancedMesh(coin, gold, 70);
+      for (let i = 0; i < 70; i++) {
+        const r = Math.pow(rnd(), 0.7) * 0.36;
+        const a = rnd() * Math.PI * 2;
+        d.position.set(x + Math.cos(a) * r, 0.03 + (0.36 - r) * rnd() * 0.75, z + Math.sin(a) * r);
+        d.rotation.set((rnd() - 0.5) * 0.7, rnd() * 3, (rnd() - 0.5) * 0.7);
+        d.updateMatrix();
+        heap.setMatrixAt(i, d.matrix);
+      }
+      heap.castShadow = true;
+      heap.receiveShadow = true;
+      heap.visible = false;
+      this.goldHoard.add(heap);
+    }
+  }
+
+  /** Short camera kick. Amount is world units, clamped. */
+  addShake(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.shake = Math.min(1.15, this.shake + amount);
+  }
+
+  /** Project a world point to viewport pixels (floating combat text). */
+  project(x: number, y: number, z: number): { x: number; y: number } | null {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + (v.x * 0.5 + 0.5) * rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * rect.height };
+  }
+
+  /** After a long stall, don't let one slow frame trigger a quality drop. */
+  softenAfterHiccup(): void {
+    this.frameAvg = 16;
+    this.slowTime = 0;
+  }
+
   /* ------------------------------------------------------------- entities */
+
+  /** Creature model: a jointed rig wrapped in a group the game is free to scale and move. */
+  createEntityVisual(kind: string, _color: number, _scale: number): THREE.Group {
+    const rig = new CreatureRig(kind as CreatureKind);
+    const group = new THREE.Group();
+    group.add(rig.root);
+    const hero = kind === 'hero_knight' || kind === 'hero_archer';
+    const flower = makeHealthFlower(hero);
+    // sized for the rigs, which are drawn at true scale
+    flower.scale.setScalar(0.5);
+    group.add(flower);
+    Object.assign(group, { healthFlower: flower });
+    group.userData.rig = rig;
+    return group;
+  }
 
   clearEntities(): void {
     while (this.entityGroup.children.length) this.entityGroup.remove(this.entityGroup.children[0]);
@@ -857,6 +977,79 @@ export class DungeonRenderer {
 
   removeEntityMesh(mesh: THREE.Object3D): void {
     this.entityGroup.remove(mesh);
+    (mesh.userData.rig as CreatureRig | undefined)?.dispose();
+  }
+
+  /** A 3×3 diorama built with the in-game mesher, centred on the origin (used by the Model Studio). */
+  previewPatch(tileAt: (x: number, y: number) => Partial<Tile>): THREE.Group {
+    const size = 3;
+    const tiles: Tile[] = [];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        tiles.push({
+          x, y, kind: TileKind.Dirt, room: RoomType.None, mark: MarkType.None, fortified: false, goldAmount: 0,
+          claimedProgress: 1, digProgress: 0, torch: false, door: DoorState.None, trap: TrapType.None, rally: false,
+          explored: true, ...tileAt(x, y),
+        });
+      }
+    }
+    const get = (x: number, y: number) => (x >= 0 && y >= 0 && x < size && y < size ? tiles[y * size + x] : null);
+    const grid = {
+      width: size,
+      height: size,
+      tiles,
+      get,
+      isBridge: (x: number, y: number) => {
+        const k = get(x, y)?.kind;
+        return k === TileKind.BridgeWood || k === TileKind.BridgeStone;
+      },
+      tileToWorld: (x: number, y: number) => ({ x: (x - size / 2 + 0.5) * TILE_SIZE, z: (y - size / 2 + 0.5) * TILE_SIZE }),
+    } as unknown as Grid;
+    const mesher = new TerrainMesher();
+    mesher.prepare(grid);
+    const build = mesher.buildChunk(0, 0);
+    const out = new THREE.Group();
+    out.position.y = 0.03; // clear of the studio stage floor
+    for (const name of ALL_BUCKETS) {
+      const geo = build.geos[name];
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, this.mats[name]);
+      mesh.receiveShadow = name !== 'lava' && name !== 'glow';
+      mesh.castShadow = mesh.receiveShadow && name !== 'water';
+      mesh.userData.ownsGeometry = true;
+      out.add(mesh);
+    }
+    for (const d of build.features.doors) {
+      const door = new THREE.Group();
+      for (const side of [-1, 1]) {
+        const hinge = new THREE.Group();
+        hinge.position.x = side * DOOR_HALF_WIDTH;
+        const leaf = this.propGroup(doorLeafGeo());
+        leaf.scale.x = -side;
+        hinge.add(leaf);
+        hinge.rotation.y = d.open ? -side * 1.7 : 0;
+        door.add(hinge);
+      }
+      door.position.set(d.wx, 0, d.wz);
+      door.rotation.y = d.rotY;
+      out.add(door);
+    }
+    for (const t of build.features.sentries) {
+      const head = this.propGroup(sentryHeadGeo());
+      head.position.set(t.wx, SENTRY_HEAD_Y, t.wz);
+      out.add(head);
+    }
+    for (const p of build.features.portals) {
+      const disc = new THREE.InstancedMesh(this.portalMesh.geometry, this.portalMat, 1);
+      disc.setMatrixAt(0, new THREE.Matrix4().makeTranslation(p.wx, 0.1, p.wz));
+      out.add(disc);
+    }
+    if (build.features.heart) {
+      const core = this.heartCore.clone();
+      core.position.set(build.features.heart.wx, 1.15, build.features.heart.wz);
+      out.add(core);
+    }
+    return out;
   }
 
   /** World positions of friendly creatures — doors swing open for them. */
@@ -1141,6 +1334,11 @@ export class DungeonRenderer {
       }
     }
 
+    if (this.heartWardRing?.visible) {
+      (this.heartWardRing.material as THREE.MeshBasicMaterial).opacity = 0.5 + Math.sin(time * 3.2) * 0.3;
+    }
+    if (this.selectRing.visible) this.selectRing.rotation.z = time * 1.2;
+
     this.lavaMat.uniforms.uTime.value = time;
     this.portalMat.uniforms.uTime.value = time;
     this.waterNormal.offset.set(time * 0.012, time * 0.02);
@@ -1174,6 +1372,15 @@ export class DungeonRenderer {
 
   render(): void {
     if (this.contextLost) return;
+    const home = this.camera.position.clone();
+    if (this.shake > 0.02) {
+      this.camera.position.x += (Math.random() - 0.5) * this.shake;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55;
+      this.camera.position.z += (Math.random() - 0.5) * this.shake;
+      this.shake *= 0.84;
+    } else {
+      this.shake = 0;
+    }
     try {
       if (this.useComposer) this.composer.render();
       else this.renderer.render(this.scene, this.camera);
@@ -1192,5 +1399,6 @@ export class DungeonRenderer {
         }
       }
     }
+    this.camera.position.copy(home);
   }
 }

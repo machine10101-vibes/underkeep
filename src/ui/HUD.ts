@@ -1,6 +1,6 @@
 import { SpellId, ToolMode } from '../game/types';
 
-const ROOM_TOOLS: ToolMode[] = ['treasury', 'lair', 'hatchery', 'training', 'library', 'portal', 'guard', 'workshop', 'prison', 'torture', 'graveyard', 'temple', 'combatPit', 'door', 'sentry', 'rally', 'bridgeWood', 'bridgeStone'];
+const ROOM_TOOLS: ToolMode[] = ['treasury', 'lair', 'hatchery', 'training', 'library', 'guard', 'workshop', 'prison', 'torture', 'graveyard', 'temple', 'combatPit', 'casino', 'door', 'sentry', 'spike', 'rally', 'bridgeWood', 'bridgeStone', 'sell'];
 
 export class HUD {
   private goldEl: HTMLElement;
@@ -38,6 +38,12 @@ export class HUD {
   private rosterSheet: HTMLElement | null;
   private rosterList: HTMLElement | null;
   private btnRoster: HTMLElement | null;
+  private goldCapEl: HTMLElement | null;
+  private heartEl: HTMLElement | null;
+  private heartBar: HTMLElement | null;
+  private paydayEl: HTMLElement | null;
+  private inspHungerRow: HTMLElement | null;
+  private inspTiredRow: HTMLElement | null;
 
   onToolChange: ((tool: ToolMode) => void) | null = null;
   onSpell: ((spell: SpellId) => void) | null = null;
@@ -45,18 +51,10 @@ export class HUD {
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
-  onPause: (() => void) | null = null;
-  onSpeed: (() => void) | null = null;
-  private heartBar: HTMLElement | null = null;
-  private heartStat: HTMLElement | null = null;
-  private waveEl: HTMLElement | null = null;
-  private waveStat: HTMLElement | null = null;
-  private goldCapEl: HTMLElement | null = null;
-  private pauseBtn: HTMLElement | null = null;
-  private speedBtn: HTMLElement | null = null;
-  private lastHeart = -1;
-  private lastWave = '';
-  private lastCap = -1;
+  onToggleMute: (() => void) | null = null;
+  onSpeed: ((speed: 0 | 1 | 2 | 3) => void) | null = null;
+  onMinimap: ((tileX: number, tileY: number) => void) | null = null;
+  private mapLayout: { gw: number; gh: number; cell: number; ox: number; oy: number } | null = null;
 
   constructor() {
     this.goldEl = document.getElementById('gold-value')!;
@@ -88,20 +86,17 @@ export class HUD {
     this.minimapCtx = this.minimap?.getContext('2d') ?? null;
     this.objectiveEl = document.getElementById('objective-value');
     this.kitsValueEl = document.getElementById('kits-value');
-    this.heartBar = document.getElementById('heart-bar');
-    this.heartStat = document.getElementById('stat-heart');
-    this.waveEl = document.getElementById('wave-value');
-    this.waveStat = document.getElementById('stat-wave');
-    this.goldCapEl = document.getElementById('gold-cap');
-    this.pauseBtn = document.getElementById('btn-pause');
-    this.speedBtn = document.getElementById('btn-speed');
-    this.pauseBtn?.addEventListener('click', () => this.onPause?.());
-    this.speedBtn?.addEventListener('click', () => this.onSpeed?.());
     this.createWorkerBtn = document.getElementById('btn-create-worker')
       ?? (document.querySelector('.spell[data-spell="createWorker"]') as HTMLElement | null);
     this.rosterSheet = document.getElementById('roster-sheet');
     this.rosterList = document.getElementById('roster-list');
     this.btnRoster = document.getElementById('btn-roster');
+    this.goldCapEl = document.getElementById('gold-cap');
+    this.heartEl = document.getElementById('heart-value');
+    this.heartBar = document.getElementById('heart-bar');
+    this.paydayEl = document.getElementById('payday-value');
+    this.inspHungerRow = document.getElementById('insp-hunger-row');
+    this.inspTiredRow = document.getElementById('insp-tired-row');
     document.getElementById('insp-close')?.addEventListener('click', () => {
       this.hideInspector();
       this.onInspectorClose?.();
@@ -119,7 +114,19 @@ export class HUD {
       btn.addEventListener('click', () => {
         const spell = (btn as HTMLElement).dataset.spell as SpellId;
         this.onSpell?.(spell);
-        if (spell === 'speed' || spell === 'lightning' || spell === 'possess') this.closeSheet('spells');
+        if (
+          spell === 'speed' ||
+          spell === 'lightning' ||
+          spell === 'possess' ||
+          spell === 'sight' ||
+          spell === 'callToArms' ||
+          spell === 'caveIn' ||
+          spell === 'summon' ||
+          spell === 'reveal' ||
+          spell === 'muster'
+        ) {
+          this.closeSheet('spells');
+        }
       });
     });
     document.getElementById('overlay-btn')!.addEventListener('click', () => {
@@ -149,6 +156,69 @@ export class HUD {
       });
     });
     document.getElementById('mentor-dismiss')?.addEventListener('click', () => this.dismissMentor());
+    document.getElementById('btn-mute')?.addEventListener('click', () => this.onToggleMute?.());
+    document.querySelectorAll('#speed-bar button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const speed = Number((btn as HTMLElement).dataset.speed);
+        if (speed === 0 || speed === 1 || speed === 2 || speed === 3) this.onSpeed?.(speed);
+      });
+    });
+    this.minimap?.addEventListener('click', (e) => {
+      const layout = this.mapLayout;
+      const canvas = this.minimap;
+      if (!layout || !canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = ((e.clientX - rect.left) / rect.width) * canvas.width;
+      const py = ((e.clientY - rect.top) / rect.height) * canvas.height;
+      const x = Math.floor((px - layout.ox) / layout.cell);
+      const y = Math.floor((py - layout.oy) / layout.cell);
+      if (x < 0 || y < 0 || x >= layout.gw || y >= layout.gh) return;
+      this.onMinimap?.(x, y);
+    });
+  }
+
+  setSpeed(speed: 0 | 1 | 2 | 3): void {
+    document.querySelectorAll('#speed-bar button').forEach((btn) => {
+      const n = Number((btn as HTMLElement).dataset.speed);
+      btn.classList.toggle('active', n === speed);
+    });
+    document.body.classList.toggle('paused', speed === 0);
+  }
+
+  setWaveLine(text: string, mode: 'calm' | 'soon' | 'fight' | 'paused'): void {
+    const el = document.getElementById('wave-line');
+    if (!el) return;
+    el.textContent = text;
+    el.dataset.mode = mode;
+  }
+
+  setMuted(muted: boolean): void {
+    const btn = document.getElementById('btn-mute');
+    if (!btn) return;
+    btn.textContent = muted ? '🔇' : '🔊';
+    btn.title = muted ? 'Sound off — click to unmute' : 'Sound on — click to mute';
+    btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  }
+
+  setSpellArmed(spell: SpellId, armed: boolean): void {
+    document.querySelectorAll(`.spell[data-spell="${spell}"]`).forEach((btn) => {
+      btn.classList.toggle('armed', armed);
+    });
+  }
+
+  /** Viewport-space combat / bounty text. Capped so a brawl can't leak DOM nodes. */
+  spawnFloater(x: number, y: number, text: string, color: string): void {
+    const root = document.getElementById('floaters');
+    if (!root) return;
+    while (root.childElementCount > 26) root.firstElementChild?.remove();
+    const el = document.createElement('div');
+    el.className = 'floater';
+    el.textContent = text;
+    el.style.left = `${x + (Math.random() - 0.5) * 14}px`;
+    el.style.top = `${y}px`;
+    el.style.color = color;
+    root.appendChild(el);
+    window.setTimeout(() => el.remove(), 900);
   }
 
   private sheetButtons(which: 'build' | 'spells' | 'roster'): HTMLElement[] {
@@ -233,7 +303,7 @@ export class HUD {
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'roster-hint';
-      empty.textContent = 'No minions yet — dig, claim, and open a Portal.';
+      empty.textContent = 'No minions yet — dig to the Portal and claim it.';
       this.rosterList.appendChild(empty);
       return;
     }
@@ -279,6 +349,34 @@ export class HUD {
     this.manaBar.style.width = `${Number.isFinite(manaPct) ? manaPct : 0}%`;
     this.workersEl.textContent = String(Math.max(0, workers | 0));
     this.creaturesEl.textContent = String(Math.max(0, creatures | 0));
+  }
+
+  updateKeepVitals(opts: {
+    goldCap: number;
+    heartHp: number;
+    heartMax: number;
+    paydayIn: number;
+    paydayDue: number;
+    portalCount: number;
+    portalCap: number;
+  }): void {
+    if (this.goldCapEl) {
+      this.goldCapEl.textContent = `/${Math.floor(opts.goldCap)}`;
+    }
+    if (this.heartEl) {
+      this.heartEl.textContent = `${Math.max(0, Math.ceil(opts.heartHp))}`;
+    }
+    if (this.heartBar) {
+      const pct = opts.heartMax > 0 ? Math.max(0, Math.min(100, (opts.heartHp / opts.heartMax) * 100)) : 0;
+      this.heartBar.style.width = `${pct}%`;
+    }
+    if (this.paydayEl) {
+      const secs = Math.max(0, Math.ceil(opts.paydayIn));
+      this.paydayEl.textContent = opts.paydayDue > 0 ? `${secs}s · ${opts.paydayDue}g` : `${secs}s`;
+    }
+    if (opts.portalCap > 0) {
+      this.creaturesEl.textContent = `${Math.max(0, opts.portalCount | 0)}/${opts.portalCap}`;
+    }
   }
 
   setSpellAffordable(spell: SpellId, ok: boolean): void {
@@ -339,6 +437,7 @@ export class HUD {
     mood: number;
     efficiency: number;
     held?: boolean;
+    worker?: boolean;
   }): void {
     try {
     const clamp01 = (n: number, lo: number, hi: number, fb = lo) => {
@@ -361,8 +460,17 @@ export class HUD {
     this.inspHp.textContent = `${Math.ceil(hp)}/${Math.ceil(maxHp)}`;
     const hpPct = clamp01((hp / maxHp) * 100, 0, 100, 0);
     this.inspHpBar.style.width = `${hpPct}%`;
-    this.inspHunger.textContent = `${Math.floor(hunger)}`;
-    this.inspTired.textContent = `${Math.floor(tired)}`;
+    if (data.worker) {
+      this.inspHunger.textContent = 'None';
+      this.inspTired.textContent = 'None';
+      this.inspHungerRow?.classList.add('insp-na');
+      this.inspTiredRow?.classList.add('insp-na');
+    } else {
+      this.inspHunger.textContent = `${Math.floor(hunger)}`;
+      this.inspTired.textContent = `${Math.floor(tired)}`;
+      this.inspHungerRow?.classList.remove('insp-na');
+      this.inspTiredRow?.classList.remove('insp-na');
+    }
     const moodLabel =
       mood >= 75 ? 'Happy' : mood >= 50 ? 'Content' : mood >= 30 ? 'Grumpy' : mood >= 15 ? 'Angry' : 'Leaving?';
     this.inspMood.textContent = `${Math.floor(mood)} · ${moodLabel}`;
@@ -381,47 +489,12 @@ export class HUD {
   }
 
 
-  setHeart(frac: number): void {
-    const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
-    const pct = Math.round(f * 100);
-    if (pct === this.lastHeart) return;
-    this.lastHeart = pct;
-    if (this.heartBar) this.heartBar.style.width = `${pct}%`;
-    this.heartStat?.classList.toggle('danger', f < 0.4);
-  }
-
-  setWave(text: string, danger: boolean): void {
-    const key = text + (danger ? '!' : '');
-    if (key === this.lastWave) return;
-    this.lastWave = key;
-    if (this.waveEl) this.waveEl.textContent = text;
-    this.waveStat?.classList.toggle('danger', danger);
-  }
-
-  setGoldCap(cap: number): void {
-    if (cap === this.lastCap) return;
-    this.lastCap = cap;
-    if (this.goldCapEl) this.goldCapEl.textContent = `/ ${Math.floor(cap)}`;
-  }
-
-  setTimeState(paused: boolean, speed: number): void {
-    if (this.pauseBtn) {
-      this.pauseBtn.textContent = paused ? '▶' : 'II';
-      this.pauseBtn.classList.toggle('active', paused);
-    }
-    if (this.speedBtn) {
-      this.speedBtn.textContent = `${speed}×`;
-      this.speedBtn.classList.toggle('active', speed > 1);
-    }
-    document.body.classList.toggle('paused', paused);
-  }
-
   setObjective(text: string): void {
     if (this.objectiveEl) this.objectiveEl.textContent = text;
   }
 
-  setKits(doorKits: number, sentryKits: number): void {
-    if (this.kitsValueEl) this.kitsValueEl.textContent = `D${doorKits} · S${sentryKits}`;
+  setKits(doorKits: number, sentryKits: number, spikeKits = 0): void {
+    if (this.kitsValueEl) this.kitsValueEl.textContent = `D${doorKits} · S${sentryKits} · P${spikeKits}`;
   }
 
   setWorkerCost(cost: number): void {
@@ -435,15 +508,20 @@ export class HUD {
     void label;
   }
 
-  /** Draw explored/claimed overview with Heart marker. */
+  /** Draw explored/claimed overview with Heart + buried Portal markers. */
   drawMinimap(opts: {
     width: number;
     height: number;
     heartX: number;
     heartY: number;
+    portalX: number;
+    portalY: number;
+    gateX?: number;
+    gateY?: number;
     kindAt: (x: number, y: number) => number;
     exploredAt: (x: number, y: number) => boolean;
     roomAt: (x: number, y: number) => number;
+    claimedPortalAt?: (x: number, y: number) => boolean;
   }): void {
     const canvas = this.minimap;
     const ctx = this.minimapCtx;
@@ -457,6 +535,7 @@ export class HUD {
     const cell = Math.min(W / gw, H / gh);
     const ox = (W - gw * cell) / 2;
     const oy = (H - gh * cell) / 2;
+    this.mapLayout = { gw, gh, cell, ox, oy };
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
         if (!opts.exploredAt(x, y)) continue;
@@ -474,6 +553,8 @@ export class HUD {
         else if (kind === 7) color = '#e05010';
         else if (kind === 8) color = '#2060a0';
         else if (kind === 9 || kind === 10) color = '#8a7050';
+        else if (kind === 11) color = '#40e0c0'; // Gem
+        else if (kind === 12) color = '#d0dcff'; // Hero Gate
         if (kind === 4 && room === 8) color = '#a07840'; // Workshop
         if (kind === 4 && room === 7) color = '#607080'; // Guard
         if (kind === 4 && room === 9) color = '#506070'; // Prison
@@ -481,8 +562,21 @@ export class HUD {
         if (kind === 4 && room === 11) color = '#406850'; // Graveyard
         if (kind === 4 && room === 12) color = '#c0a040'; // Temple
         if (kind === 4 && room === 13) color = '#a04030'; // Combat Pit
+        if (kind === 4 && room === 14) color = '#c060a0'; // Wagerden
+        if (room === 6) color = kind === 4 ? '#c080ff' : '#4a2080'; // Portal
         ctx.fillStyle = color;
         ctx.fillRect(ox + x * cell, oy + y * cell, Math.max(1, cell), Math.max(1, cell));
+      }
+    }
+    // DK2 map shadow — the buried Portal reads even through fog
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const px = opts.portalX + dx;
+        const py = opts.portalY + dy;
+        if (px < 0 || py < 0 || px >= gw || py >= gh) continue;
+        const claimed = opts.claimedPortalAt?.(px, py);
+        ctx.fillStyle = claimed ? '#c080ff' : '#2a1048';
+        ctx.fillRect(ox + px * cell, oy + py * cell, Math.max(1, cell), Math.max(1, cell));
       }
     }
     // Heart marker (pulsing ring)
@@ -497,6 +591,22 @@ export class HUD {
     ctx.beginPath();
     ctx.arc(hx, hy, Math.max(1.5, cell * 0.45), 0, Math.PI * 2);
     ctx.fill();
+    if (opts.portalX > 0 || opts.portalY > 0) {
+      const px = ox + (opts.portalX + 0.5) * cell;
+      const py = oy + (opts.portalY + 0.5) * cell;
+      ctx.strokeStyle = '#a060ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(2.5, cell * 1.35), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if ((opts.gateX ?? 0) > 0 || (opts.gateY ?? 0) > 0) {
+      const gx = ox + ((opts.gateX ?? 0) + 0.5) * cell;
+      const gy = oy + ((opts.gateY ?? 0) + 0.5) * cell;
+      ctx.strokeStyle = '#d0dcff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(gx - cell * 0.7, gy - cell * 0.7, cell * 1.4, cell * 1.4);
+    }
   }
 
   showOverlay(title: string, msg: string, btn = 'Continue', secondaryBtn?: string): void {
@@ -521,16 +631,43 @@ export class HUD {
 }
 
 export const MENTOR_LINES = {
-  start: "The earth awaits your cruelty, Keeper. Dig. Claim. Thrive.",
+  start: "A Portal sleeps in the rock. Dig to it. Claim it. Then the hungry things will come.",
+  portalCannotBuild: "Portals cannot be built. Dig to the gateway buried in the earth and claim it.",
+  portalCannotSell: "The Portal cannot be sold or destroyed. It is a wound in the world, not a floor tile.",
+  gateCannotSell: "The Hero Gate is not yours to sell. Meet them in front of it.",
+  heroGate: "Heroes pour through the Hero Gate. It is the mouth of every raid.",
+  cleft: "This is the Cleft. The Hero Gate stands east of the Heart. The north is shut.",
+  stair: "This is the Stair. The Hero Gate stands south of the Heart. The north is shut.",
+  waveShape: "They come in %p.",
+  flank: "A flanker peels off the Hero Gate. They are not in the formation.",
+  portalClaimed: "The Portal is yours. Beds and chickens decide who crosses. No Lair, and the veil stays shut.",
+  portalSack: "Back through the veil. Wasteful — but the Portal does not argue.",
+  needLair: "They will not come without a bed. Raise a Lair.",
+  biggerLair: "Your creatures need a bigger Lair. The Portal waits.",
   resume: "Welcome back, Keeper. Your dungeon endures — dig on.",
   newGame: "A fresh Underkeep. The old one is dust.",
   firstGold: "Ah, glittering greed. Stockpile it — Scrabblers don't dig for free forever.",
   firstRoom: "A room! How civilized. Your minions prefer beds to sleeping in the mud.",
+  needGold: "The Treasury is too light. You need %g gold.",
+  cannotDig: "That rock laughs at your marks. Earth, gold, and gem seams only.",
+  cannotClaim: "Only freshly dug dirt can be claimed.",
+  cannotFortify: "Fortify soft earth beside your land — never gold, never rock.",
+  cannotRoom: "Rooms sit on claimed flagstones that are still empty.",
+  marksFirst: "Your marks come first. Scrabblers drop chores and go to the tagged earth.",
+  digTaggedOnly: "Scrabblers chip only what you tag. Mark a path of earth if the block is buried.",
   portal: "The Portal hums. Hungry things beyond the veil hear its song.",
   skitterwing: "A Skitterwing flutters in. Fragile, but it sees what you cannot.",
   rattlekin: "Rattlekin arrive — bony enthusiasm and questionable hygiene.",
   emberling: "An Emberling. Do try not to burn down your own treasury.",
   gravemage: "A Gravemage darkens the Portal. Point them at the Library — research feeds your spells.",
+  forgebrute: "A Forgebrute shoulders into the Workshop. The anvil is theirs — doors, sentries, and, once the Library tempers the ore, spike plates.",
+  ironhide: "An Ironhide fills the Portal. Slow, hungry, and almost impossible to walk past. Heroes will hit the wall first.",
+  forgeWork: "The Forgebrute has the bench. Scrabblers can keep digging.",
+  tempered: "Research rank 2. The Forgebrute can hammer spike plates.",
+  scholarship: "Research rank 3 — Dread Scholarship. Every mana spell costs a fifth less.",
+  researchCapped: "The Library has nothing left to teach. Rank 4 holds.",
+  graveRite: "Research rank 4 — Grave Rite. A Nightleech standing in the Graveyard drinks their wounds shut.",
+  ironhideStomp: "The Ironhide plants a foot. That hero is not going anywhere for a moment.",
   researchHeal: "Library research unlocks Heal! Mend your bruised nightmares.",
   researchDone: "Research rank %r complete. Spells grow sharper in the dark.",
   levelUp: "Training pays off — a minion levels up!",
@@ -559,16 +696,11 @@ export const MENTOR_LINES = {
   moodLow: "A minion's mood is crumbling. Beds, food, and space — or they may leave.",
   sluggishDig: "Sluggish claws… mood is dragging the dig.",
   leaveThreat: "A minion threatens to leave the Underkeep…",
-  doorBuilt: "A wooden door bars the corridor. Your minions slip through; heroes must batter it down.",
-  doorOpen: "Door propped open — anyone may pass, heroes included.",
-  doorClosed: "Door barred. Heroes will have to hack through it.",
-  doorBattered: "Heroes are hacking at a door! It will not hold forever.",
-  doorSmashed: "A door splinters! The heroes are through.",
-  treasuryFull: "The vaults overflow, Keeper. Build more Treasury tiles to hold your gold.",
-  heartAlarm: "The Dungeon Heart is under attack!",
-  lairCap: "No free beds — the Portal sends no one. Enlarge the Lair to house more minions.",
-  champion: "A Champion leads the final assault. Break them, and the realm is yours.",
-  sentryBuilt: "Sentry turret armed. It will shoot any hero it can see.",
+  doorBuilt: "A wooden door bars the corridor. Your own will shoulder it. It shuts behind them.",
+  doorOpen: "Latched open. Heroes will stroll through. Close it if you want the wood to matter.",
+  doorSwing: "A minion shoulders the door. It will shut once the tile is empty.",
+  doorClosed: "Door sealed. Heroes bounce. Creatures can pry it open.",
+  sentryBuilt: "Sentry trap armed. Heroes who tread here learn about arrows.",
   sentryFire: "Twang! The Sentry greets a hero with sharp hospitality.",
   guardBuilt: "Guard Room raised. Fighters will hold the line when idle.",
   rallyPlanted: "Rally flag planted! Call to arms — minions hold this tile.",
@@ -577,7 +709,8 @@ export const MENTOR_LINES = {
   attackMove: "Attack-move! Selected fighters advance and engage.",
   attackHero: "Hunt them down! Fighters surge toward the heroes.",
   fog: "Beyond the torchlight — unexplored dark. Dig and claim to push the fog back.",
-  autoFortify: "Idle Scrabblers reinforce soft earth walls on their own. Rock still laughs at them.",
+  autoFortify: "Mark earth with Fortify if you want the walls reinforced. Scrabblers will not brick them on their own.",
+  autoClaim: "Scrabblers claim freshly dug earth on their own. Gold borders mean the land is yours.",
   lava: "Lava! It cooks the careless. Emberlings laugh; Scrabblers refuse the path — build a bridge.",
   bridgeWood: "Wooden planks over the fire. Crude, fragrant, and gloriously flammable.",
   bridgeStone: "Stone bridge — heavier gold, steadier nerves. The lava still sulks beneath.",
@@ -585,12 +718,14 @@ export const MENTOR_LINES = {
   possessArm: "Choose a vessel. Click any living minion to Possess them.",
   possessEnd: "Back in the Keeper's seat. The vessel blinks, confused but intact.",
   payday: "Payday! %g gold leaves the Treasury — wages keep moods from mutiny.",
-  paydayFail: "Payday failed — the Treasury is empty! Moods crash. Mint gold or expect desertions.",
-  heroesSoon: "Footsteps in the dark… heroes approach. Fortify doors, set traps, rally fighters.",
+  paydayFail: "Payday short %g gold (owed %d). Moods crash. Mint gold or expect desertions.",
+  paydaySulk: "The purse was short. They will not train, pray, or gamble until the next wage.",
+  paydayWalkout: "%n walked out. A second empty purse, and they were done.",
+  heroesSoon: "Footsteps in the dark… heroes approach. Mark walls, set traps, rally fighters.",
   heroesImminent: "Steel at the gate! Heroes arrive any moment.",
   heroEngage: "Heroes clash with your minions — doors and traps earn their keep.",
   heroDown: "A hero falls. The Underkeep drinks deep.",
-  workshopBuilt: "Workshop raised! Scrabblers craft door and Sentry kits — or pay less gold at the bench.",
+  workshopBuilt: "Workshop raised! A Forgebrute will claim the bench. Until then, Scrabblers craft door and Sentry kits — or pay less gold.",
   craftKit: "Workshop finished a %k kit. Place it free from Build.",
   craftBusy: "Scrabblers hammer in the Workshop. Kits will stack for doors and traps.",
   missionBrief: "Mission: Survive %w hero waves — or amass %g gold in the Treasury. Protect the Heart.",
@@ -599,16 +734,24 @@ export const MENTOR_LINES = {
   winGold: "Treasury overflows! Gold wins the day — heroes be damned.",
   workerSpawn: "Scrabbler forged for %g gold. Next costs %n. Point it at dirt!",
   prisonBuilt: "Prison raised! Knocked-out heroes can be dragged in — or drop them yourself.",
-  tortureBuilt: "Torture Chamber humming. Prisoners will convert into loyal Thornwitches.",
-  graveyardBuilt: "Graveyard consecrated. Corpses and starved captives rise as Bonewretches.",
+  tortureBuilt: "Torture Chamber humming. A Thornwitch in the room converts prisoners faster.",
+  graveyardBuilt: "Graveyard consecrated. Starved captives rise as Bonewretches. Six tiles, and hero corpses rise as Nightleeches.",
+  templeBuilt: "Temple raised. Its stones raise your mana ceiling, and prayer wards the Heart.",
+  templeWard: "The Temple drinks the blow. Prayer soaks part of every strike on the Heart.",
+  ransomPaid: "The captive's purse is empty. %g gold, and not a coin more. Torture them if you want a minion.",
+  confess: "The captive breaks. The next raid waits %s seconds longer.",
+  ransomFull: "The Treasury cannot hold the ransom. Spend gold, or the captive keeps it.",
   heroKnocked: "Hero knocked out! Drag them to Prison before they fade.",
   prisonerHeld: "Captive secured in the Prison. Starve them… or convert them.",
   converting: "Conversion underway — the hero's will cracks.",
   converted: "A Thornwitch joins your roster. Loyalty tastes like iron.",
   boneRaised: "A Bonewretch claws up from the Graveyard. Fearless bones.",
+  nightleech: "A Nightleech drinks its way out of a hero's grave. No wage. It wants blood.",
+  witchTorment: "The Thornwitch has the chamber. Conversion will not be gentle.",
+  pitSpar: "Two minions share the pit. The blows come faster.",
+  pitBlood: "Bloodied. The pit's latest lesson rides in their next strikes.",
   starvedBones: "The prisoner starved — bones claim them for the dark.",
   roomSizeBonus: "Room size %n · +%p% efficiency",
-  templeBuilt: "Temple raised. Prayer soothes moods — and may gift a talisman.",
   combatPitBuilt: "Combat Pit ready. Veterans past training level 4 fight for glory here.",
   praying: "A minion kneels in the Temple. Mood climbs with the incense.",
   prayerBuff: "Prayer buff granted — claws steadier, spirits higher.",
@@ -617,4 +760,60 @@ export const MENTOR_LINES = {
   fleeLair: "Wounded minions flee toward the Lair!",
   dragWounded: "Scrabblers drag the wounded home to their beds.",
   allyKnocked: "A minion collapses! Scrabblers can haul them to a Lair bed.",
+  sellRoom: "Sold for %g gold. The flagstones remember nothing.",
+  cannotSell: "Nothing to sell — rooms and doors only, never the Heart.",
+  workerRefund: "The Heart reclaims a Scrabbler. %g gold returns to the vault.",
+  slapWork: "A sting of purpose. The Scrabbler digs harder.",
+  slapWitch: "The Thornwitch smiles. Pain is a language she speaks.",
+  slapAnger: "That minion did not enjoy the Hand. Mood sours.",
+  sightArm: "Sight of Evil armed — click the dark to peel the fog.",
+  sightCast: "The veil lifts. What was hidden now belongs to you.",
+  callToArms: "Call to Arms! Fighters muster to the banner.",
+  gemSeam: "A gem seam! It never runs dry — haul until the vault groans.",
+  treasuryFull: "The vault is full. Build more Treasury, or gold stays in their claws.",
+  trainGold: "Training costs gold. Empty coffers mean idle claws.",
+  portalFull: "The Portal is crowded. Sack a minion, or find another gateway.",
+  casinoBuilt: "Wagerden opens. Idle minions will gamble their moods into shape.",
+  gambling: "Dice clatter in the Wagerden. Fortune is a cheap friend.",
+  wagerDry: "The tables are dry. No stake, no dice. Fill the Treasury.",
+  wagerFull: "The Treasury cannot hold a win. Spend gold, or the Wagerden stays shut.",
+  heartDefend: "Scrabblers defend the Heart! Even workers have teeth when home burns.",
+  caveInArm: "Cave-In armed. Click earth, a gold seam, or a fortified wall. It crushes friend and foe — and buries the seam.",
+  caveIn: "The ceiling answers. Heroes learn what 'unsupported' means.",
+  caveInFriendly: "Cave-In lands — and some of yours were standing under it. Aim better, Keeper.",
+  caveInEmpty: "Stone crashes down on empty floor. Dramatic. Wasteful. Still satisfying.",
+  caveInGold: "The seam collapses! A handful of gold spills free. The rest is buried forever.",
+  spikeBuilt: "Spike plate set. Heroes can cross it — once, painfully, and then again.",
+  spikeFire: "Spikes bite. They'll reset. Heroes rarely do.",
+  summon: "The Ashreaver answers. Horns, hunger, and a fear that slows the righteous.",
+  summonLocked: "The Ashreaver will not come. Research in the Library, or raise a Temple, then call again.",
+  summonWaiting: "The Ashreaver still licks its wounds. Give it a moment.",
+  summonBusy: "One Ashreaver is already loose. That is plenty.",
+  championWave: "Wave 3 — Sir Brightbane leads the charge. He is not here to negotiate.",
+  championDown: "Sir Brightbane falls. The bounty is obscene. Drink it in.",
+  rivalAnger: "Your minions recognize their hero-kin. They are furious — and they hit harder for it.",
+  fearAura: "The Ashreaver's presence drags heroes' feet. Press them.",
+  bounty: "A hero's purse is yours. +%g gold.",
+  revealArm: "Sight armed. Click the dark — fog peels back in a wide ring. Rock does not.",
+  reveal: "The veil thins. Gold and corridors you had not earned yet are suddenly obvious.",
+  revealEmpty: "Nothing new in that ring. The dark there is already yours.",
+  muster: "Muster! Forks drop, beds empty, and your minions surge toward the intruders.",
+  musterNone: "Muster finds no one standing. Build a Portal, or wake the ones you have.",
+  wardShatter: "Brightbane's ward shatters. Now he can bleed.",
+  enrage: "Sir Brightbane enrages! He is faster, crueler, and done with mercy.",
+  paused: "Time holds. Look around, place your marks — the dungeon waits.",
+  speedUp: "The clock leans forward. Diggers, wages, and heroes all hurry.",
+  doorBash: "Heroes are pounding a door. Wood remembers every blow.",
+  doorSplinter: "The door splinters. One more push and the corridor is theirs.",
+  doorBroken: "The door gives way. They are inside.",
+  doorBrace: "Iron bands on the timber. That door will outlast their shoulders.",
+  braceMax: "That door is already bound in iron. Spend the gold elsewhere.",
+  findGold: "A purse in the spoil. Someone died rich and careless.",
+  findMana: "A shard of old mana in the dirt. The dungeon remembers its makers.",
+  findBlade: "An old blade in the rubble. Your fighter takes it — and keeps it.",
+  streak2: "Two heroes down in a breath. The dark is feasting.",
+  streak3: "A slaughter. The Treasury sings.",
+  lootStart: "An archer is in the Treasury. Light fingers. They mean to leave with your gold.",
+  lootEscape: "A hero slips out with the purse. The breach was the exit.",
+  lootRecover: "The purse tears. The gold rolls home.",
 };

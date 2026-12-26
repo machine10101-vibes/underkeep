@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { Grid } from '../game/Grid';
-import { DoorState, RoomType, TILE_SIZE, Tile, TileKind, TrapType } from '../game/types';
+import { DoorState, RoomType, TILE_SIZE, Tile, TileKind, TrapType, isDiggableKind } from '../game/types';
 import {
   PropGeo,
   bridgeGeo,
@@ -16,7 +16,7 @@ import {
   heartPedestalGeo,
   rallyFlagGeo,
   roomPropGeo,
-  sentryBaseGeo,
+  sentryBaseGeo, spikeTrapGeo, heroGateGeo, gemClusterGeo,
   torchSconceGeo,
   TORCH_FLAME_Y,
   TORCH_FLAME_Z,
@@ -134,6 +134,7 @@ const ROOM_FLOOR: Record<number, { s: SurfBucket; c: [number, number, number] }>
   [RoomType.Graveyard]: { s: 'dirt', c: [0.74, 0.95, 0.74] },
   [RoomType.Temple]: { s: 'marble', c: [0.92, 0.94, 1.0] },
   [RoomType.CombatPit]: { s: 'straw', c: [1.15, 0.98, 0.72] },
+  [RoomType.Casino]: { s: 'planks', c: [0.42, 0.72, 0.48] },
 };
 
 const OOB: Info = { h: WALL_H, top: 'fog', side: 'fog', natural: false, wall: true, tr: 1, tg: 1, tb: 1 };
@@ -155,7 +156,10 @@ function liquidUnderBridge(grid: Grid, x: number, y: number): 'lava' | 'water' {
 function infoOf(grid: Grid, x: number, y: number): Info {
   const t = grid.get(x, y);
   if (!t) return OOB;
-  if (!t.explored) return { h: WALL_H, top: 'fog', side: 'fog', natural: false, wall: true, tr: 1, tg: 1, tb: 1 };
+  // The overview shows the earth mass itself; only unexplored open ground stays black.
+  if (!t.explored && !(isDiggableKind(t.kind) || t.kind === TileKind.Rock || t.fortified)) {
+    return { h: WALL_H, top: 'fog', side: 'fog', natural: false, wall: true, tr: 1, tg: 1, tb: 1 };
+  }
   if (t.kind === TileKind.Rock) {
     const h = WALL_H + 0.25 + hash2(x, y, 9) * 0.45;
     return { h, top: 'rock', side: 'rock', natural: true, wall: true, tr: 1, tg: 1, tb: 1 };
@@ -163,12 +167,17 @@ function infoOf(grid: Grid, x: number, y: number): Info {
   if (t.fortified) {
     return { h: WALL_H, top: 'brick', side: 'brick', natural: false, wall: true, tr: 1, tg: 1, tb: 1 };
   }
-  if (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Wall) {
+  if (isDiggableKind(t.kind) || t.kind === TileKind.Wall) {
     const dig = Math.max(0, Math.min(0.95, t.digProgress || 0));
     const h = WALL_H * (1 - dig * 0.62);
-    const s: SurfBucket = t.kind === TileKind.Gold ? 'gold' : 'earth';
+    // gem seams share the ore surface, tinted so they read as a different vein
+    const s: SurfBucket = t.kind === TileKind.Gold || t.kind === TileKind.Gem ? 'gold' : 'earth';
     const v = 0.9 + hash2(x, y, 4) * 0.2;
+    if (t.kind === TileKind.Gem) return { h, top: s, side: s, natural: true, wall: true, tr: v * 0.42, tg: v * 0.85, tb: v * 1.9 };
     return { h, top: s, side: s, natural: true, wall: true, tr: v, tg: v, tb: v };
+  }
+  if (t.kind === TileKind.HeroGate) {
+    return { h: 0, top: 'marble', side: 'dirt', natural: false, wall: false, tr: 0.55, tg: 0.62, tb: 0.85 };
   }
   if (t.kind === TileKind.Lava) {
     return { h: LIQUID_Y, top: 'lava', side: 'dirt', natural: false, wall: false, tr: 1, tg: 1, tb: 1 };
@@ -210,9 +219,9 @@ export function tileSignature(t: Tile): number {
     ((t.explored ? 1 : 0) << 9) |
     (t.door << 10) |
     (t.trap << 12) |
-    ((t.rally ? 1 : 0) << 13) |
-    ((t.torch ? 1 : 0) << 14) |
-    (dig << 15)
+    ((t.rally ? 1 : 0) << 14) |
+    ((t.torch ? 1 : 0) << 15) |
+    (dig << 16)
   );
 }
 
@@ -595,7 +604,7 @@ export class TerrainMesher {
           );
         }
 
-        if (t.kind === TileKind.Gold && !t.fortified) features.gold.push({ wx: w.x, wz: w.z, h: inf.h });
+        if ((t.kind === TileKind.Gold || t.kind === TileKind.Gem) && !t.fortified) features.gold.push({ wx: w.x, wz: w.z, h: inf.h });
         if (t.kind === TileKind.Lava) features.lava.push({ wx: w.x, wz: w.z });
         if (t.kind === TileKind.BridgeWood || t.kind === TileKind.BridgeStone) {
           // run the deck along the crossing direction
@@ -605,6 +614,8 @@ export class TerrainMesher {
           const alongZ = ns || ss || nB;
           this.appendProp(bridgeGeo(t.kind === TileKind.BridgeStone), w.x, 0, w.z, alongZ ? 0 : Math.PI / 2);
         }
+        if (t.kind === TileKind.Gem && !t.fortified) this.appendProp(gemClusterGeo(tx, ty), w.x, inf.h, w.z);
+        if (t.kind === TileKind.HeroGate && t.explored) this.appendProp(heroGateGeo(), w.x, 0, w.z);
         if (t.kind === TileKind.Heart) {
           this.appendProp(heartPedestalGeo(), w.x, 0, w.z);
           features.heart = { wx: w.x, wz: w.z };
@@ -629,6 +640,9 @@ export class TerrainMesher {
         if (t.trap === TrapType.Sentry && !inf.wall) {
           this.appendProp(sentryBaseGeo(), w.x, 0, w.z);
           features.sentries.push({ tx, ty, wx: w.x, wz: w.z });
+        }
+        if (t.trap === TrapType.Spike && !inf.wall) {
+          this.appendProp(spikeTrapGeo(), w.x, 0, w.z);
         }
         if (t.rally && !inf.wall) {
           this.appendProp(rallyFlagGeo(), w.x, 0, w.z);

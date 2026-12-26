@@ -1,4 +1,4 @@
-import { CreatureKind, DOOR_MAX_HP, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2 } from './types';
+import { CreatureKind, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2 } from './types';
 
 export const SAVE_KEY = 'underkeep-save-v1';
 
@@ -15,6 +15,8 @@ const VALID_TILE_KINDS = new Set<number>([
   TileKind.Water,
   TileKind.BridgeWood,
   TileKind.BridgeStone,
+  TileKind.Gem,
+  TileKind.HeroGate,
 ]);
 
 export interface SavedCreature {
@@ -31,12 +33,25 @@ export interface SavedCreature {
   sleepNeed: number;
   trainNeed: number;
   isHero: boolean;
+  job?: string;
+  jobTarget?: { x: number; y: number } | null;
+  bedKey?: string | null;
   mood?: number;
   knockedOut?: boolean;
   isPrisoner?: boolean;
   convertProgress?: number;
-  hasTalisman?: boolean;
+  /** Gold already paid from a Prison cell. */
+  ransomPaid?: number;
+  /** Captive already confessed and delayed a raid. */
+  confessed?: boolean;
+  /** Seconds left on a short-payday sulk. */
+  sulkFor?: number;
+  /** Pass 8 — champion hero (Sir Brightbane) and scaled damage. */
+  isChampion?: boolean;
   damage?: number;
+  /** Pass 9 — Brightbane ward remaining, and whether he has enraged. */
+  ward?: number;
+  enraged?: boolean;
 }
 
 export interface SaveData {
@@ -57,12 +72,18 @@ export interface SaveData {
     trap?: TrapType;
     rally?: boolean;
     explored?: boolean;
-    doorHp?: number;
   }>;
   gold: number;
   mana: number;
   creatures: SavedCreature[];
-  attracted: { skitterwing: boolean; rattlekin: boolean; emberling: boolean; gravemage?: boolean };
+  attracted: {
+    skitterwing: boolean;
+    rattlekin: boolean;
+    emberling: boolean;
+    gravemage?: boolean;
+    forgebrute?: boolean;
+    ironhide?: boolean;
+  };
   researchProgress?: number;
   researchRank?: number;
   healUnlocked?: boolean;
@@ -81,10 +102,24 @@ export interface SaveData {
   wavesCleared?: number;
   doorKits?: number;
   sentryKits?: number;
+  /** Spike plates stocked by a Forgebrute. */
+  spikeKits?: number;
   goldEver?: number;
   heartHp?: number;
+  /** Pass 10.25 — Graveyard corpses waiting to raise. */
   corpses?: Array<{ x: number; y: number; timer: number; fromHero: boolean }>;
-  nextKitIsDoor?: boolean;
+  /** Pass 8 — Ashreaver summon cooldown remaining (seconds). */
+  ashreaverCd?: number;
+  /** Session tallies so a reload does not zero the end card. */
+  heroesDown?: number;
+  digFinds?: number;
+  doorsBroken?: number;
+  /** Gold heroes carried out of the dungeon. */
+  goldStolen?: number;
+  /** Basin (north gate), the Cleft (east), or the Stair (south). Old saves are the Basin. */
+  layout?: 'basin' | 'cleft' | 'stair';
+  /** Seconds of raid delay waiting for the clock, if a wave is in the halls. */
+  raidDelay?: number;
 }
 
 function finiteNum(n: unknown): n is number {
@@ -140,16 +175,11 @@ export function validateSaveReason(
   // Playable session must have diggable terrain (unless game already over)
   if (!d.gameOver && diggable < 1) return 'no-diggable';
 
-  let scrabblers = 0;
   for (const c of d.creatures) {
     if (!c || typeof c !== 'object') return 'bad-creature';
     if (!VALID_KINDS.has(c.kind as string)) return 'bad-creature-kind';
     if (!finiteNum(c.x) || !finiteNum(c.y)) return 'bad-creature-pos';
-    if (c.kind === CreatureKind.Scrabbler) scrabblers++;
   }
-
-  // Never enter playing without ≥1 Scrabbler (accept gameOver saves without workers)
-  if (!d.gameOver && scrabblers < 1) return 'no-scrabbler';
 
   if (d.cam) {
     const cam = d.cam;
@@ -234,7 +264,6 @@ export function packTiles(tiles: Tile[]): SaveData['tiles'] {
     trap: t.trap ?? TrapType.None,
     rally: !!t.rally,
     explored: !!t.explored,
-    doorHp: t.doorHp || 0,
   }));
 }
 
@@ -256,6 +285,5 @@ export function unpackTiles(gridTiles: Tile[], packed: SaveData['tiles']): void 
     t.rally = !!p.rally;
     // Missing explored (pre-6.5 saves): leave false; caller reseeds from territory
     t.explored = p.explored === undefined ? false : !!p.explored;
-    t.doorHp = t.door !== DoorState.None ? (p.doorHp && p.doorHp > 0 ? p.doorHp : DOOR_MAX_HP) : 0;
   }
 }

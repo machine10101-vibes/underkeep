@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
-    <meta name="underkeep-build" content="pass7.4" />
+    <meta name="underkeep-build" content="pass38" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -20,19 +20,29 @@
       <canvas id="game-canvas"></canvas>
       <div id="select-marquee" class="hidden" aria-hidden="true"></div>
       <div id="hud">
+        <div id="hud-chrome-top">
         <div id="hud-top">
-          <div class="stat" id="stat-gold"><span class="label">Gold</span><span class="value"><span id="gold-value">0</span><span id="gold-cap" class="cap"></span></span></div>
+          <div class="stat" id="stat-gold"><span class="label">Gold</span><span class="value"><span id="gold-value">0</span><span id="gold-cap" class="cap">/1000</span></span></div>
           <div class="stat" id="stat-mana"><span class="label">Mana</span><span class="value" id="mana-value">0</span><div class="bar"><div id="mana-bar"></div></div></div>
+          <div class="stat" id="stat-heart"><span class="label">Heart</span><span class="value" id="heart-value">500</span><div class="bar"><div id="heart-bar"></div></div></div>
+          <div class="stat" id="stat-payday"><span class="label">Payday</span><span class="value" id="payday-value">48s</span></div>
           <div class="stat" id="stat-workers"><span class="label">Scrabblers</span><span class="value" id="workers-value">0</span></div>
           <div class="stat" id="stat-creatures"><span class="label">Minions</span><span class="value" id="creatures-value">0</span></div>
-          <div class="stat" id="stat-heart" title="Dungeon Heart health — if it falls, you lose"><span class="label">Heart</span><span class="value heart-icon">♥</span><div class="bar"><div id="heart-bar"></div></div></div>
-          <div class="stat" id="stat-wave" title="Time until the next hero wave"><span class="label">Next wave</span><span class="value" id="wave-value">—</span></div>
           <div class="stat" id="stat-objective"><span class="label">Mission</span><span class="value" id="objective-value">—</span></div>
-          <div class="time-controls">
-            <button type="button" id="btn-pause" title="Pause (Z)">II</button>
-            <button type="button" id="btn-speed" title="Game speed (X)">1×</button>
-          </div>
           <button type="button" id="btn-new-game" class="hud-new-game" title="Clear save and start a new dungeon">New Game</button>
+          <button type="button" id="btn-mute" class="hud-mute" title="Sound on — click to mute" aria-pressed="false">🔊</button>
+          <div id="speed-bar" aria-label="Game speed">
+            <button type="button" data-speed="0" title="Pause (\)">⏸</button>
+            <button type="button" data-speed="1" class="active" title="Normal speed (− / =)">1×</button>
+            <button type="button" data-speed="2" title="Double speed">2×</button>
+            <button type="button" data-speed="3" title="Triple speed">3×</button>
+          </div>
+        </div>
+        <div id="mentor">
+          <span id="mentor-text">The earth awaits your cruelty, Keeper.</span>
+          <button type="button" id="mentor-dismiss" aria-label="Dismiss">✕</button>
+        </div>
+        <div id="wave-line" data-mode="calm" aria-live="polite">The dark is quiet… for now.</div>
         </div>
 
         <!-- Compact primary bar (desktop + mobile) — rooms/spells in sheets -->
@@ -41,10 +51,12 @@
           <button class="tool" data-tool="dig" title="Mark Dig (2)">⛏ Dig</button>
           <button class="tool" data-tool="claim" title="Mark Claim (3)">⚑ Claim</button>
           <button class="tool" data-tool="fortify" title="Fortify (4)">🧱 Fortify</button>
+          <button class="tool" data-tool="sell" title="Sell room (X) — recover half the gold">💰 Sell</button>
           <button class="spell" data-spell="createWorker" id="btn-create-worker" title="Create Scrabbler (Q) — cost scales">✨ Worker</button>
           <button type="button" id="btn-build-desktop" class="sheet-toggle" title="Build rooms" aria-expanded="false">🏗 Build</button>
           <button type="button" id="btn-spells-desktop" class="sheet-toggle" title="Spells" aria-expanded="false">🪄 Spells</button>
           <button type="button" id="btn-roster-desktop" class="sheet-toggle" title="Creature roster" aria-expanded="false">📋 Roster</button>
+          <button type="button" id="btn-studio" class="sheet-toggle" title="Model Studio (V) — inspect every 3D mesh">◈ Studio</button>
         </div>
 
         <div id="mobile-bar" class="mobile-only-ui" aria-label="Primary tools">
@@ -52,21 +64,22 @@
           <button class="tool" data-tool="dig" title="Dig">⛏</button>
           <button class="tool" data-tool="claim" title="Claim">⚑</button>
           <button class="tool" data-tool="fortify" title="Fortify">🧱</button>
+          <button class="tool" data-tool="sell" title="Sell">💰</button>
           <button class="spell" data-spell="createWorker" title="Create Worker">✨</button>
           <button type="button" id="btn-build" class="sheet-toggle" title="Build rooms" aria-expanded="false">🏗</button>
           <button type="button" id="btn-spells" class="sheet-toggle" title="Spells" aria-expanded="false">🪄</button>
           <button type="button" id="btn-roster" class="sheet-toggle" title="Roster" aria-expanded="false">📋</button>
+          <button type="button" id="btn-studio-mobile" class="sheet-toggle" title="Model Studio">◈</button>
         </div>
 
         <div id="build-sheet" class="sheet" hidden>
           <div class="sheet-head"><span>Build</span><button type="button" class="sheet-close" data-close="build" aria-label="Close">✕</button></div>
           <div class="sheet-grid">
-            <button class="tool room-tool" data-tool="treasury" title="Treasury (5) — 50 gold. Each tile stores +450 gold">💰 Treasury<span class="cost">50g</span></button>
-            <button class="tool room-tool" data-tool="lair" title="Lair (6) — 100 gold. One bed per tile; beds cap your minions">🛏 Lair<span class="cost">100g</span></button>
+            <button class="tool room-tool" data-tool="treasury" title="Treasury — 50 gold">💰 Treasury<span class="cost">50g</span></button>
+            <button class="tool room-tool" data-tool="lair" title="Lair — 100 gold">🛏 Lair<span class="cost">100g</span></button>
             <button class="tool room-tool" data-tool="hatchery" title="Hatchery — 150 gold">🍗 Hatchery<span class="cost">150g</span></button>
             <button class="tool room-tool" data-tool="training" title="Training Room — 200 gold (unlocked)">⚔ Training<span class="cost">200g</span></button>
             <button class="tool room-tool" data-tool="library" title="Library — 250 gold">📚 Library<span class="cost">250g</span></button>
-            <button class="tool room-tool" data-tool="portal" title="Portal — 300 gold">🌀 Portal<span class="cost">300g</span></button>
             <button class="tool room-tool" data-tool="guard" title="Guard Room — 175 gold">🛡 Guard<span class="cost">175g</span></button>
             <button class="tool room-tool" data-tool="workshop" title="Workshop — 200 gold (craft door/trap kits)">⚒ Workshop<span class="cost">200g</span></button>
             <button class="tool room-tool" data-tool="prison" title="Prison — 225 gold (hold knocked-out heroes)">⛓ Prison<span class="cost">225g</span></button>
@@ -74,8 +87,11 @@
             <button class="tool room-tool" data-tool="graveyard" title="Graveyard — 250 gold (raise Bonewretches)">🪦 Graveyard<span class="cost">250g</span></button>
             <button class="tool room-tool" data-tool="temple" title="Temple — 300 gold (prayer mood buff / talisman)">🛕 Temple<span class="cost">300g</span></button>
             <button class="tool room-tool" data-tool="combatPit" title="Combat Pit — 350 gold (train past level 4)">⚔ Combat Pit<span class="cost">350g</span></button>
-            <button class="tool room-tool" data-tool="door" title="Wooden Door (O) — 75 gold or a Workshop kit. Minions pass; heroes must break it">🚪 Door<span class="cost">75g</span></button>
-            <button class="tool room-tool" data-tool="sentry" title="Sentry Turret (F) — 150 gold. Shoots heroes in sight">🏹 Sentry<span class="cost">150g</span></button>
+            <button class="tool room-tool" data-tool="casino" title="Wagerden — 225 gold (idle minions gamble)">🎲 Wagerden<span class="cost">225g</span></button>
+            <button class="tool room-tool" data-tool="sell" title="Sell a room — recover half the gold">💰 Sell<span class="cost">50%</span></button>
+            <button class="tool room-tool" data-tool="door" title="Wooden Door — 75 gold (or Workshop kit)">🚪 Door<span class="cost">75g</span></button>
+            <button class="tool room-tool" data-tool="sentry" title="Sentry Trap — 150 gold">🏹 Sentry<span class="cost">150g</span></button>
+            <button class="tool room-tool" data-tool="spike" title="Spike Trap — 90 gold (reusable, I)">⚔ Spikes<span class="cost">90g</span></button>
             <button class="tool room-tool" data-tool="rally" title="Rally Flag — 40 gold (call to arms)">🚩 Rally<span class="cost">40g</span></button>
             <button class="tool room-tool" data-tool="bridgeWood" title="Wooden Bridge — 60 gold (over lava/water)">🌉 Wood Bridge<span class="cost">60g</span></button>
             <button class="tool room-tool" data-tool="bridgeStone" title="Stone Bridge — 120 gold (over lava/water)">🪨 Stone Bridge<span class="cost">120g</span></button>
@@ -89,6 +105,10 @@
             <button class="spell" data-spell="lightning" title="Lightning">⚡ Lightning</button>
             <button class="spell" data-spell="heal" title="Heal (research unlock)">💚 Heal</button>
             <button class="spell" data-spell="possess" title="Possess (P) — ride a minion">👁 Possess</button>
+            <button class="spell" data-spell="sight" title="Sight of Evil (I) — reveal fog">👁‍🗨 Sight</button>
+            <button class="spell" data-spell="callToArms" title="Call to Arms (Z) — muster fighters">📯 Call</button>
+            <button class="spell" data-spell="caveIn" title="Cave-In (G) — click earth, gold, or a fortified wall">💥 Cave-In</button>
+            <button class="spell" data-spell="summon" title="Call Ashreaver (Shift+Z) — Library research or a Temple">☠ Ashreaver</button>
           </div>
         </div>
 
@@ -99,12 +119,8 @@
         </div>
 
         <canvas id="minimap" width="148" height="148" title="Minimap — explored / claimed / Heart" aria-label="Dungeon minimap"></canvas>
-        <div id="kits-hud" aria-live="polite"><span id="kits-label">Kits</span> <span id="kits-value">D0 · S0</span></div>
+        <div id="kits-hud" aria-live="polite"><span id="kits-label">Kits</span> <span id="kits-value">D0 · S0 · P0</span></div>
         <div id="pan-zone" title="Drag to pan camera" aria-label="Pan camera">✥</div>
-        <div id="mentor">
-          <span id="mentor-text">The earth awaits your cruelty, Keeper.</span>
-          <button type="button" id="mentor-dismiss" aria-label="Dismiss">✕</button>
-        </div>
         <div id="inspector" class="hidden" aria-live="polite">
           <div class="insp-head">
             <span id="insp-name">Creature</span>
@@ -113,15 +129,37 @@
           <div class="insp-row"><span>Job</span><span id="insp-job">—</span></div>
           <div class="insp-row"><span>HP</span><span id="insp-hp">—</span></div>
           <div class="insp-bar"><div id="insp-hp-bar"></div></div>
-          <div class="insp-row"><span>Hunger</span><span id="insp-hunger">—</span></div>
-          <div class="insp-row"><span>Tired</span><span id="insp-tired">—</span></div>
+          <div class="insp-row" id="insp-hunger-row"><span>Hunger</span><span id="insp-hunger">—</span></div>
+          <div class="insp-row" id="insp-tired-row"><span>Tired</span><span id="insp-tired">—</span></div>
           <div class="insp-row"><span>Mood</span><span id="insp-mood">—</span></div>
           <div class="insp-bar mood"><div id="insp-mood-bar"></div></div>
           <div class="insp-row"><span>Efficiency</span><span id="insp-efficiency">—</span></div>
           <div class="insp-hint">Hand: click pick · shift-click multi · drag-box · click ground attack-move · right-click slap</div>
         </div>
         <div id="tooltip"></div>
+        <div id="floaters" aria-hidden="true"></div>
         <div id="touch-hint" class="mobile-only">Tap · Long-press slap · Drag pan · Pinch zoom</div>
+      </div>
+      <div id="studio" hidden>
+        <div id="studio-top">
+          <div class="studio-brand">
+            <span class="studio-kicker">Inspect</span>
+            <span id="studio-model-name">Scrabbler</span>
+          </div>
+          <span id="studio-hint">Drag to orbit · Scroll to zoom · Shift-drag to pan · Esc to close</span>
+          <button type="button" id="studio-close" aria-label="Close studio">✕</button>
+        </div>
+        <aside id="studio-side">
+          <div class="panel-head">Models</div>
+          <div id="studio-list"></div>
+        </aside>
+        <div id="studio-bottom">
+          <div id="studio-poses"></div>
+          <div id="studio-tools">
+            <button type="button" id="studio-spin">Spin</button>
+            <button type="button" id="studio-reset">Reset</button>
+          </div>
+        </div>
       </div>
       <div id="overlay" class="hidden">
         <div id="overlay-panel">

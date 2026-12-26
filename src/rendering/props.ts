@@ -2409,7 +2409,58 @@ const ROOM_FNS: Partial<Record<RoomType, RoomFn>> = {
   [RoomType.Graveyard]: graveyard,
   [RoomType.Temple]: temple,
   [RoomType.CombatPit]: combatPit,
+  [RoomType.Casino]: casino,
 };
+
+/** Wagerden: felt tables, stools, cards, dice and stacked stakes. */
+function casino(p: PB, v: number, mask: number): void {
+  const felt = [0x1f6a3a, 0x6a1f34, 0x1f4a6a, 0x1f6a3a][v & 3];
+  const stool = (x: number, z: number) => {
+    p.cyl(0.14, 0.14, 0.07, x, 0.3, z, C.woodR, { seg: 10 });
+    p.cyl(0.07, 0.1, 0.28, x, 0.14, z, C.woodD, { seg: 7 });
+  };
+  const chips = (x: number, y: number, z: number, n: number, col: number) => {
+    for (let i = 0; i < n; i++) p.cyl(0.045, 0.045, 0.018, x + p.r(-0.004, 0.004), y + i * 0.02, z + p.r(-0.004, 0.004), col, { seg: 9 });
+  };
+  if (v % 2 === 0) {
+    // round card table
+    p.cyl(0.52, 0.52, 0.07, 0, 0.56, 0, C.woodD, { seg: 18 });
+    p.cyl(0.45, 0.45, 0.012, 0, 0.6, 0, felt, { seg: 18 });
+    p.torus(0.49, 0.03, 0, 0.6, 0, C.woodL, { rx: PI / 2, seg: 22, tseg: 5 });
+    p.cyl(0.09, 0.14, 0.5, 0, 0.27, 0, C.woodD, { seg: 8 });
+    p.cyl(0.3, 0.34, 0.06, 0, 0.03, 0, C.woodD, { seg: 10 });
+    for (let i = 0; i < 5; i++) p.box(0.09, 0.006, 0.13, p.r(-0.26, 0.26), 0.612 + i * 0.002, p.r(-0.26, 0.26), 0xe8e0c8, { ry: p.r(PI), bev: 0 });
+    chips(0.22, 0.615, 0.18, 4, 0xd8a830);
+    chips(-0.24, 0.615, -0.14, 3, 0xa02830);
+    chips(-0.12, 0.615, 0.26, 2, 0x2850a0);
+    stool(0.74, 0.1);
+    stool(-0.72, -0.18);
+    stool(0.08, -0.76);
+  } else {
+    // dice table with a raised lip
+    p.box(1.15, 0.08, 0.72, 0, 0.55, 0, C.woodD, { bev: 0.02 });
+    p.box(1.02, 0.012, 0.6, 0, 0.596, 0, felt, { bev: 0 });
+    for (const sz of [-1, 1]) p.box(1.15, 0.09, 0.05, 0, 0.62, sz * 0.335, C.woodL, { bev: 0.012 });
+    for (const sx of [-1, 1]) p.box(0.05, 0.09, 0.72, sx * 0.55, 0.62, 0, C.woodL, { bev: 0.012 });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.box(0.09, 0.52, 0.09, sx * 0.48, 0.26, sz * 0.27, C.woodD, { bev: 0.015 });
+    for (let i = 0; i < 2; i++) p.box(0.08, 0.08, 0.08, -0.14 + i * 0.2, 0.645, p.r(-0.1, 0.1), 0xf0e8d0, { ry: p.r(PI), bev: 0.012 });
+    chips(0.34, 0.61, -0.12, 5, 0xd8a830);
+    chips(0.36, 0.61, 0.08, 3, 0xa02830);
+    stool(0.1, 0.72);
+  }
+  // open edges get a low velvet rope
+  const sides: Array<[number, number, number]> = [[1, 0, -0.93], [2, 0.93, 0], [4, 0, 0.93], [8, -0.93, 0]];
+  for (const [bit, x, z] of sides) {
+    if (mask & bit || p.r() > 0.45) continue;
+    const ax = z !== 0 ? 1 : 0;
+    const az = x !== 0 ? 1 : 0;
+    for (const s of [-0.5, 0.5]) {
+      p.cyl(0.028, 0.04, 0.5, x + ax * s, 0.25, z + az * s, 0xb08838, { b: METAL, seg: 8 });
+      p.sph(0.05, x + ax * s, 0.53, z + az * s, 0xb08838, { b: METAL, seg: 8, tseg: 5 });
+    }
+    p.tube([[x - ax * 0.5, 0.48, z - az * 0.5], [x, 0.36, z], [x + ax * 0.5, 0.48, z + az * 0.5]], 0.026, 0x8a1428, { seg: 10 });
+  }
+}
 
 const INTERIOR_VARIANTS = 4;
 const PERIMETER_VARIANTS = 4;
@@ -2778,6 +2829,66 @@ export function heartPedestalGeo(): PropGeo {
       const a = ((i + 0.5) / N) * TAU + 0.3;
       p.cyl(0, 0.06, 0.3, Math.cos(a) * 0.56, 0.53, Math.sin(a) * 0.56, obs, { seg: 5, ry: -a, rz: 0.35 });
       p.sph(0.03, Math.cos(a) * 0.72, 0.3, Math.sin(a) * 0.72, RED, { b: GLOW, g: 2.0, seg: 4, tseg: 2, sy: 1.6 });
+    }
+  });
+}
+
+/** Reusable floor spikes: slotted iron plate with a ring of blades. */
+export function spikeTrapGeo(): PropGeo {
+  return once('spikeTrap', 106, (p) => {
+    p.lathe([0.66, 0, 0.66, 0.035, 0.58, 0.07, 0, 0.07], 0, 0, 0, C.ironD, { b: METAL, seg: 8, a0: PI / 8 });
+    p.torus(0.52, 0.022, 0, 0.072, 0, C.iron, { b: METAL, rx: PI / 2, seg: 24, tseg: 4 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + PI / 8;
+      p.sph(0.028, Math.cos(a) * 0.59, 0.07, Math.sin(a) * 0.59, C.steel, { b: METAL, seg: 6, tseg: 3 });
+    }
+    const spike = (x: number, z: number, h: number) => {
+      p.cyl(0.062, 0.07, 0.03, x, 0.085, z, 0x14100e, { seg: 8 });
+      p.cyl(0.001, 0.048, h, x, 0.08 + h / 2, z, C.steel, { b: METAL, seg: 5 });
+    };
+    spike(0, 0, 0.46);
+    for (let i = 0; i < 5; i++) spike(Math.cos((i / 5) * TAU) * 0.22, Math.sin((i / 5) * TAU) * 0.22, p.r(0.32, 0.4));
+    for (let i = 0; i < 9; i++) spike(Math.cos((i / 9) * TAU + 0.3) * 0.4, Math.sin((i / 9) * TAU + 0.3) * 0.4, p.r(0.24, 0.32));
+  });
+}
+
+/** The arch heroes march through: fluted pillars, voussoir arch and a cold veil. */
+export function heroGateGeo(): PropGeo {
+  return once('heroGate', 107, (p) => {
+    p.aoOn = false;
+    p.lathe([0.95, 0, 0.95, 0.05, 0.86, 0.09, 0, 0.09], 0, 0, 0, C.stoneD, { seg: 8, a0: PI / 8 });
+    for (const sx of [-1, 1]) {
+      p.box(0.4, 0.22, 0.46, sx * 0.72, 0.2, 0, C.stoneD, { bev: 0.04 });
+      p.cyl(0.14, 0.16, 1.35, sx * 0.72, 0.98, 0, C.stoneL, { seg: 10 });
+      for (const y of [0.42, 1.0, 1.56]) p.torus(0.165, 0.028, sx * 0.72, y, 0, 0xb08838, { b: METAL, rx: PI / 2, seg: 14, tseg: 4 });
+      p.box(0.36, 0.14, 0.42, sx * 0.72, 1.73, 0, C.stone, { bev: 0.03 });
+      p.sph(0.09, sx * 0.72, 1.92, 0, 0xcfe0ff, { b: GLOW, seg: 10, tseg: 7 });
+    }
+    for (let i = 0; i <= 8; i++) {
+      const a = (i / 8) * PI;
+      p.box(0.27, 0.22, i === 4 ? 0.46 : 0.36, Math.cos(a) * 0.72, 1.8 + Math.sin(a) * 0.55, 0, i % 2 ? C.stone : C.stoneL, { rz: a - PI / 2, bev: 0.035 });
+    }
+    p.sph(0.1, 0, 2.42, 0.2, 0xffd870, { b: GLOW, seg: 10, tseg: 7 });
+    // shimmering motes standing in for the portal veil
+    for (let i = 0; i < 46; i++) {
+      p.sph(p.r(0.014, 0.034), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
+    }
+  });
+}
+
+/** Faceted crystals breaking out of a gem seam. */
+export function gemClusterGeo(tileX: number, tileY: number): PropGeo {
+  const v = hash2(tileX, tileY) % 4;
+  return once('gemCluster' + v, 108 + v, (p) => {
+    p.aoOn = false;
+    for (let i = 0; i < 9; i++) {
+      const h = p.r(0.18, 0.55);
+      const x = p.r(-0.7, 0.7);
+      const z = p.r(-0.7, 0.7);
+      const col = p.pick([0x58d8ff, 0x7a8cff, 0x40f0d0] as const);
+      const rz = p.r(-0.45, 0.45);
+      const rx = p.r(-0.45, 0.45);
+      p.cyl(0.001, p.r(0.06, 0.12), h, x, h * 0.42, z, col, { b: GLOW, seg: 5, rz, rx });
     }
   });
 }

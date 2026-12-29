@@ -6,9 +6,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
-    <meta name="underkeep-build" content="pass40" />
-    <script type="module" crossorigin src="/underkeep/assets/index-CdK8vG_I.js"></script>
-    <link rel="stylesheet" crossorigin href="/underkeep/assets/index-DMPkCp_p.css">
+    <meta name="underkeep-build" content="pass44" />
+    <script type="module" crossorigin src="/underkeep/assets/index-DiZTVVmk.js"></script>
+    <link rel="stylesheet" crossorigin href="/underkeep/assets/index-DbHzWkQm.css">
   </head>
   <body class="booting">
     <div id="boot-splash" aria-live="polite">
@@ -44,13 +44,13 @@
                 <div class="meter"><i id="heart-bar"></i></div>
               </div>
             </div>
-            <div class="chip chip-payday" id="stat-payday" data-tip="payday">
+            <button type="button" class="chip chip-btn chip-payday" id="stat-payday" data-tip="payday" aria-pressed="false" title="Reserve wages from training and wagers">
               <span class="chip-ic" data-ic="payday"></span>
               <div class="chip-body">
                 <div class="chip-line"><span class="chip-num" id="payday-value">48s</span><span class="chip-sub" id="payday-due"></span></div>
                 <div class="meter"><i id="payday-bar"></i></div>
               </div>
-            </div>
+            </button>
             <button type="button" class="chip chip-btn" id="stat-workers" data-tip="workers">
               <span class="chip-ic" data-ic="dig"></span>
               <div class="chip-body"><div class="chip-line"><span class="chip-num" id="workers-value">0</span></div><div class="chip-cap">Scrabblers</div></div>
@@ -74,7 +74,7 @@
           </div>
         </header>
 
-        <div id="wave-line" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></div>
+        <button type="button" id="wave-line" title="Scout the Hero Gate or cycle through active raiders" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></button>
 
         <div id="mentor" role="status">
           <span class="mentor-mark">❝</span>
@@ -161,11 +161,11 @@
             <span class="studio-kicker">Inspect</span>
             <span id="studio-model-name">Scrabbler</span>
           </div>
-          <span id="studio-hint">Drag to orbit · Scroll to zoom · Shift-drag to pan · Esc to close</span>
+          <span id="studio-hint">Drag to orbit · Scroll to zoom · ← → Browse · Esc to close</span>
           <button type="button" id="studio-close" aria-label="Close studio">✕</button>
         </div>
         <aside id="studio-side">
-          <div class="panel-head">Models</div>
+          <div class="panel-head">The collection</div>
           <div id="studio-list"></div>
         </aside>
         <div id="studio-bottom">
@@ -178,6 +178,7 @@
       </div>
       <div id="overlay" class="hidden">
         <div id="overlay-panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+          <div class="chapter">Keeper’s briefing</div>
           <div class="overlay-sigil" aria-hidden="true"></div>
           <h1 id="overlay-title">Underkeep</h1>
           <p id="overlay-msg"></p>
@@ -193,6 +194,7 @@
           <h2>Paused</h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
+            <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>
             <button type="button" id="menu-help">Controls</button>
             <button type="button" id="menu-fullscreen">Fullscreen</button>
             <div class="menu-row"><span>Graphics</span>

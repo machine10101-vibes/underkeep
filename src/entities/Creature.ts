@@ -42,6 +42,10 @@ export class Creature {
   /** Seconds spent waiting on a creature in the next tile. */
   stall = 0;
   workTimer = 0;
+  /** Paid training seconds carry over between visits and interruptions. */
+  trainingProgress = 0;
+  /** A Keeper drop requests one level, even if natural training need runs out. */
+  orderedTraining = false;
   stunTimer = 0;
   speedBuff = 0;
   hunger = 0;
@@ -53,7 +57,7 @@ export class Creature {
   sulkFor = 0;
   /** Seconds left on the Combat Pit bloodied bonus. */
   bloodedFor = 0;
-  /** Seconds a Thornwitch has worked this captive. Not saved. */
+  /** Seconds a Thornwitch has worked this captive. */
   confessAcc = 0;
   /** This captive already delayed a raid. */
   confessed = false;
@@ -72,7 +76,7 @@ export class Creature {
   convertProgress = 0;
   /** Gold already squeezed from this captive in the Prison. */
   ransomPaid = 0;
-  /** Seconds toward the next ransom coin. Not saved. */
+  /** Seconds toward the next ransom coin. */
   ransomAcc = 0;
   /** Show the carry bag while a Prison purse still has coins. */
   purseVisible = false;
@@ -582,6 +586,8 @@ export class Creature {
     }
     // A fresh path starts on the tile we already occupy. Skip those nodes in
     // this same step so a job that rebuilds the path cannot pin us in place.
+    const slow = this.slowTimer > 0 ? 0.55 : 1;
+    let remaining = this.speed * (this.speedBuff > 0 ? 1.8 : 1) * slow * TILE_SIZE * dt;
     let guard = 0;
     while (this.pathIndex < this.path.length && guard++ < 6) {
       const target = this.path[this.pathIndex]!;
@@ -589,15 +595,15 @@ export class Creature {
       const dx = w.x - this.wx;
       const dz = w.z - this.wz;
       const dist = Math.hypot(dx, dz);
-      if (dist >= 0.1) {
-        const slow = this.slowTimer > 0 ? 0.55 : 1;
-        const spd = this.speed * (this.speedBuff > 0 ? 1.8 : 1) * slow * TILE_SIZE;
-        const step = Math.min(dist, spd * dt);
-        this.wx += (dx / dist) * step;
-        this.wz += (dz / dist) * step;
-        this.moving = true;
+      if (dist > 0) {
         this.faceToward(w.x, w.z);
-        break;
+        if (dist > remaining) {
+          this.wx += (dx / dist) * remaining;
+          this.wz += (dz / dist) * remaining;
+          this.moving = true;
+          break;
+        }
+        remaining -= dist;
       }
       this.wx = w.x;
       this.wz = w.z;

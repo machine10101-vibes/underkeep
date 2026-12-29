@@ -201,6 +201,7 @@ export class HUD {
   onToolChange: ((tool: ToolMode) => void) | null = null;
   onSpell: ((spell: SpellId) => void) | null = null;
   onOverlayContinue: (() => void) | null = null;
+  onSave: (() => boolean) | null = null;
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
@@ -515,6 +516,10 @@ export class HUD {
     byId('btn-menu')?.addEventListener('click', () => this.toggleMenu());
     byId('btn-help')?.addEventListener('click', () => this.toggleHelp());
     byId('btn-log')?.addEventListener('click', () => this.toggleLog());
+    const save = byId('menu-save');
+    save?.addEventListener('click', () => {
+      save.textContent = this.onSave?.() ? 'Saved on this device' : 'Save failed · Retry';
+    });
     byId('menu-resume')?.addEventListener('click', () => this.closeModal());
     byId('menu-help')?.addEventListener('click', () => this.setModal('help'));
     byId('help-close')?.addEventListener('click', () => this.closeModal());
@@ -849,6 +854,8 @@ export class HUD {
   }
 
   toggleMenu(): void {
+    const save = byId('menu-save');
+    if (save) save.textContent = 'Save dungeon';
     this.setModal(this.openModal === 'menu' ? null : 'menu');
   }
 

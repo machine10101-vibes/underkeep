@@ -27,11 +27,10 @@ let game: Game | null = null;
 try {
   game = new Game(canvas);
 } catch (err) {
-  console.error('[underkeep] fatal boot error — clearing save', err);
-  clearSave();
+  console.error('[underkeep] fatal boot error', err);
   document.body.classList.remove('booting');
   showBootRecovery(
-    'Something went wrong loading your dungeon. Your save was cleared. Tap New Game to begin again.'
+    'Something went wrong loading your dungeon. Reload to retry. New Game will erase the saved dungeon.'
   );
 }
 

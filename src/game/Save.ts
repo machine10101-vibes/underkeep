@@ -34,6 +34,21 @@ export interface SavedCreature {
   hunger: number;
   sleepNeed: number;
   trainNeed: number;
+  trainingProgress?: number;
+  orderedTraining?: boolean;
+  workTimer?: number;
+  attackCooldown?: number;
+  prayerBuff?: number;
+  bloodedFor?: number;
+  speedBuff?: number;
+  slapWorkBuff?: number;
+  slowTimer?: number;
+  stunTimer?: number;
+  fleeTimer?: number;
+  ransomAcc?: number;
+  confessAcc?: number;
+  hasTalisman?: boolean;
+  bountyPaid?: boolean;
   isHero: boolean;
   job?: string;
   jobTarget?: { x: number; y: number } | null;
@@ -77,6 +92,9 @@ export interface SaveData {
   }>;
   gold: number;
   mana: number;
+  hatcheryFood?: number;
+  foodRegenAcc?: number;
+  defenses?: Array<Vec2 & { hp?: number; closeIn?: number; spikeIn?: number }>;
   creatures: SavedCreature[];
   attracted: {
     skitterwing: boolean;
@@ -167,7 +185,7 @@ export function validateSaveReason(
     if (!t || typeof t !== 'object') return 'bad-tile';
     if (!VALID_TILE_KINDS.has(t.kind as number)) return 'bad-tile-kind';
     if (t.kind === TileKind.Heart) hearts++;
-    if (t.kind === TileKind.Earth || t.kind === TileKind.Gold) diggable++;
+    if (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Gem) diggable++;
   }
   if (hearts < 1) return 'no-heart-tile';
 
@@ -180,7 +198,8 @@ export function validateSaveReason(
   for (const c of d.creatures) {
     if (!c || typeof c !== 'object') return 'bad-creature';
     if (!VALID_KINDS.has(c.kind as string)) return 'bad-creature-kind';
-    if (!finiteNum(c.x) || !finiteNum(c.y)) return 'bad-creature-pos';
+    if (!finiteNum(c.x) || !finiteNum(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
+    if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.maxHp <= 0) return 'bad-creature-hp';
   }
 
   if (d.cam) {
@@ -199,56 +218,62 @@ export function validateSaveReason(
   return null;
 }
 
+const BACKUP_KEY = SAVE_KEY + '-previous';
+// Only rotate a snapshot we successfully read or wrote. A corrupt primary
+// must never overwrite the last usable checkpoint during recovery.
+let lastGood: string | null = null;
+
 export function hasSave(): boolean {
   try {
-    return !!localStorage.getItem(SAVE_KEY);
+    return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(BACKUP_KEY));
   } catch {
     return false;
   }
 }
 
 export function loadSave(expectW?: number, expectH?: number): SaveData | null {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const data = JSON.parse(raw) as unknown;
-    if (expectW != null && expectH != null) {
-      const reason = validateSaveReason(data, expectW, expectH);
-      if (reason) {
-        console.warn('[underkeep] rejecting save:', reason);
-        try {
-          localStorage.removeItem(SAVE_KEY);
-        } catch {
-          /* ignore */
-        }
-        return null;
-      }
-      return data as SaveData;
+  lastGood = null;
+  for (const key of [SAVE_KEY, BACKUP_KEY]) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const data = JSON.parse(raw) as SaveData;
+      if (!validateSave(data, expectW ?? data?.width, expectH ?? data?.height)) continue;
+      lastGood = raw;
+      return data;
+    } catch (e) {
+      console.warn('[underkeep] could not read checkpoint', e);
     }
-    // Loose pre-check when size unknown
-    if (!data || typeof data !== 'object') return null;
-    const d = data as Partial<SaveData>;
-    if (d.v !== 1 || !Array.isArray(d.tiles) || !d.width || !d.height) return null;
-    return d as SaveData;
-  } catch (e) {
-    console.warn('[underkeep] save parse failed', e);
-    return null;
   }
+  return null;
 }
 
-export function writeSave(data: SaveData): void {
+export function writeSave(data: SaveData): boolean {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    if (!validateSave(data, data.width, data.height)) return false;
+    const raw = JSON.stringify(data);
+    localStorage.setItem(SAVE_KEY, raw);
+    if (lastGood && lastGood !== raw) {
+      try {
+        localStorage.setItem(BACKUP_KEY, lastGood);
+      } catch {
+        // The current checkpoint succeeded even if only one slot fits.
+      }
+    }
+    lastGood = raw;
+    return true;
   } catch {
-    // quota / private mode — ignore
+    return false;
   }
 }
 
 export function clearSave(): void {
+  lastGood = null;
   try {
+    localStorage.removeItem(BACKUP_KEY);
     localStorage.removeItem(SAVE_KEY);
   } catch {
-    /* ignore */
+    /* storage unavailable */
   }
 }
 

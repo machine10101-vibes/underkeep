@@ -585,6 +585,26 @@ export class Grid {
     return best;
   }
 
+  /** Flood outward in walking distance, stopping as soon as the caller finds a seat. */
+  *reachableTiles(sx: number, sy: number, opts: { allowHazard?: boolean; forHero?: boolean }): Generator<Tile> {
+    const start = this.get(Math.round(sx), Math.round(sy));
+    if (!start) return;
+    const seen = new Uint8Array(this.tiles.length);
+    const queue = [start];
+    seen[start.y * this.width + start.x] = 1;
+    for (let i = 0; i < queue.length; i++) {
+      const tile = queue[i];
+      if (this.isWalkable(tile.x, tile.y, opts)) yield tile;
+      for (const next of this.neighbors4(tile.x, tile.y)) {
+        const index = next.y * this.width + next.x;
+        if (seen[index]) continue;
+        seen[index] = 1;
+        if (opts.forHero && this.blocksHero(next.x, next.y)) continue;
+        if (this.isWalkable(next.x, next.y, opts)) queue.push(next);
+      }
+    }
+  }
+
   neighbors4(x: number, y: number): Tile[] {
     const out: Tile[] = [];
     for (const [dx, dy] of [
@@ -656,7 +676,8 @@ export class Grid {
       const y = Math.round(y0 + ((y1 - y0) * i) / steps);
       if ((x === Math.round(x0) && y === Math.round(y0)) || (x === Math.round(x1) && y === Math.round(y1))) continue;
       const t = this.get(x, y);
-      if (t && (t.fortified || t.kind === TileKind.Rock || isDiggableKind(t.kind))) return false;
+      if (t && (t.fortified || t.kind === TileKind.Rock || t.kind === TileKind.Wall ||
+          t.door === DoorState.Closed || isDiggableKind(t.kind))) return false;
     }
     return true;
   }

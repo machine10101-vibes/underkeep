@@ -163,6 +163,10 @@ const KIND_NAMES: Record<string, string> = {
 /** How far from the map centre the camera may look, in world units. */
 const CAM_LIMIT_PAD = 2;
 
+function savedSeconds(n: unknown): number {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function finiteSaveCount(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
@@ -211,11 +215,12 @@ export class Game {
   private revealArmed = false;
   /** 0 pause, 1 normal, 2–3 fast-forward. Camera always uses real time. */
   private simSpeed: 0 | 1 | 2 | 3 = 1;
+  private resumeSpeed: 1 | 2 | 3 = 1;
   /** Seconds until Ashreaver can be called again. */
   private ashreaverCd = 0;
   /** Spike trap re-arm time (seconds, game clock) keyed by "x,y". */
   private spikeReady = new Map<string, number>();
-  /** Closed-door integrity. Missing key means a fresh door (DOOR_HP). Not saved. */
+  /** Closed-door integrity. Missing key means a fresh door (DOOR_HP). */
   private doorHp = new Map<string, number>();
   /** Session tallies — heroes downed, dig caches, doors smashed, gold carried out. */
   private heroesDown = 0;
@@ -354,6 +359,7 @@ export class Game {
         location.reload();
       }
     };
+    this.hud.onSave = () => this.saveNow();
     this.hud.onNewGame = () => this.confirmNewGame();
     this.hud.onInspectorClose = () => this.clearSelection();
     this.hud.onRosterSelect = (id) => this.focusCreatureById(id);
@@ -711,6 +717,7 @@ export class Game {
       this.hud.onOverlayContinue = prevCont;
     };
     this.hud.onNewGame = () => {
+      this.saveHold = true;
       // Wipe save then full reload so grid/renderer/entities re-init cleanly
       clearSave();
       const url = new URL(location.href);
@@ -729,6 +736,18 @@ export class Game {
       tiles: packTiles(this.grid.tiles),
       gold: this.gold,
       mana: this.mana,
+      hatcheryFood: this.hatcheryFood,
+      foodRegenAcc: this.foodRegenAcc,
+      defenses: this.grid.tiles
+        .filter(t => t.door !== DoorState.None || t.trap === TrapType.Spike)
+        .map(({ x, y }) => {
+          const key = this.doorKey(x, y);
+          return {
+            x, y, hp: this.doorHp.get(key),
+            closeIn: this.swungDoors.has(key) ? Math.max(0, (this.doorShutAt.get(key) ?? 0) - this.time) : undefined,
+            spikeIn: Math.max(0, (this.spikeReady.get(key) ?? 0) - this.time) || undefined,
+          };
+        }),
       creatures: this.creatures
         .filter((c) => c.alive)
         .map((c) => ({
@@ -745,6 +764,22 @@ export class Game {
           hunger: c.hunger,
           sleepNeed: c.sleepNeed,
           trainNeed: c.trainNeed,
+          trainingProgress: c.trainingProgress,
+          orderedTraining: c.job === JobType.Train && c.orderedTraining,
+          // Haulers use a temporary creature ID as their drag target.
+          workTimer: c.job === JobType.DragWounded || c.job === JobType.DragPrisoner ? undefined : c.workTimer,
+          attackCooldown: c.attackCooldown,
+          prayerBuff: c.prayerBuff,
+          bloodedFor: c.bloodedFor,
+          speedBuff: c.speedBuff,
+          slapWorkBuff: c.slapWorkBuff,
+          slowTimer: c.slowTimer,
+          stunTimer: c.stunTimer,
+          fleeTimer: c.fleeTimer,
+          ransomAcc: c.ransomAcc,
+          confessAcc: c.confessAcc,
+          hasTalisman: c.hasTalisman,
+          bountyPaid: c.bountyPaid,
           isHero: c.isHero,
           job: c.job,
           jobTarget: c.jobTarget ? { x: c.jobTarget.x, y: c.jobTarget.y } : null,
@@ -798,10 +833,14 @@ export class Game {
     };
   }
 
-  private saveNow(): void {
-    if (this.gameOver || this.saveHold) return;
-    if (!this.isPlayableOrEnded()) return;
-    writeSave(this.buildSave());
+  private saveFailed = false;
+
+  private saveNow(): boolean {
+    if (this.gameOver || this.saveHold || !this.isPlayableOrEnded()) return false;
+    const saved = writeSave(this.buildSave());
+    if (!saved && !this.saveFailed) this.hud.sayNow('Dungeon save failed. Check device storage and retry from the menu.');
+    this.saveFailed = !saved;
+    return saved;
   }
 
   private applySave(data: SaveData): void {
@@ -825,6 +864,8 @@ export class Game {
 
     this.gold = data.gold;
     this.mana = data.mana;
+    this.hatcheryFood = savedSeconds(data.hatcheryFood);
+    this.foodRegenAcc = savedSeconds(data.foodRegenAcc) % 2.5;
     this.attracted = {
       skitterwing: !!data.attracted?.skitterwing,
       rattlekin: !!data.attracted?.rattlekin,
@@ -860,6 +901,22 @@ export class Game {
     this.swungDoors.clear();
     this.doorShutAt.clear();
     this.doorHp.clear();
+    this.spikeReady.clear();
+    for (const d of Array.isArray(data.defenses) ? data.defenses : []) {
+      if (!d || !Number.isInteger(d.x) || !Number.isInteger(d.y)) continue;
+      const t = this.grid.get(d.x, d.y);
+      if (!t) continue;
+      const key = this.doorKey(d.x, d.y);
+      const integrity = savedSeconds(d.hp);
+      if (t.door !== DoorState.None && integrity) this.doorHp.set(key, Math.min(DOOR_HP, integrity));
+      if (t.door === DoorState.Open && Number.isFinite(d.closeIn)) {
+        this.swungDoors.add(key);
+        this.doorShutAt.set(key, this.time + Math.min(0.65, savedSeconds(d.closeIn)));
+      }
+      if (t.trap === TrapType.Spike && savedSeconds(d.spikeIn)) {
+        this.spikeReady.set(key, this.time + Math.min(3.4, savedSeconds(d.spikeIn)));
+      }
+    }
     this.heroDownTimes = [];
     // Mid-wave-clear saves from pre-7.2: count a finished first wave
     if (
@@ -897,6 +954,13 @@ export class Game {
       c.hunger = sc.hunger ?? 0;
       c.sleepNeed = sc.sleepNeed ?? 0;
       c.trainNeed = sc.trainNeed ?? 0;
+      for (const key of [
+        'trainingProgress', 'workTimer', 'attackCooldown', 'prayerBuff', 'bloodedFor', 'speedBuff',
+        'slapWorkBuff', 'slowTimer', 'stunTimer', 'fleeTimer', 'ransomAcc', 'confessAcc',
+      ] as const) c[key] = savedSeconds(sc[key]);
+      c.orderedTraining = !!sc.orderedTraining;
+      c.hasTalisman = !!sc.hasTalisman;
+      c.bountyPaid = !!sc.bountyPaid;
       c.mood = Number.isFinite(sc.mood) ? (sc.mood as number) : 72;
       c.knockedOut = !!sc.knockedOut;
       c.isPrisoner = !!sc.isPrisoner;
@@ -910,9 +974,17 @@ export class Game {
       if (jt && Number.isFinite(jt.x) && Number.isFinite(jt.y)) {
         c.jobTarget = { x: jt.x, y: jt.y };
       }
-      if (typeof sc.bedKey === 'string' && sc.bedKey.includes(',')) {
-        c.bedKey = sc.bedKey;
-        this.bedOwners.set(sc.bedKey, c.id);
+      if (c.job === JobType.DragWounded || c.job === JobType.DragPrisoner) {
+        c.job = JobType.Idle;
+        c.jobTarget = null;
+        c.workTimer = 0;
+      }
+      if (typeof sc.bedKey === 'string' && !this.bedOwners.has(sc.bedKey)) {
+        const [bx, by] = sc.bedKey.split(',').map(Number);
+        if (this.grid.get(bx, by)?.room === RoomType.Lair) {
+          c.bedKey = sc.bedKey;
+          this.bedOwners.set(sc.bedKey, c.id);
+        }
       }
       // Scrabblers never eat/sleep. Jobs that need a tile without one go Idle so assignJobs can re-queue.
       if (c.isWorker && (c.job === JobType.Eat || c.job === JobType.Sleep)) {
@@ -926,6 +998,9 @@ export class Game {
         c.job !== JobType.Fight;
       if (needsTile && !c.jobTarget) {
         c.job = JobType.Idle;
+      }
+      if (c.job === JobType.Wander && c.jobTarget) {
+        c.setPath(this.grid.findPath(c.x, c.y, c.jobTarget.x, c.jobTarget.y, this.pathOptsFor(c)));
       }
       c.isChampion = !!sc.isChampion;
       if (Number.isFinite(sc.damage) && (sc.damage ?? 0) > 0) c.damage = sc.damage as number;
@@ -1069,10 +1144,27 @@ export class Game {
       this.keys.delete(e.key.toLowerCase());
       this.keys.delete(`code:${e.code}`);
     });
-    window.addEventListener('blur', () => {
+    const releaseInput = () => {
       this.keys.clear();
       this.midPan = null;
+      this.activeTouches.clear();
+      this.touchMode = 'none';
+      this.clearLongPress();
+      this.paint = false;
+      this.lastPaint = this.pendingPaintTile = null;
+      this.paintStroke = null;
+      this.cancelPlacement();
+      this.cancelBoxSelect();
+    };
+    window.addEventListener('blur', releaseInput);
+    const suspend = () => {
+      releaseInput();
+      if (!this.qaRun && !this.hud.briefingVisible) this.saveNow();
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) suspend();
     });
+    window.addEventListener('pagehide', suspend);
     window.addEventListener('mouseup', (e) => {
       if (e.button === 1) this.midPan = null;
     });
@@ -1572,10 +1664,10 @@ export class Game {
       case ' ':
         e.preventDefault();
         if (this.held) this.dropHeld();
-        else this.setSimSpeed(this.simSpeed === 0 ? 1 : 0);
+        else this.setSimSpeed(this.simSpeed === 0 ? this.resumeSpeed : 0);
         return;
       case '\\':
-        this.setSimSpeed(this.simSpeed === 0 ? 1 : 0);
+        this.setSimSpeed(this.simSpeed === 0 ? this.resumeSpeed : 0);
         return;
       case '-':
       case '_':
@@ -2005,6 +2097,10 @@ export class Game {
       if (room === RoomType.Treasury) facts.push(['Vault', `${Math.floor(this.gold)}/${this.vaultCap()}`]);
       if (room === RoomType.Lair) facts.push(['Beds taken', `${this.countOccupiedBeds()}/${tiles}`]);
       if (room === RoomType.Hatchery) facts.push(['Food', String(Math.floor(this.hatcheryFood))]);
+      if (room === RoomType.Training || room === RoomType.CombatPit) {
+        note = 'Drop a minion here to train for one level. Combat interrupts training.';
+        facts.push(['Training', room === RoomType.Training ? 'Levels 1–4' : 'Levels 4–10'], ['Cost', TRAINING_GOLD_PER_SEC + 'g per second']);
+      }
       if (room === RoomType.Workshop) facts.push(['Kits', `door ${this.doorKits} · sentry ${this.sentryKits} · spike ${this.spikeKits}`]);
       if (room === RoomType.Library) {
         facts.push([
@@ -2873,55 +2969,37 @@ export class Game {
   private issueAttackMove(tx: number, ty: number, towardHero = false): void {
     try {
       this.pruneSelection();
-      const units = this.selectedGroup.filter(
-        (c) => c.alive && !c.isHero && !c.isWorker && !c.held
+      const ready = this.selectedGroup.filter(c =>
+        c.alive && !c.isHero && !c.held && !c.knockedOut && !c.isPrisoner && c !== this.possessed
       );
-      if (!units.length) {
-        // Allow Scrabblers to still get a move order if that's all that's selected
-        const any = this.selectedGroup.filter((c) => c.alive && !c.isHero && !c.held);
-        if (!any.length) return;
-        for (const c of any) {
-          try {
-            if (c.bedKey) this.releaseBed(c);
-            c.job = JobType.Wander;
-            c.jobTarget = { x: tx, y: ty };
-            c.setPath(this.pathFor(c, tx, ty));
-          } catch (err) {
-            console.warn('[underkeep] move order unit failed', err);
-          }
-        }
-        try {
-          const mw = this.grid.tileToWorld(tx, ty);
-          this.renderer.spawnPing(mw.x, mw.z, 0x9adf7a, 1.6);
-          this.audio.play('order');
-        } catch { /* ignore fx */ }
-        this.hud.sayNow('Move order issued.');
-        return;
-      }
-      let i = 0;
+      const fighters = ready.filter(c => !c.isWorker);
+      const units = fighters.length ? fighters : ready;
+      if (!units.length) return;
+
+      // The first unit gets the pointer tile. Spread the rest along connected
+      // floor, without cancelling an existing job when an order is impossible.
+      const taken = new Set<number>();
+      const radius = Math.ceil(Math.sqrt(units.length));
       for (const c of units) {
-        try {
-          if (c.bedKey) this.releaseBed(c);
-          // Slight scatter so they don't stack on one tile
-          const ox = (i % 3) - 1;
-          const oy = Math.floor(i / 3) % 2;
-          i++;
-          let dx = tx + ox;
-          let dy = ty + oy;
-          if (!this.grid.isWalkable(dx, dy, this.pathOptsFor(c))) {
-            dx = tx;
-            dy = ty;
-          }
-          c.job = JobType.AttackMove;
-          c.jobTarget = { x: dx, y: dy };
-          const path = this.pathFor(c, dx, dy);
-          if (path) c.setPath(path);
-          else c.setPath(null);
-          this.safeMood(c, (Number.isFinite(c.mood) ? c.mood : 72) + 3);
-          c.clampStats();
-        } catch (err) {
-          console.warn('[underkeep] attack-move unit failed', err);
+        const opts = this.pathOptsFor(c);
+        if (!towardHero && !this.grid.isWalkable(tx, ty, opts)) continue;
+        for (const { x, y } of this.grid.reachableTiles(tx, ty, opts)) {
+          if (Math.abs(x - tx) + Math.abs(y - ty) > radius) continue;
+          const key = y * this.grid.width + x;
+          if (taken.has(key)) continue;
+          const path = this.grid.findPath(c.x, c.y, x, y, opts);
+          if (!path) continue;
+          this.releaseBed(c);
+          c.job = c.isWorker ? JobType.Wander : JobType.AttackMove;
+          c.jobTarget = { x, y };
+          c.setPath(path);
+          taken.add(key);
+          break;
         }
+      }
+      if (!taken.size) {
+        this.deny('No route to that tile. Check walls and bridges.');
+        return;
       }
       try {
         const w = this.grid.tileToWorld(tx, ty);
@@ -2931,7 +3009,8 @@ export class Game {
         }
         this.audio.play('order');
       } catch { /* ignore fx */ }
-      this.hud.sayNow(towardHero ? MENTOR_LINES.attackHero : MENTOR_LINES.attackMove);
+      const order = !fighters.length ? 'Move order issued.' : towardHero ? MENTOR_LINES.attackHero : MENTOR_LINES.attackMove;
+      this.hud.sayNow(taken.size === units.length ? order : `Moving ${taken.size} of ${units.length}. No route or room for the rest.`);
       this.refreshInspector();
     } catch (err) {
       console.warn('[underkeep] issueAttackMove failed', err);
@@ -2978,6 +3057,10 @@ export class Game {
 
       const facts: Array<[string, string]> = [['Level', String(c.level)], ['Strike', String(Math.round(c.damage))]];
       if (!c.isHero && !c.isWorker) {
+        if (c.level < 10 && (c.trainingProgress || c.job === JobType.Train)) {
+          const pct = Math.floor(100 * c.trainingProgress / (c.level < 4 ? 8 : 12));
+          facts.push(['Training', Math.min(100, pct) + '% to level ' + (c.level + 1)]);
+        }
         const wage = CREATURE_STATS[c.kind]?.goldWage ?? 0;
         facts.push(['Wage', wage > 0 ? `${wage}g a payday` : 'None']);
       }
@@ -3324,6 +3407,10 @@ export class Game {
       }
       if (!placed) return;
     }
+    if (c.knockedOut && !c.isHero && this.grid.get(x, y)?.room === RoomType.Lair && this.bedOwners.has(`${x},${y}`)) {
+      this.deny('That bed is taken. Choose a free Lair tile.');
+      return;
+    }
     c.held = false;
     c.x = x;
     c.y = y;
@@ -3415,7 +3502,29 @@ export class Game {
     }
     this.held = null;
     c.clampStats();
-    this.mentioneOnce('drop', MENTOR_LINES.drop);
+    if (!c.isHero && !c.isWorker && !c.knockedOut && !this.isSulking(c)) {
+      const room = dropTile?.room;
+      if (room === RoomType.Training || room === RoomType.CombatPit) {
+        if (c.level >= 10) this.hud.sayNow('Already at maximum level.');
+        else if (room === RoomType.Training && c.level >= 4) this.hud.sayNow('Veterans need a Combat Pit.');
+        else if (room === RoomType.CombatPit && c.level < 4) this.hud.sayNow('Reach level 4 in the Training Room first.');
+        else if (this.gold <= 0) this.hud.sayNow(MENTOR_LINES.trainGold);
+        else {
+          c.job = JobType.Train;
+          c.orderedTraining = true;
+          c.jobTarget = { x, y };
+          this.hud.sayNow('Training to level ' + (c.level + 1) + ' · ' + TRAINING_GOLD_PER_SEC + 'g per second');
+        }
+      } else if (room === RoomType.Hatchery && c.hunger > 5) {
+        this.assignEat(c);
+      } else if (room === RoomType.Lair && (c.sleepNeed > 5 || c.hp < c.maxHp)) {
+        this.assignSleep(c);
+      } else if (room === RoomType.Library && c.kind === CreatureKind.Gravemage && this.researchRank < RESEARCH_CAP) {
+        c.job = JobType.Research;
+        c.jobTarget = { x, y };
+      }
+    }
+    if (c.job === JobType.Idle) this.mentioneOnce('drop', MENTOR_LINES.drop);
     this.refreshInspector();
     } catch (err) {
       console.warn('[underkeep] dropHeldAt failed', err);
@@ -3640,6 +3749,7 @@ export class Game {
 
   private setSimSpeed(speed: 0 | 1 | 2 | 3): void {
     const prev = this.simSpeed;
+    if (speed !== 0) this.resumeSpeed = speed;
     this.simSpeed = speed;
     this.hud.setSpeed(speed);
     if (prev !== speed) this.audio.play('click');
@@ -3840,6 +3950,9 @@ export class Game {
       return;
     }
     const refund = Math.floor(ROOM_COST[tile.room] * 0.5);
+    if (tile.room === RoomType.Lair) {
+      for (const c of this.creatures) if (c.bedKey === `${x},${y}`) this.releaseBed(c);
+    }
     tile.room = RoomType.None;
     settle(refund);
   }
@@ -4220,7 +4333,7 @@ export class Game {
   private templeWardActive(): boolean {
     for (const c of this.creatures) {
       if (!c.alive || c.isHero || c.job !== JobType.Pray) continue;
-      if (this.grid.get(c.x, c.y)?.room === RoomType.Temple) return true;
+      if (this.atWorkRoom(c)) return true;
     }
     return false;
   }
@@ -4805,7 +4918,7 @@ export class Game {
       r.trainNeed = 60;
       r.job = JobType.Train;
       r.jobTarget = { x: hx + 2, y: hy + 1 };
-      r.workTimer = 7.2;
+      r.trainingProgress = 7.2;
       r.level = 1;
       this.attracted.rattlekin = true;
     }
@@ -5487,7 +5600,7 @@ export class Game {
       pit.trainNeed = 80;
       pit.job = JobType.Train;
       pit.jobTarget = { x: hx + 5, y: hy + 4 };
-      pit.workTimer = 11.2;
+      pit.trainingProgress = 11.2;
       pit.setPath(null);
     }
 
@@ -7053,6 +7166,7 @@ export class Game {
   }
 
   update(dt: number): void {
+    dt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
     if (this.studio?.isOpen()) {
       this.studio.tick(dt);
       try { this.hud.update(dt); } catch { /* ignore */ }
@@ -7072,10 +7186,13 @@ export class Game {
       if (this.gold > this.goldEver) this.goldEver = this.gold;
 
       // A menu, the help sheet or the briefing holds the clock; the camera stays live
-      const sim = !this.gameOver && !this.modalHold ? dt * this.simSpeed : 0;
+      const paused = this.gameOver || this.modalHold || (document.hidden && !this.qaRun);
+      const sim = paused ? 0 : dt * this.simSpeed;
       if (!this.gameOver) {
-        this.time += sim;
         try { this.updateCamera(dt); } catch (e) { console.warn('[underkeep] camera', e); }
+      }
+      if (sim > 0) {
+        this.time += sim;
         try { this.regenMana(sim); } catch (e) { console.warn('[underkeep] mana', e); }
         try { this.regenHatcheryFood(sim); } catch (e) { console.warn('[underkeep] food', e); }
         try { this.assignJobs(sim); } catch (e) { console.warn('[underkeep] assignJobs', e); }
@@ -7156,7 +7273,7 @@ export class Game {
         if (!c.alive) continue;
         if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - sim);
         if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - sim);
-        if (c.job === JobType.Pray && !c.isHero) this.templePrayCount++;
+        if (c.job === JobType.Pray && !c.isHero && this.atWorkRoom(c)) this.templePrayCount++;
       }
       this.rosterAcc += dt;
       if (this.rosterAcc >= 0.45) {
@@ -7624,12 +7741,17 @@ export class Game {
     }
   }
 
+  private needsApproach(c: Creature, target: Creature): boolean {
+    return Math.hypot(c.x - target.x, c.y - target.y) > this.strikeRange(c) * 0.82 ||
+      !this.grid.hasLineOfSight(c.x, c.y, target.x, target.y);
+  }
+
   /** Closest hero in aggro range, with a penalty when other minions already have that tile. */
   private pickFightTarget(attacker: Creature, leash = 22): Creature | null {
     let best: Creature | null = null;
     let bestScore = Infinity;
     for (const h of this.creatures) {
-      if (!h.alive || !h.isHero || h.knockedOut || h.isPrisoner) continue;
+      if (!h.alive || !h.isHero || h.held || h.knockedOut || h.isPrisoner) continue;
       const dist = Math.hypot(h.x - attacker.x, h.y - attacker.y);
       if (dist > leash) continue;
       let crowd = 0;
@@ -7647,9 +7769,21 @@ export class Game {
     return best;
   }
 
+  private assignHaul(w: Creature): boolean {
+    const treasury = this.grid.countRoom(RoomType.Treasury)
+      ? this.findRoomTile(RoomType.Treasury, w.x, w.y, w) : null;
+    const { x, y } = treasury ?? this.grid.heartPos;
+    const path = this.grid.findPath(w.x, w.y, x, y, this.pathOptsFor(w));
+    if (!path) return false;
+    w.job = JobType.Haul;
+    w.jobTarget = { x, y };
+    w.setPath(path);
+    return true;
+  }
+
   private assignJobs(dt: number): void {
     const workers = this.creatures.filter(
-      (c) => c.alive && c.isWorker && !c.held && c.stunTimer <= 0 && c !== this.possessed
+      (c) => c.alive && c.isWorker && !c.held && !c.knockedOut && c.stunTimer <= 0 && c !== this.possessed
     );
     // heroes force flee — except workers near the Heart, who defend it
     const hx = this.grid.heartPos.x;
@@ -7760,7 +7894,6 @@ export class Game {
         if (
           w.job === JobType.Fortify ||
           w.job === JobType.Claim ||
-          w.job === JobType.Craft ||
           w.job === JobType.Idle ||
           w.job === JobType.Eat ||
           w.job === JobType.Sleep
@@ -7777,30 +7910,26 @@ export class Game {
     const idle = workers.filter(
       (w) => w.job === JobType.Idle || (w.job === JobType.Flee && w.fleeTimer <= 0)
     );
+    // Let free hands take marks first. Reassign a smith only when they can
+    // actually reach an unclaimed job, preserving partially finished kits.
+    if (digMarks.length || claimMarks.length || fortMarks.length) {
+      idle.push(...workers.filter(w => w.job === JobType.Craft));
+    }
     for (const w of idle) {
-      w.job = JobType.Idle;
-      w.jobTarget = null;
+      const crafting = w.job === JobType.Craft;
+      if (!crafting) {
+        w.job = JobType.Idle;
+        w.jobTarget = null;
+      }
       let assigned = false;
 
       // Haul gold to Treasury when the vault has room. If tagged earth is
       // waiting, keep digging until a full claw-load — don't camp the Heart.
       const haulNeed = digMarks.length + claimMarks.length > 0 ? HAUL_WHEN_DIGGING : HAUL_WHEN_IDLE;
-      if (w.goldCarried >= haulNeed && this.vaultRoom() > 0) {
-        const treasury = this.nearestTreasury(w.x, w.y);
-        const tx = treasury?.x ?? this.grid.heartPos.x;
-        const ty = treasury?.y ?? this.grid.heartPos.y;
-        const path = this.pathFor(w, tx, ty);
-        if (path) {
-          w.job = JobType.Haul;
-          w.jobTarget = { x: tx, y: ty };
-          w.setPath(path);
-          assigned = true;
-        }
-      }
-      if (assigned) continue;
+      if (!crafting && w.goldCarried >= haulNeed && this.vaultRoom() > 0 && this.assignHaul(w)) continue;
 
       // Drag knocked-out heroes to Prison (auto-capture)
-      if (this.grid.countRoom(RoomType.Prison) > 0) {
+      if (!crafting && this.grid.countRoom(RoomType.Prison) > 0) {
         const ko = this.creatures.find(
           (h) =>
             h.alive &&
@@ -7832,7 +7961,7 @@ export class Game {
       if (assigned) continue;
 
       // Drag knocked-out friendly minions to Lair beds
-      if (this.grid.countRoom(RoomType.Lair) > 0) {
+      if (!crafting && this.grid.countRoom(RoomType.Lair) > 0) {
         const wounded = this.creatures.find(
           (h) =>
             h.alive &&
@@ -7858,33 +7987,6 @@ export class Game {
             w.workTimer = 0;
             assigned = true;
             this.mentioneOnce('dragWounded', MENTOR_LINES.dragWounded);
-          }
-        }
-      }
-      if (assigned) continue;
-
-      // Workshop craft — only when the Keeper has no tagged earth/dirt waiting
-      if (
-        digMarks.length === 0 &&
-        claimMarks.length === 0 &&
-        fortMarks.length === 0 &&
-        this.grid.countRoom(RoomType.Workshop) > 0 &&
-        this.workshopNeedsKits(false) &&
-        !this.creatures.some((c) => c.alive && c.kind === CreatureKind.Forgebrute)
-      ) {
-        const shop = this.findRoomTile(RoomType.Workshop, w.x, w.y, w);
-        if (shop) {
-          const crafters = workers.filter((c) => c.job === JobType.Craft).length;
-          if (crafters < Math.max(1, Math.min(3, this.grid.countRoom(RoomType.Workshop)))) {
-            const path = this.pathFor(w, shop.x, shop.y);
-            if (path) {
-              w.job = JobType.Craft;
-              w.jobTarget = shop;
-              w.setPath(path);
-              w.workTimer = 0;
-              assigned = true;
-              this.mentioneOnce('craftBusy', MENTOR_LINES.craftBusy);
-            }
           }
         }
       }
@@ -7948,6 +8050,31 @@ export class Game {
       }
       if (assigned) continue;
 
+      if (crafting) continue;
+      // Unreachable and already assigned marks leave spare hands for kits.
+      if (
+        this.grid.countRoom(RoomType.Workshop) > 0 &&
+        this.workshopNeedsKits(false) &&
+        !this.creatures.some((c) => c.alive && c.kind === CreatureKind.Forgebrute)
+      ) {
+        const shop = this.findRoomTile(RoomType.Workshop, w.x, w.y, w);
+        if (shop) {
+          const crafters = workers.filter((c) => c.job === JobType.Craft).length;
+          if (crafters < Math.max(1, Math.min(3, this.grid.countRoom(RoomType.Workshop)))) {
+            const path = this.pathFor(w, shop.x, shop.y);
+            if (path) {
+              w.job = JobType.Craft;
+              w.jobTarget = shop;
+              w.setPath(path);
+              w.workTimer = 0;
+              assigned = true;
+              this.mentioneOnce('craftBusy', MENTOR_LINES.craftBusy);
+            }
+          }
+        }
+      }
+      if (assigned) continue;
+
       // Auto-claim unmarked dirt next to owned land (DK2 imps claim without a tag)
       if (!assigned) {
         let best: Vec2 | null = null;
@@ -7982,17 +8109,7 @@ export class Game {
           }
         }
       }
-      if (!assigned && w.goldCarried > 0 && this.vaultRoom() > 0 && digMarks.length === 0) {
-        const treasury = this.nearestTreasury(w.x, w.y);
-        const tx = treasury?.x ?? this.grid.heartPos.x;
-        const ty = treasury?.y ?? this.grid.heartPos.y;
-        const path = this.pathFor(w, tx, ty);
-        if (path) {
-          w.job = JobType.Haul;
-          w.jobTarget = { x: tx, y: ty };
-          w.setPath(path);
-        }
-      }
+      if (!assigned && w.goldCarried > 0 && this.vaultRoom() > 0) this.assignHaul(w);
     }
 
     // Scrabblers never eat or sleep — they are forged, not born.
@@ -8033,22 +8150,19 @@ export class Game {
 
       // Sticky attack-move orders (Pass 6.4) — engage heroes en route, keep destination
       if (c.job === JobType.AttackMove && c.jobTarget) {
-        const enemy = this.creatures.find(
-          (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 9
-        );
-        if (enemy) {
-          if (c.bedKey) this.releaseBed(c);
-          if (Math.hypot(c.x - enemy.x, c.y - enemy.y) > this.strikeRange(c) * 0.82) {
-            this.aimPath(c, enemy.x, enemy.y);
-          } else {
+        const enemy = this.pickFightTarget(c, 9);
+        if (enemy && !this.needsApproach(c, enemy)) {
+          c.setPath(null);
+        } else if (!enemy || !this.aimPath(c, enemy.x, enemy.y)) {
+          const { x, y } = c.jobTarget;
+          if (c.x === x && c.y === y) {
+            // Finish the last half tile if rounding already moved occupancy.
+            const goal = c.path.at(-1);
+            if (goal?.x !== x || goal.y !== y) c.setPath(null);
+          } else if (!this.grid.isWalkable(x, y, this.pathOptsFor(c)) || !this.aimPath(c, x, y)) {
+            c.job = JobType.Idle;
+            c.jobTarget = null;
             c.setPath(null);
-          }
-        } else if (c.path.length === 0) {
-          const tx = c.jobTarget.x;
-          const ty = c.jobTarget.y;
-          if (c.x !== tx || c.y !== ty) {
-            const path = this.pathFor(c, tx, ty);
-            if (path) c.setPath(path);
           }
         }
         continue;
@@ -8059,7 +8173,7 @@ export class Game {
         if (c.bedKey) this.releaseBed(c);
         c.job = JobType.Fight;
         c.jobTarget = { x: enemy.x, y: enemy.y };
-        if (Math.hypot(c.x - enemy.x, c.y - enemy.y) > this.strikeRange(c) * 0.82) {
+        if (this.needsApproach(c, enemy)) {
           this.aimPath(c, enemy.x, enemy.y);
         } else {
           c.setPath(null);
@@ -8091,8 +8205,8 @@ export class Game {
           if (c.bedKey !== key) c.bedKey = key;
           if (!this.bedOwners.has(key)) this.bedOwners.set(key, c.id);
         }
-        if (c.path.length === 0 && c.jobTarget) {
-          const path = this.pathFor(c, c.jobTarget.x, c.jobTarget.y);
+        if (c.path.length === 0 && c.jobTarget && (c.x !== c.jobTarget.x || c.y !== c.jobTarget.y)) {
+          const path = this.grid.findPath(c.x, c.y, c.jobTarget.x, c.jobTarget.y, this.pathOptsFor(c));
           if (path) c.setPath(path);
         }
         continue;
@@ -8102,7 +8216,7 @@ export class Game {
         const foe = this.pickFightTarget(c, 36);
         if (foe) {
           c.jobTarget = { x: foe.x, y: foe.y };
-          if (Math.hypot(c.x - foe.x, c.y - foe.y) > 1.2) {
+          if (this.needsApproach(c, foe)) {
             this.aimPath(c, foe.x, foe.y);
           } else {
             c.setPath(null);
@@ -8190,6 +8304,7 @@ export class Game {
         const t = this.findRoomTile(RoomType.Temple, c.x, c.y, c);
         if (t) {
           c.job = JobType.Pray;
+          c.workTimer = 0;
           c.jobTarget = t;
           c.setPath(this.pathFor(c, t.x, t.y));
           continue;
@@ -8220,7 +8335,7 @@ export class Game {
         c.job = JobType.Idle;
         c.jobTarget = null;
       }
-      if (!this.isSulking(c) && isResearcher && this.grid.countRoom(RoomType.Library) > 0 && !invasion) {
+      if (!this.isSulking(c) && isResearcher && this.researchRank < RESEARCH_CAP && this.grid.countRoom(RoomType.Library) > 0 && !invasion) {
         const t = this.findRoomTile(RoomType.Library, c.x, c.y, c);
         if (t) {
           c.job = JobType.Research;
@@ -8242,6 +8357,7 @@ export class Game {
         const t = this.findRoomTile(RoomType.CombatPit, c.x, c.y, c);
         if (t) {
           c.job = JobType.Train;
+          c.orderedTraining = false;
           c.jobTarget = t;
           c.setPath(this.pathFor(c, t.x, t.y));
           continue;
@@ -8259,6 +8375,7 @@ export class Game {
         const t = this.findRoomTile(RoomType.Training, c.x, c.y, c);
         if (t) {
           c.job = JobType.Train;
+          c.orderedTraining = false;
           c.jobTarget = t;
           c.setPath(this.pathFor(c, t.x, t.y));
           continue;
@@ -8308,6 +8425,7 @@ export class Game {
         const t = this.findRoomTile(RoomType.Training, c.x, c.y, c);
         if (t) {
           c.job = JobType.Train;
+          c.orderedTraining = false;
           c.jobTarget = t;
           c.setPath(this.pathFor(c, t.x, t.y));
           continue;
@@ -8323,6 +8441,7 @@ export class Game {
         const t = this.findRoomTile(RoomType.CombatPit, c.x, c.y, c);
         if (t) {
           c.job = JobType.Train;
+          c.orderedTraining = false;
           c.jobTarget = t;
           c.setPath(this.pathFor(c, t.x, t.y));
           continue;
@@ -8333,6 +8452,7 @@ export class Game {
           const den = this.findRoomTile(RoomType.Casino, c.x, c.y, c);
           if (den) {
             c.job = JobType.Gamble;
+            c.workTimer = 0;
             c.jobTarget = den;
             c.setPath(this.pathFor(c, den.x, den.y));
             this.mentioneOnce('gambling', MENTOR_LINES.gambling);
@@ -8408,7 +8528,7 @@ export class Game {
       if (minion) {
         h.job = JobType.Fight;
         h.jobTarget = { x: minion.x, y: minion.y };
-        if (Math.hypot(h.x - minion.x, h.y - minion.y) > this.strikeRange(h) * 0.82) {
+        if (this.needsApproach(h, minion)) {
           if (!this.aimPath(h, minion.x, minion.y, true)) this.bashAdjacentDoor(h, { x: minion.x, y: minion.y });
         } else h.setPath(null);
       } else {
@@ -8445,6 +8565,21 @@ export class Game {
       if (!tiles.length) return null;
       const t = tiles[Math.floor(Math.random() * tiles.length)];
       return { x: t.x, y: t.y };
+    }
+    if (self) {
+      let busy: Vec2 | null = null;
+      for (const t of this.grid.reachableTiles(nearX, nearY, this.pathOptsFor(self))) {
+        if (t.room !== room) continue;
+        const seat = { x: t.x, y: t.y };
+        if (room === RoomType.Lair) {
+          const owner = this.bedOwners.get(`${t.x},${t.y}`);
+          if (owner !== undefined && owner !== self.id) continue;
+          return seat;
+        }
+        if (!this.roomSeatTaken(t.x, t.y, self)) return seat;
+        busy ??= seat;
+      }
+      return busy;
     }
     let best: Vec2 | null = null;
     let bestD = Infinity;
@@ -8500,45 +8635,20 @@ export class Game {
     if (c.bedKey) {
       const [x, y] = c.bedKey.split(',').map(Number);
       const t = this.grid.get(x, y);
-      if (t && t.room === RoomType.Lair) return { x, y };
+      if (t?.room === RoomType.Lair && this.bedOwners.get(c.bedKey) === c.id &&
+          this.grid.findPath(c.x, c.y, x, y, this.pathOptsFor(c))) return { x, y };
       this.releaseBed(c);
     }
-    const beds = this.grid.tiles.filter((t) => t.room === RoomType.Lair);
-    for (const t of beds) {
-      const key = `${t.x},${t.y}`;
-      const owner = this.bedOwners.get(key);
-      if (owner === undefined || owner === c.id) return { x: t.x, y: t.y };
-    }
-    return beds.length ? { x: beds[0].x, y: beds[0].y } : null;
+    return this.findRoomTile(RoomType.Lair, c.x, c.y, c);
   }
 
   private assignSleep(c: Creature): boolean {
     const bed = this.findFreeOrOwnedBed(c);
-    if (!bed) return false;
-    const key = `${bed.x},${bed.y}`;
-    const owner = this.bedOwners.get(key);
-    if (owner !== undefined && owner !== c.id) {
-      // Capacity full — try any free
-      const free = this.grid.tiles.find((t) => {
-        if (t.room !== RoomType.Lair) return false;
-        const k = `${t.x},${t.y}`;
-        return !this.bedOwners.has(k);
-      });
-      if (!free) {
-        this.mentioneOnce('lairFull', MENTOR_LINES.lairFull);
-        return false;
-      }
-      const fk = `${free.x},${free.y}`;
-      this.bedOwners.set(fk, c.id);
-      c.bedKey = fk;
-      c.job = JobType.Sleep;
-      c.jobTarget = { x: free.x, y: free.y };
-      c.restHealAcc = 0;
-      c.setPath(this.pathFor(c, free.x, free.y));
-      this.mentioneOnce('lairUse', MENTOR_LINES.lairUse);
-      this.hud.say(MENTOR_LINES.bedClaim);
-      return true;
+    if (!bed) {
+      if (this.grid.countRoom(RoomType.Lair)) this.mentioneOnce('lairFull', MENTOR_LINES.lairFull);
+      return false;
     }
+    const key = `${bed.x},${bed.y}`;
     this.bedOwners.set(key, c.id);
     c.bedKey = key;
     c.job = JobType.Sleep;
@@ -8569,7 +8679,7 @@ export class Game {
   private countOccupiedBeds(): number {
     let n = 0;
     for (const c of this.creatures) {
-      if (!c.alive || c.job !== JobType.Sleep || !c.bedKey) continue;
+      if (!c.alive || !c.bedKey || this.bedOwners.get(c.bedKey) !== c.id) continue;
       n++;
     }
     return n;
@@ -8601,8 +8711,8 @@ export class Game {
           if (c.sleepNeed > 40) delta -= 8 * dt * ((c.sleepNeed - 40) / 60);
           if (!hasLair) delta -= 3.5 * dt;
           if (overcrowded) delta -= 4.5 * dt;
-          if (c.job === JobType.Sleep || c.job === JobType.Eat) delta += 12 * dt;
-          if (c.job === JobType.Pray) delta += 16 * dt;
+          if ((c.job === JobType.Sleep || c.job === JobType.Eat) && this.atWorkRoom(c)) delta += 12 * dt;
+          if (c.job === JobType.Pray && this.atWorkRoom(c)) delta += 16 * dt;
           if (c.prayerBuff > 0) delta += 4 * dt;
           if (c.hasTalisman) delta += 1.5 * dt;
           if (this.grid.countRoom(RoomType.Temple) > 0 && c.mood < 50) delta += 1.2 * dt;
@@ -8762,6 +8872,7 @@ export class Game {
         }
       } else {
         this.triggerTrapsForHero(c);
+        if (!c.alive || c.knockedOut || c.isPrisoner) continue;
       }
 
       if (c === this.possessed) {
@@ -8837,6 +8948,14 @@ export class Game {
   }
 
   private updateWorkerJob(c: Creature, dt: number, arrived: boolean): void {
+    if (c.job === JobType.Wander) {
+      if (arrived) {
+        c.job = JobType.Idle;
+        c.jobTarget = null;
+        c.setPath(null);
+      }
+      return;
+    }
     if (c.job === JobType.Fight) {
       const foe = this.creatures.find(
         (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 7
@@ -8965,17 +9084,20 @@ export class Game {
           }
           return;
         }
-        const bed = this.findFreeOrOwnedBed(ko) ?? this.findRoomTile(RoomType.Lair, ko.x, ko.y, ko);
+        const bed = this.findFreeOrOwnedBed(ko);
         if (!bed) {
           c.job = JobType.Idle;
           c.jobTarget = null;
           return;
         }
+        ko.bedKey = `${bed.x},${bed.y}`;
+        this.bedOwners.set(ko.bedKey, ko.id);
         c.workTimer = ko.id;
         c.jobTarget = bed;
-        const path = this.pathFor(c, bed.x, bed.y);
+        const path = this.grid.findPath(c.x, c.y, bed.x, bed.y, this.pathOptsFor(c));
         if (path) c.setPath(path);
         else {
+          this.releaseBed(ko);
           c.job = JobType.Idle;
           c.workTimer = 0;
           c.jobTarget = null;
@@ -8997,7 +9119,8 @@ export class Game {
       }
       if (!arrived && c.pathIndex < c.path.length) return;
       const dest = c.jobTarget;
-      if (dest && this.grid.get(dest.x, dest.y)?.room === RoomType.Lair) {
+      if (dest && c.x === dest.x && c.y === dest.y && this.grid.get(dest.x, dest.y)?.room === RoomType.Lair &&
+          this.bedOwners.get(`${dest.x},${dest.y}`) === ko.id) {
         ko.knockedOut = false;
         ko.hp = Math.max(ko.hp, Math.floor(ko.maxHp * 0.3));
         ko.x = dest.x;
@@ -9198,15 +9321,31 @@ export class Game {
         c.jobTarget = null;
       }
     } else if (c.job === JobType.Haul) {
+      if (t.room !== RoomType.Treasury && t.kind !== TileKind.Heart) {
+        c.setPath(null);
+        c.jobTarget = null;
+        c.job = JobType.Idle;
+        return;
+      }
       if (!arrived) return;
+      if (c.x !== t.x || c.y !== t.y) {
+        const path = this.grid.findPath(c.x, c.y, t.x, t.y, this.pathOptsFor(c));
+        c.setPath(path);
+        if (!path) {
+          c.jobTarget = null;
+          c.job = JobType.Idle;
+        }
+        return;
+      }
       if (c.goldCarried > 0) {
         const deposited = this.addGold(c.goldCarried);
         c.goldCarried -= deposited;
-        const hauled = Math.floor(deposited);
-        this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.6, c.wz), 0xffd040, 0.55);
-        this.floatWorld(c.wx, c.wz, `+${hauled}g`, '#ffd24a');
-        this.audio.play('gold');
-        this.mentioneOnce('firstGold', MENTOR_LINES.firstGold);
+        if (deposited > 0) {
+          this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.6, c.wz), 0xffd040, 0.55);
+          this.floatWorld(c.wx, c.wz, `+${Math.floor(deposited)}g`, '#ffd24a');
+          this.audio.play('gold');
+          this.mentioneOnce('firstGold', MENTOR_LINES.firstGold);
+        }
         if (c.goldCarried > 0) {
           this.mentioneOnce('treasuryFull', MENTOR_LINES.treasuryFull);
         }
@@ -9247,9 +9386,50 @@ export class Game {
     }
   }
 
+  private atWorkRoom(c: Creature): boolean {
+    return !c.held && !c.knockedOut && c.stunTimer <= 0 &&
+      c.jobTarget?.x === c.x && c.jobTarget.y === c.y &&
+      this.grid.get(c.x, c.y)?.room === this.workRoom(c);
+  }
+
+  private workRoom(c: Creature): RoomType | undefined {
+    switch (c.job) {
+      case JobType.Train: return c.level < 4 ? RoomType.Training : RoomType.CombatPit;
+      case JobType.Research: return RoomType.Library;
+      case JobType.Sleep: return RoomType.Lair;
+      case JobType.Eat: return RoomType.Hatchery;
+      case JobType.Pray: return RoomType.Temple;
+      case JobType.Gamble: return RoomType.Casino;
+      case JobType.Craft: return RoomType.Workshop;
+    }
+  }
+
   private updateMinionJob(c: Creature, dt: number, arrived: boolean): void {
+    const room = this.workRoom(c);
+    if (room !== undefined) {
+      const target = c.jobTarget;
+      const valid = target && this.grid.get(target.x, target.y)?.room === room &&
+        (c.job !== JobType.Train || c.level < 10) &&
+        (c.job !== JobType.Research || this.researchRank < RESEARCH_CAP) &&
+        (c.job !== JobType.Sleep || this.bedOwners.get(`${target.x},${target.y}`) === c.id);
+      if (valid && !arrived) return;
+      if (!valid || c.x !== target.x || c.y !== target.y) {
+        if (valid) {
+          const path = this.grid.findPath(c.x, c.y, target.x, target.y, this.pathOptsFor(c));
+          if (path) {
+            c.setPath(path);
+            return;
+          }
+        }
+        if (c.job === JobType.Sleep) this.releaseBed(c);
+        c.eatAnnounced = false;
+        c.job = JobType.Idle;
+        c.jobTarget = null;
+        c.setPath(null);
+        return;
+      }
+    }
     if (c.job === JobType.Eat) {
-      if (!arrived && c.pathIndex < c.path.length) return;
       // Arrived — feast toast every meal (not once-per-game)
       if (!c.eatAnnounced) {
         c.eatAnnounced = true;
@@ -9275,13 +9455,6 @@ export class Game {
         c.eatAnnounced = false;
       }
     } else if (c.job === JobType.Sleep) {
-      if (!arrived && c.pathIndex < c.path.length) return;
-      // On bed — ensure occupancy counted
-      if (c.jobTarget) {
-        const key = `${c.jobTarget.x},${c.jobTarget.y}`;
-        c.bedKey = key;
-        this.bedOwners.set(key, c.id);
-      }
       const lairBonus = roomSizeEfficiencyBonus(this.grid.largestContiguousRoom(RoomType.Lair));
       c.sleepNeed = Math.max(0, c.sleepNeed - 40 * dt * (1 + lairBonus * 0.5));
       // Rest heals + visible regen cue (room-size efficiency)
@@ -9306,23 +9479,6 @@ export class Game {
         // Keep bed reservation for attraction/capacity; release only if leaving dungeon
       }
     } else if (c.job === JobType.Craft) {
-      if (!c.jobTarget) {
-        c.job = JobType.Idle;
-        return;
-      }
-      const shopTile = this.grid.get(c.jobTarget.x, c.jobTarget.y);
-      if (!shopTile || shopTile.room !== RoomType.Workshop) {
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-        return;
-      }
-      if (!arrived) {
-        if (c.path.length === 0) {
-          const path = this.pathFor(c, c.jobTarget.x, c.jobTarget.y);
-          if (path) c.setPath(path);
-        }
-        return;
-      }
       c.setPath(null);
       c.workTimer += dt * c.workEfficiency() * (c.kind === CreatureKind.Forgebrute ? 1.7 : 1);
       if (Math.random() < dt * 0.5) {
@@ -9354,17 +9510,13 @@ export class Game {
       // Gravemage (and library researchers) unlock/improve spells over time
       const libBonus = roomSizeEfficiencyBonus(this.grid.largestContiguousRoom(RoomType.Library));
       this.researchProgress = Math.min(100, this.researchProgress + 12 * dt * (1 + libBonus));
-      c.workTimer += dt;
       if (Math.random() < dt * 0.35) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.9, c.wz), 0x8866ff, 0.35);
       }
       if (this.researchProgress >= 100) {
         this.researchProgress = 0;
-        const prevRank = this.researchRank;
         this.researchRank = Math.min(RESEARCH_CAP, this.researchRank + 1);
-        if (prevRank >= RESEARCH_CAP) {
-          this.hud.sayNow(MENTOR_LINES.researchCapped);
-        } else if (this.researchRank >= 1 && !this.healUnlocked) {
+        if (this.researchRank >= 1 && !this.healUnlocked) {
           this.healUnlocked = true;
           this.hud.sayNow(MENTOR_LINES.researchHeal);
         } else if (this.researchRank === 2) {
@@ -9396,60 +9548,50 @@ export class Game {
       c.setPath(null);
       return;
     } else if (c.job === JobType.Train && arrived) {
-      const trainCost = TRAINING_GOLD_PER_SEC * dt;
-      if (this.gold < trainCost) {
-        this.mentioneOnce('trainGold', MENTOR_LINES.trainGold);
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-        return;
-      }
-      this.gold = Math.max(0, this.gold - trainCost);
-      c.trainNeed = Math.max(0, c.trainNeed - 30 * dt);
-      const tileRoom = this.grid.get(c.x, c.y)?.room;
-      const onPit = tileRoom === RoomType.CombatPit;
+      const onPit = room === RoomType.CombatPit;
       const sparring =
         onPit &&
         this.creatures.some(
           (o) =>
             o !== c &&
             o.alive &&
-            !o.isHero &&
-            o.job === JobType.Train &&
-            this.grid.get(Math.round(o.x), Math.round(o.y))?.room === RoomType.CombatPit
+            !o.isHero && o.level >= 4 && o.level < 10 &&
+            o.job === JobType.Train && this.atWorkRoom(o)
         );
-      c.workTimer += dt * (sparring ? PIT_SPAR_MULT : 1);
+      const rate = sparring ? PIT_SPAR_MULT : 1;
+      const threshold = onPit ? 12 : 8;
+      const paidTime = Math.min(dt, Math.max(0, threshold - c.trainingProgress) / rate);
+      const trainCost = TRAINING_GOLD_PER_SEC * paidTime;
+      if (this.gold + 1e-8 < trainCost) {
+        this.mentioneOnce('trainGold', MENTOR_LINES.trainGold);
+        c.job = JobType.Idle;
+        c.jobTarget = null;
+        return;
+      }
+      this.gold = Math.max(0, this.gold - trainCost);
+      c.trainNeed = Math.max(0, c.trainNeed - 30 * paidTime);
+      c.trainingProgress += paidTime * rate;
       if (sparring) this.mentioneOnce('pitSpar', MENTOR_LINES.pitSpar);
-      const names: Record<string, string> = {
-        rattlekin: 'Rattlekin',
-        emberling: 'Emberling',
-        skitterwing: 'Skitterwing',
-        gravemage: 'Gravemage',
-        thornwitch: 'Thornwitch',
-        bonewretch: 'Bonewretch',
-        nightleech: 'Nightleech',
-        forgebrute: 'Forgebrute',
-        ironhide: 'Ironhide',
-        ashreaver: 'Ashreaver',
-      };
-      const name = names[c.kind] ?? 'Minion';
+      const name = KIND_NAMES[c.kind] ?? 'Minion';
+      const promoted = c.trainingProgress + 1e-8 >= threshold;
       // Training Room — ~8s per level up to 4
-      if (!onPit && c.workTimer > 8 && c.level < 4) {
+      if (!onPit && promoted) {
         c.level++;
         c.maxHp += 15;
         c.hp = c.maxHp;
         c.damage += 3;
-        c.workTimer = 0;
+        c.trainingProgress = 0;
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 1, c.wz), 0xffaa44, 0.6);
         this.hud.sayNow(`${name} reaches training level ${c.level}!`);
       }
       // Combat Pit — ~12s per level from 4 → 10 (DK2-style extension)
-      if (onPit && c.workTimer > 12 && c.level >= 4 && c.level < 10) {
+      if (onPit && promoted) {
         c.level++;
         c.maxHp += 18;
         c.hp = c.maxHp;
         c.damage += 4;
         c.bloodedFor = PIT_BLOOD_SEC;
-        c.workTimer = 0;
+        c.trainingProgress = 0;
         this.floatWorld(c.wx, c.wz, 'BLOODIED', '#ff6040');
         this.mentioneOnce('pitBlood', MENTOR_LINES.pitBlood);
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 1.15, c.wz), 0xff6040, 0.75);
@@ -9458,31 +9600,12 @@ export class Game {
           MENTOR_LINES.combatLevelUp.replace('%n', name).replace('%l', String(c.level))
         );
       }
-      // If they outgrew Training Room, leave so assignJobs can send them to Pit
-      if (!onPit && c.level >= 4 && this.grid.countRoom(RoomType.CombatPit) > 0) {
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-      } else if (c.trainNeed < 5 || (onPit && c.level >= 10)) {
+      if (promoted || (!c.orderedTraining && c.trainNeed < 5)) {
+        c.orderedTraining = false;
         c.job = JobType.Idle;
         c.jobTarget = null;
       }
     } else if (c.job === JobType.Pray) {
-      if (!c.jobTarget) {
-        c.job = JobType.Idle;
-        return;
-      }
-      if (!arrived && c.path.length > 0) return;
-      if (c.x !== c.jobTarget.x || c.y !== c.jobTarget.y) {
-        const path = this.pathFor(c, c.jobTarget.x, c.jobTarget.y);
-        if (path) c.setPath(path);
-        return;
-      }
-      const tile = this.grid.get(c.x, c.y);
-      if (!tile || tile.room !== RoomType.Temple) {
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-        return;
-      }
       c.setPath(null);
       c.workTimer += dt;
       this.safeMood(c, (Number.isFinite(c.mood) ? c.mood : 72) + 18 * dt);
@@ -9513,7 +9636,11 @@ export class Game {
       if (arrived || c.fleeTimer <= 0) {
         // Convert flee into sleep at Lair if possible
         if (c.jobTarget && this.grid.get(c.jobTarget.x, c.jobTarget.y)?.room === RoomType.Lair) {
-          this.assignSleep(c);
+          if (!this.assignSleep(c)) {
+            c.job = JobType.Idle;
+            c.jobTarget = null;
+            c.setPath(null);
+          }
         } else {
           c.job = JobType.Idle;
           c.setPath(null);
@@ -9532,22 +9659,6 @@ export class Game {
         }
       }
     } else if (c.job === JobType.Gamble) {
-      if (!c.jobTarget) {
-        c.job = JobType.Idle;
-        return;
-      }
-      if (!arrived && c.path.length > 0) return;
-      if (c.x !== c.jobTarget.x || c.y !== c.jobTarget.y) {
-        const path = this.pathFor(c, c.jobTarget.x, c.jobTarget.y);
-        if (path) c.setPath(path);
-        return;
-      }
-      const den = this.grid.get(c.x, c.y);
-      if (!den || den.room !== RoomType.Casino) {
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-        return;
-      }
       c.setPath(null);
       c.workTimer += dt;
       if (Math.random() < dt * 0.8) {
@@ -9569,8 +9680,8 @@ export class Game {
   }
 
   private updateHeroJob(c: Creature, dt: number): void {
+    if (!c.alive || c.held || c.knockedOut || c.isPrisoner) return;
     if (c.goldCarried <= 0) this.tryStealTreasury(c);
-    if (!c.alive) return;
     if (c.goldCarried > 0) {
       if (this.tryHeroEscape(c)) return;
       this.doCombat(c, dt);
@@ -9592,7 +9703,7 @@ export class Game {
       );
       const gx = foe ? foe.x : hx0;
       const gy = foe ? foe.y : hy0;
-      if (Math.hypot(c.x - gx, c.y - gy) > 1.2) {
+      if (foe ? this.needsApproach(c, foe) : Math.hypot(c.x - gx, c.y - gy) > 1.2) {
         const path = this.grid.findPath(c.x, c.y, gx, gy, { forHero: true, allowHazard: true });
         if (path) c.setPath(path);
       }
@@ -10277,6 +10388,7 @@ export class Game {
         o.alive &&
         o !== c &&
         o.isHero !== c.isHero &&
+        !o.held &&
         !o.isWorker &&
         !o.knockedOut &&
         !o.isPrisoner &&
@@ -10287,7 +10399,8 @@ export class Game {
     const extra =
       c.isHero
         ? this.creatures.filter(
-            (o) => o.alive && o.isWorker && Math.hypot(o.x - c.x, o.y - c.y) < 1.35
+            (o) => o.alive && o.isWorker && !o.held && !o.knockedOut && !o.isPrisoner &&
+              Math.hypot(o.x - c.x, o.y - c.y) < 1.35 && this.grid.hasLineOfSight(c.x, c.y, o.x, o.y)
           )
         : [];
     const targets = foes.length ? foes : extra;

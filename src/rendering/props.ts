@@ -253,6 +253,11 @@ class PB {
       this.quadOut(fz(-1, -1, s), fz(1, -1, s), fz(1, 1, s), fz(-1, 1, s));
     }
     if (b > 1e-5) {
+      // Polished corner wear uses the existing chamfers on all room furnishings.
+      if (this.bk !== GLOW) {
+        const gain = this.bk === METAL ? 1.34 : 1.19;
+        this.col = [this.col[0] * gain, this.col[1] * gain, this.col[2] * gain];
+      }
       for (const a of S)
         for (const c of S) {
           this.quadOut(fy(-1, a, c), fy(1, a, c), fz(1, a, c), fz(-1, a, c));
@@ -2477,6 +2482,7 @@ export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: 
   if (!g) {
     const p = new PB(0x9e3779b1 ^ Math.imul(key + 1, 2654435761));
     fn(p, v, mask);
+    threshold(p, room, mask);
     g = p.build();
     roomCache.set(key, g);
   }
@@ -2538,6 +2544,10 @@ export function doorFrameGeo(): PropGeo {
     for (const sz of [-1, 1]) p.at(0, H + 0.35, sz * (D / 2 + 0.045), sz > 0 ? 0 : PI, () => glyph(p, 0, 0, 0, 1, 0.8, 0xff5a20, 1.3));
     // threshold
     p.slab(hw * 2, 0.03, D - 0.1, 0, 0, 0, C.stoneD, { bev: 0.012 });
+    for (const z of [-1, 1]) for (const side of [-1, 1]) {
+      p.box(0.65, 0.022, 0.012, side * 0.55, H + 0.11, z * (D / 2 + 0.034), C.goldD, { b: METAL, bev: 0 });
+      p.box(0.062, 0.062, 0.018, side * 0.19, H + 0.11, z * (D / 2 + 0.038), C.iron, { b: METAL, rz: PI / 4 });
+    }
   });
 }
 
@@ -2570,6 +2580,14 @@ export function doorLeafGeo(): PropGeo {
       p.torus(0.045, 0.01, W - 0.13, 0.97, sz * (T / 2 + 0.02), C.steel, { b: METAL, seg: 8, tseg: 3 });
       p.sph(0.016, W - 0.13, 1.03, sz * (T / 2 + 0.016), C.steel, { b: METAL, seg: 5, tseg: 3 });
     }
+    // Notched iron strapping and bronze escutcheon around the ring pull.
+    for (const side of [-1, 1]) {
+      for (const y of [0.32, 0.95, 1.58]) {
+        p.box(0.065, 0.065, 0.012, 0.072, y, side * (T / 2 + 0.011), C.goldD, { b: METAL, rz: PI / 4 });
+        p.box(0.36, 0.008, 0.006, 0.31, y + 0.017, side * (T / 2 + 0.013), C.steel, { b: METAL, bev: 0 });
+      }
+      p.torus(0.032, 0.006, W - 0.13, 1.033, side * (T / 2 + 0.015), C.goldD, { b: METAL, seg: 12, tseg: 4 });
+    }
   });
 }
 
@@ -2595,6 +2613,11 @@ export function sentryBaseGeo(): PropGeo {
     p.slab(0.16, 0.34, 0.16, 0.43, 0.26, 0.2, C.wood, { ry: 0.4 });
     for (let i = 0; i < 4; i++) p.cyl(0.01, 0.01, 0.34, 0.43 + p.r(-0.04, 0.04), 0.6, 0.2 + p.r(-0.04, 0.04), C.woodL, { seg: 4, rx: p.r(-0.1, 0.1) });
     for (let i = 0; i < 4; i++) p.box(0.04, 0.06, 0.004, 0.43 + p.r(-0.04, 0.04), 0.76, 0.2 + p.r(-0.04, 0.04), 0xa02828, { ry: p.r(PI), bev: 0 });
+    for (let i = 0; i < 16; i++) {
+      const a = i * PI / 8;
+      p.box(0.036, i % 4 ? 0.045 : 0.088, 0.025, Math.cos(a) * 0.336, 0.69, Math.sin(a) * 0.336,
+        C.goldD, { b: METAL, ry: PI / 2 - a, bev: 0 });
+    }
   });
 }
 
@@ -2656,10 +2679,12 @@ export function rallyFlagGeo(): PropGeo {
     p.at(0, 0, 0.045, 0, () => {
       p.cyl(0.018, 0.018, 0.84, 0, H - 0.22, 0, C.woodD, { rz: PI / 2, seg: 6 });
       for (const sx of [-1, 1]) p.cyl(0, 0.03, 0.09, sx * 0.46, H - 0.22, 0, C.gold, { b: METAL, seg: 5, rz: sx * -PI / 2 });
-      p.cloth(0.74, 1.35, 12, 16, 0, H - 0.23, 0.02, 0x8a1418, {
+      p.cloth(0.74, 1.35, 30, 40, 0, H - 0.23, 0.02, 0x8a1418, {
         wave: (u, v) => Math.sin(u * 6.5 + v * 3) * 0.045 * v + Math.sin(v * 7 + 1) * 0.015,
         dag: 0.22, teeth: 3, j: 0.03,
         colFn: (u, v) => {
+          if (Math.abs(u - 0.5) > 0.45 && Math.floor(v * 36) % 2) return 0xffd474;
+          if (Math.abs(Math.abs(u - 0.5) - 0.37) < 0.018) return 0xb07e38;
           if (u < 0.09 || u > 0.91 || v < 0.05) return 0xc89a2c;
           if (v > 0.74 && v < 0.79) return 0xc89a2c;
           // original sigil: horned eye over a claw
@@ -2721,6 +2746,15 @@ export function bridgeGeo(stone: boolean): PropGeo {
         }
       }
     }
+    for (const side of [-1, 1]) for (const z of [-0.9, 0.9]) {
+      if (stone) {
+        p.torus(0.123, 0.009, 0.9 * side, TOP + 0.448, z, C.goldD,
+          { b: METAL, seg: 4, tseg: 4, rx: PI / 2, rz: PI / 4 });
+      } else {
+        for (const y of [0.09, 0.44]) p.cyl(0.061, 0.063, 0.028, side * 0.93, TOP + y, z,
+          C.ironD, { b: METAL, seg: 8 });
+      }
+    }
   });
 }
 
@@ -2740,6 +2774,11 @@ export function torchSconceGeo(): PropGeo {
     p.tube([[0, 0.06, 0.02], [0, 0.05, 0.14], [0, 0.03, 0.22]], 0.013, C.iron, { b: METAL, seg: 5 });
     // shaft leans out to the socket
     const fy = TORCH_FLAME_Y, fz = TORCH_FLAME_Z;
+    // A steady flame core remains visible between sparks on lower settings.
+    p.tube([[0, fy - 0.01, fz], [0.014, fy + 0.09, fz], [-0.019, fy + 0.19, fz], [0.01, fy + 0.31, fz]],
+      t => 0.077 * Math.pow(1 - t, 0.74), 0xff8d26, { b: GLOW, g: 3.1, seg: 7 });
+    p.tube([[0, fy, fz + 0.04], [0, fy + 0.076, fz + 0.047], [0.037, fy + 0.17, fz + 0.026]],
+      t => 0.048 * (1 - t), 0xffdf71, { b: GLOW, g: 3.6, seg: 5 });
     const base: V = [0, -0.14, 0.2], top: V = [0, fy - 0.1, fz - 0.03];
     p.tube([base, top], (t) => 0.022 + t * 0.012, C.wood, { seg: 6 });
     p.sph(0.026, base[0], base[1], base[2], C.woodD, { seg: 5 });
@@ -2756,6 +2795,10 @@ export function torchSconceGeo(): PropGeo {
       }
       p.cyl(0.05, 0.045, 0.02, 0, 0.09, 0, 0x140e0a, { seg: 7 });
     }, 1, 0.3);
+    for (const side of [-1, 1]) {
+      p.tube([[side * 0.016, fy + 0.006, fz], [side * 0.069, fy + 0.073, fz - 0.008],
+        [side * 0.052, fy + 0.154, fz]], t => 0.034 * (1 - t), 0xff5318, { b: GLOW, seg: 5, g: 1.75 });
+    }
   });
 }
 
@@ -2830,6 +2873,17 @@ export function heartPedestalGeo(): PropGeo {
       p.cyl(0, 0.06, 0.3, Math.cos(a) * 0.56, 0.53, Math.sin(a) * 0.56, obs, { seg: 5, ry: -a, rz: 0.35 });
       p.sph(0.03, Math.cos(a) * 0.72, 0.3, Math.sin(a) * 0.72, RED, { b: GLOW, g: 2.0, seg: 4, tseg: 2, sy: 1.6 });
     }
+    // Brass chase around each obsidian step and tiny glowing slots in its blocks.
+    for (const [r, y] of [[0.927, 0.129], [0.784, 0.256], [0.59, 0.403]]) {
+      p.ring(r - 0.017, r, 0, y + 0.005, 0, C.goldD, { b: METAL, seg: 32 });
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i + 0.5) * TAU / 16;
+      p.box(0.058, 0.008, 0.058, Math.cos(a) * 0.895, 0.192, Math.sin(a) * 0.895,
+        C.gold, { b: METAL, ry: PI / 4 - a, bev: 0 });
+      p.box(0.033, 0.01, 0.033, Math.cos(a) * 0.895, 0.196, Math.sin(a) * 0.895,
+        RED, { b: GLOW, g: 1.9, ry: PI / 4 - a, bev: 0 });
+    }
   });
 }
 
@@ -2842,13 +2896,21 @@ export function spikeTrapGeo(): PropGeo {
       const a = (i / 8) * TAU + PI / 8;
       p.sph(0.028, Math.cos(a) * 0.59, 0.07, Math.sin(a) * 0.59, C.steel, { b: METAL, seg: 6, tseg: 3 });
     }
+    p.ring(0.472, 0.49, 0, 0.074, 0, 0xff4627, { b: GLOW, g: 1.45, seg: 32 });
     const spike = (x: number, z: number, h: number) => {
+      p.torus(0.065, 0.011, x, 0.1, z, 0xbd7c42, { b: METAL, seg: 8, tseg: 3, rx: PI / 2 });
       p.cyl(0.062, 0.07, 0.03, x, 0.085, z, 0x14100e, { seg: 8 });
       p.cyl(0.001, 0.048, h, x, 0.08 + h / 2, z, C.steel, { b: METAL, seg: 5 });
     };
     spike(0, 0, 0.46);
     for (let i = 0; i < 5; i++) spike(Math.cos((i / 5) * TAU) * 0.22, Math.sin((i / 5) * TAU) * 0.22, p.r(0.32, 0.4));
     for (let i = 0; i < 9; i++) spike(Math.cos((i / 9) * TAU + 0.3) * 0.4, Math.sin((i / 9) * TAU + 0.3) * 0.4, p.r(0.24, 0.32));
+    p.ring(0.305, 0.318, 0, 0.073, 0, C.goldD, { b: METAL, seg: 32 });
+    for (let i = 0; i < 8; i++) {
+      const a = i * PI / 4;
+      p.box(0.046, 0.009, 0.046, 0.558 * Math.cos(a), 0.075, 0.558 * Math.sin(a),
+        0xff672d, { b: GLOW, g: 1.05, ry: PI / 4 - a, bev: 0 });
+    }
   });
 }
 
@@ -2869,9 +2931,32 @@ export function heroGateGeo(): PropGeo {
       p.box(0.27, 0.22, i === 4 ? 0.46 : 0.36, Math.cos(a) * 0.72, 1.8 + Math.sin(a) * 0.55, 0, i % 2 ? C.stone : C.stoneL, { rz: a - PI / 2, bev: 0.035 });
     }
     p.sph(0.1, 0, 2.42, 0.2, 0xffd870, { b: GLOW, seg: 10, tseg: 7 });
+    // Sapphire inlay behind the arch stones and a sunburst over the keystone.
+    for (const side of [-1, 1]) {
+      p.box(0.036, 1.25, 0.06, 0.56 * side, 0.984, 0, 0x68cfff, { b: GLOW, g: 1.9 });
+      for (let i = 0; i < 5; i++) p.cyl(0, 0.056, 0.34 - i * 0.036, side * (0.12 + 0.062 * i),
+        2.51 - 0.022 * i, 0.12, 0xeab667, { b: METAL, seg: 5, rz: -side * (0.29 + 0.22 * i) });
+    }
+    p.torus(0.155, 0.021, 0, 2.42, 0.203, 0xffd069, { b: METAL, seg: 24, tseg: 5 });
     // shimmering motes standing in for the portal veil
     for (let i = 0; i < 46; i++) {
       p.sph(p.r(0.014, 0.034), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
+    }
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 10; j++) {
+        const a = j * TAU / 10;
+        p.cyl(0.009, 0.012, 1.105, side * 0.72 + 0.148 * Math.sin(a), 0.985,
+          0.148 * Math.cos(a), C.stoneL, { seg: 5 });
+      }
+      for (const y of [0.49, 0.95, 1.49]) p.torus(0.155, 0.009, side * 0.72, y, 0, C.goldD,
+        { b: METAL, seg: 16, tseg: 4, rx: PI / 2 });
+    }
+    for (let j = 1; j < 8; j++) {
+      if (j === 4) continue;
+      const a = j * PI / 8;
+      const x = Math.cos(a) * 0.72, y = 1.8 + Math.sin(a) * 0.55;
+      p.box(0.097, 0.097, 0.016, x, y, 0.18, C.goldD, { b: METAL, rz: a - PI / 4 });
+      p.box(0.058, 0.058, 0.012, x, y, 0.19, 0x68cfff, { b: GLOW, rz: a - PI / 4, g: 1.3 });
     }
   });
 }
@@ -2889,6 +2974,57 @@ export function gemClusterGeo(tileX: number, tileY: number): PropGeo {
       const rz = p.r(-0.45, 0.45);
       const rx = p.r(-0.45, 0.45);
       p.cyl(0.001, p.r(0.06, 0.12), h, x, h * 0.42, z, col, { b: GLOW, seg: 5, rz, rx });
+    }
+  });
+}
+
+// The enamel strip follows only the outside of a room. Each workshop, etc.
+// shares one cached design across all the chunks where that floor appears.
+const enamel: Record<Exclude<RoomType, RoomType.None>, number> = {
+  [RoomType.Treasury]: 0xffbe38, [RoomType.Lair]: 0xb478db,
+  [RoomType.Hatchery]: 0x98ca42, [RoomType.Training]: 0xe36338,
+  [RoomType.Library]: 0x569eff, [RoomType.Portal]: 0xc059ff,
+  [RoomType.Guard]: 0x77bfff, [RoomType.Workshop]: 0xf48f42,
+  [RoomType.Prison]: 0x8396af, [RoomType.Torture]: 0xc52239,
+  [RoomType.Graveyard]: 0x46d7bd, [RoomType.Temple]: 0xffea9d,
+  [RoomType.CombatPit]: 0xef4e26, [RoomType.Casino]: 0x31d685,
+};
+
+function threshold(p: PB, room: RoomType, mask: number): void {
+  if (room === RoomType.None) return;
+  onEdges(p, mask, () => {
+    p.box(2, 0.024, 0.14, 0, 0.008, -0.925, 0x30242d);
+    for (const z of [-0.88, -0.975]) {
+      p.box(1.99, 0.018, 0.018, 0, 0.023, z, 0xe8ae5a, { b: METAL });
+    }
+    for (const s of [-1, 1]) {
+      p.box(0.62, 0.008, 0.021, 0.46 * s, 0.025, -0.926, enamel[room], { b: GLOW, g: 0.68 });
+      p.box(0.06, 0.016, 0.06, 0.83 * s, 0.03, -0.926, 0xffd17c, { b: METAL, ry: PI / 4 });
+    }
+    p.box(0.14, 0.025, 0.14, 0, 0.026, -0.89, 0xe8ae5a, { b: METAL, ry: PI / 4 });
+    p.box(0.094, 0.018, 0.094, 0, 0.04, -0.89, enamel[room], { b: GLOW, g: 1.15, ry: PI / 4 });
+    p.box(0.048, 0.008, 0.048, 0, 0.05, -0.89, C.gold, { b: METAL, ry: PI / 4, bev: 0 });
+    for (const side of [-1, 1]) {
+      for (const x of [0.196, 0.712]) p.box(0.045, 0.011, 0.045, side * x, 0.032, -0.926,
+        C.goldD, { b: METAL, ry: PI / 4, bev: 0 });
+    }
+  });
+}
+
+/** Fractured outcrops stand proud of the height field, clustered along a seam. */
+export function outcropGeo(x: number, y: number, ore: boolean): PropGeo {
+  const v = hash2(x, y) % 12;
+  return once((ore ? 'ore' : 'shale') + v, v + 415, (p) => {
+    p.aoOn = false;
+    for (let i = 0; i < (ore ? 9 : 5); i++) {
+      const dx = p.r(-0.7, 0.7), dz = Math.sin(dx * 4 + v) * 0.29 + p.r(-0.25, 0.25);
+      const r = p.r(0.09, ore ? 0.25 : 0.39);
+      const h = p.r(0.13, 0.42);
+      p.cyl(r * 0.67, r, h + 0.28, dx, h * 0.5 - 0.28, dz,
+        ore ? p.pick([0x916022, 0xdf8f25, 0xfdb540]) : p.pick([0x434355, 0x464858, 0x333645]),
+        { b: ore ? METAL : MATTE, seg: 5, ry: p.r(PI), rx: p.r(-0.5, 0.5), rz: 0.36, j: 0.14 });
+      if (ore && i % 2 === 0) p.cyl(0.018, r * 0.58, 0.23, dx, h - 0.14, dz, 0xffad26,
+        { b: GLOW, seg: 4, g: 1.1, rz: 0.45 });
     }
   });
 }

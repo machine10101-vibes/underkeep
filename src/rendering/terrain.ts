@@ -12,6 +12,7 @@ import { DoorState, RoomType, TILE_SIZE, Tile, TileKind, TrapType, isDiggableKin
 import {
   PropGeo,
   bridgeGeo,
+  outcropGeo,
   doorFrameGeo,
   heartPedestalGeo,
   rallyFlagGeo,
@@ -120,7 +121,7 @@ function vnoise(x: number, z: number, seed: number): number {
 }
 
 const ROOM_FLOOR: Record<number, { s: SurfBucket; c: [number, number, number] }> = {
-  [RoomType.None]: { s: 'flag', c: [0.86, 0.8, 0.72] },
+  [RoomType.None]: { s: 'flag', c: [0.96, 1.0, 1.05] },
   [RoomType.Treasury]: { s: 'marble', c: [1.0, 0.82, 0.5] },
   [RoomType.Lair]: { s: 'straw', c: [0.56, 0.44, 0.46] },
   [RoomType.Hatchery]: { s: 'straw', c: [1.0, 0.94, 0.66] },
@@ -314,7 +315,7 @@ export class TerrainMesher {
     const dd = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + e * fx) * fy;
     const t = Math.max(0, Math.min(1, (dd - 1) / (DEPTH_REACH - 1)));
     const sm = t * t * (3 - 2 * t);
-    return 1 - 0.56 * sm;
+    return 1 - 0.68 * sm;
   }
 
   private at(x: number, y: number): Info {
@@ -365,8 +366,8 @@ export class TerrainMesher {
     if (pc.w <= 0) return out.set(x, h, z);
     const dx = (vnoise(x * 0.85, z * 0.85, 1) - 0.5) * 0.36;
     const dz = (vnoise(x * 0.85, z * 0.85, 2) - 0.5) * 0.36;
-    const dy = (vnoise(x * 0.6, z * 0.6, 3) - 0.5) * 0.34 + (vnoise(x * 2.1, z * 2.1, 4) - 0.5) * 0.12;
-    const drop = pc.open ? 0.2 : 0;
+    const dy = (vnoise(x * 0.6, z * 0.6, 3) - 0.5) * 0.54 + (vnoise(x * 2.1, z * 2.1, 4) - 0.5) * 0.12;
+    const drop = pc.open ? 0.28 : 0;
     return out.set(x + dx, h + dy - drop, z + dz);
   }
 
@@ -495,9 +496,10 @@ export class TerrainMesher {
               }
               // solid ground recedes: warm and lit at the dig face, cool and dim deep inside
               const ds = this.depthShade(ci, cj);
-              r *= ds;
-              g *= ds;
-              bl *= ds + (1 - ds) * 0.22;
+              const mineral = vnoise(q[k].x * 0.27, q[k].z * 0.27, 71);
+              r *= ds * (0.56 + 0.78 * mineral);
+              g *= ds * (0.83 + 0.36 * mineral);
+              bl *= ds * (1.39 - 0.51 * mineral) + (1 - ds) * 0.32;
             }
           }
           cols[k * 3] = r;
@@ -659,6 +661,10 @@ export class TerrainMesher {
               }
             }
           }
+        }
+        const ore = t.kind === TileKind.Gold && !t.fortified;
+        if (ore || (t.kind === TileKind.Rock && hash2(tx, ty, 58) > 0.65)) {
+          this.appendProp(outcropGeo(tx, ty, ore), w.x, inf.h, w.z, hash2(tx, ty, 28) * Math.PI);
         }
         if (!t.explored) continue;
 

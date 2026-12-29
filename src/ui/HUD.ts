@@ -201,6 +201,7 @@ export class HUD {
   onToolChange: ((tool: ToolMode) => void) | null = null;
   onSpell: ((spell: SpellId) => void) | null = null;
   onOverlayContinue: (() => void) | null = null;
+  onSave: (() => boolean) | null = null;
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
@@ -213,6 +214,8 @@ export class HUD {
   /** A menu, help sheet, log or briefing card opened or closed — the game holds the clock while one is up. */
   onModalChange: ((open: boolean) => void) | null = null;
   onQuality: ((q: QualityId) => void) | null = null;
+  onRaidFocus: (() => void) | null = null;
+  onReserve: (() => void) | null = null;
   onCycle: ((which: 'workers' | 'minions') => void) | null = null;
   onRosterOpen: (() => void) | null = null;
 
@@ -236,6 +239,7 @@ export class HUD {
   private mentorText = byId('mentor-text')!;
   private tooltipEl = byId('tooltip')!;
   private hoverEl = byId('hover-info')!;
+  briefingVisible = false;
   private overlay = byId('overlay')!;
   private overlayTitle = byId('overlay-title')!;
   private overlayMsg = byId('overlay-msg')!;
@@ -270,6 +274,7 @@ export class HUD {
   private missionKey = '';
   private hoverKey = '';
   private inspKey = '';
+  private actionKey = '';
   private rosterKey = '';
   private attractKey = '';
   private buildKey = '';
@@ -514,6 +519,10 @@ export class HUD {
     byId('btn-menu')?.addEventListener('click', () => this.toggleMenu());
     byId('btn-help')?.addEventListener('click', () => this.toggleHelp());
     byId('btn-log')?.addEventListener('click', () => this.toggleLog());
+    const save = byId('menu-save');
+    save?.addEventListener('click', () => {
+      save.textContent = this.onSave?.() ? 'Saved on this device' : 'Save failed · Retry';
+    });
     byId('menu-resume')?.addEventListener('click', () => this.closeModal());
     byId('menu-help')?.addEventListener('click', () => this.setModal('help'));
     byId('help-close')?.addEventListener('click', () => this.closeModal());
@@ -547,6 +556,8 @@ export class HUD {
         if (s === 0 || s === 1 || s === 2 || s === 3) this.onSpeed?.(s);
       });
     });
+    this.waveEl?.addEventListener('click', () => this.onRaidFocus?.());
+    this.paydayChip?.addEventListener('click', () => this.onReserve?.());
     byId('stat-workers')?.addEventListener('click', () => this.onCycle?.('workers'));
     byId('stat-creatures')?.addEventListener('click', () => this.onCycle?.('minions'));
     byId('stat-heart')?.addEventListener('click', () => this.onCamera?.('home'));
@@ -674,7 +685,8 @@ export class HUD {
         return {
           title: 'Payday',
           body: s.paydayDue > 0 ? `${s.paydayDue} gold due in ${Math.ceil(s.paydayIn)}s.` : `Next payday in ${Math.ceil(s.paydayIn)}s. Nobody is owed yet.`,
-          tip: 'Minions are paid from the vault. Unpaid minions sulk — and may walk out.',
+          tip: this.reserveWages ? 'Wages protected from training and wagers. Tap to release.' :
+            'Tap to protect wages from training and wagers. You can still spend gold directly.',
           warn: s.paydayDue > s.gold ? 'You cannot cover the next payday.' : undefined,
         };
       case 'workers':
@@ -848,6 +860,8 @@ export class HUD {
   }
 
   toggleMenu(): void {
+    const save = byId('menu-save');
+    if (save) save.textContent = 'Save dungeon';
     this.setModal(this.openModal === 'menu' ? null : 'menu');
   }
 
@@ -1020,6 +1034,13 @@ export class HUD {
     setText(this.workersEl, String(s.workers));
   }
 
+  private reserveWages = false;
+
+  setWageReserve(enabled: boolean): void {
+    this.reserveWages = enabled;
+    this.paydayChip?.setAttribute('aria-pressed', String(enabled));
+  }
+
   updateKeepVitals(opts: {
     goldCap: number;
     heartHp: number;
@@ -1047,7 +1068,9 @@ export class HUD {
     this.heartChip?.classList.toggle('low', hpPct < 50);
     const secs = Math.max(0, Math.ceil(opts.paydayIn));
     setText(this.paydayEl, `${secs}s`);
-    setText(this.paydayDueEl, opts.paydayDue > 0 ? `${opts.paydayDue}g due` : 'Payday');
+    const short = Math.ceil(opts.paydayDue - s.gold);
+    setText(this.paydayDueEl, short > 0 ? `${short}g short` :
+      this.reserveWages ? `${opts.paydayDue}g held` : opts.paydayDue > 0 ? `${opts.paydayDue}g due` : 'Payday');
     const every = opts.paydayEvery && opts.paydayEvery > 0 ? opts.paydayEvery : 48;
     setWidth(this.paydayBar, (1 - opts.paydayIn / every) * 100);
     this.paydayChip?.classList.toggle('short', opts.paydayDue > s.gold && opts.paydayDue > 0);
@@ -1159,7 +1182,11 @@ export class HUD {
     setText(el, text);
     el.classList.toggle('bad', !ok);
     el.hidden = false;
-    el.style.transform = `translate(${Math.round(clientX + 18)}px, ${Math.round(clientY + 18)}px)`;
+    // Flip the price tag beside the pointer at the edges of the screen.
+    const width = el.offsetWidth, height = el.offsetHeight;
+    const x = clientX + width + 26 <= innerWidth ? clientX + 18 : clientX - width - 18;
+    const y = clientY + height + 26 <= innerHeight ? clientY + 18 : clientY - height - 18;
+    el.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px)`;
   }
 
   hidePlaceTag(): void {
@@ -1269,7 +1296,7 @@ export class HUD {
 
       const facts: Array<[string, string]> = data.noBars || data.tone === 'foe' ? [] : [['Efficiency', `${Math.round(eff * 100)}%`]];
       for (const f of data.facts ?? []) facts.push(f);
-      const key = JSON.stringify([facts, data.note ?? '', data.actions ?? []]);
+      const key = JSON.stringify([facts, data.note ?? '']);
       if (key !== this.inspKey) {
         this.inspKey = key;
         const fEl = byId('insp-facts');
@@ -1278,6 +1305,11 @@ export class HUD {
             facts.map(([k, v]) => `<div class="fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
             (data.note ? `<p class="insp-note">${esc(data.note)}</p>` : '');
         }
+      }
+      // Live countdowns must not remove a button between pointerdown and click.
+      const actionsKey = JSON.stringify(data.actions ?? []);
+      if (actionsKey !== this.actionKey) {
+        this.actionKey = actionsKey;
         const aEl = byId('insp-actions');
         if (aEl) {
           aEl.innerHTML = (data.actions ?? [])
@@ -1397,21 +1429,28 @@ export class HUD {
             const solid = kind === 0 || kind === 1 || kind === 2 || kind === 11 || kind === 6;
             if (!explored && !solid) continue;
             let col: string;
-            if (kind === 0) col = '#23232e';
-            else if (kind === 1) col = opts.fortifiedAt?.(x, y) ? '#6a4436' : '#33221c';
+            if (kind === 0) col = '#252d40';
+            else if (kind === 1) col = opts.fortifiedAt?.(x, y) ? '#6a4436' : '#423234';
             else if (kind === 6) col = '#6a4436';
-            else if (kind === 2) col = '#c89a2e';
+            else if (kind === 2) col = '#e2ad46';
             else if (kind === 11) col = '#4a86d8';
             else if (kind === 3) col = '#5a4638';
-            else if (kind === 4) col = MINIMAP_ROOM_COLORS[opts.roomAt?.(x, y) ?? 0] ?? '#8a7a68';
+            else if (kind === 4) col = MINIMAP_ROOM_COLORS[opts.roomAt?.(x, y) ?? 0] ?? '#8390a6';
             else if (kind === 5) col = '#ff3838';
             else if (kind === 7) col = '#e2521c';
             else if (kind === 8) col = '#2c6a86';
             else if (kind === 9 || kind === 10) col = '#9a7a50';
             else if (kind === 12) col = '#e8e8ff';
-            else col = '#33221c';
+            else col = '#423234';
             b.fillStyle = col;
             b.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+            if (solid && kind !== 2 && kind !== 11) {
+              b.fillStyle = 'rgba(6,10,20,0.22)';
+              b.fillRect(ox + x * cell, oy + (y + 1) * cell - 1, cell, 1);
+            } else if (kind === 2 || kind === 11) {
+              b.fillStyle = kind === 2 ? '#ffe19c' : '#abf5ff';
+              b.fillRect(ox + x * cell + 1, oy + y * cell + 1, cell / 2, 1);
+            }
             const mark = opts.markAt?.(x, y) ?? 0;
             if (mark) {
               b.fillStyle = mark === 1 ? 'rgba(255,150,40,0.85)' : mark === 2 ? 'rgba(90,160,255,0.85)' : 'rgba(170,190,220,0.7)';
@@ -1504,7 +1543,7 @@ export class HUD {
     if (this.overlayExtra) {
       let html = '';
       if (extra?.bullets?.length) {
-        html += '<ul class="overlay-bullets">' + extra.bullets.map((b) => `<li>${esc(b)}</li>`).join('') + '</ul>';
+        html += '<ul class="overlay-bullets">' + extra.bullets.map((b, i) => `<li>${icon(['dig', 'portal', 'lair', 'guard'][i] ?? 'heart')}<span>${esc(b)}</span></li>`).join('') + '</ul>';
       }
       if (extra?.stats?.length) {
         html +=
@@ -1514,6 +1553,8 @@ export class HUD {
       }
       this.overlayExtra.innerHTML = html;
     }
+    this.briefingVisible = extra?.tone === 'brief';
+    document.body.classList.toggle('briefing', this.briefingVisible);
     this.overlay.dataset.tone = extra?.tone ?? '';
     this.overlay.classList.remove('hidden');
     if (!was) this.onModalChange?.(true);
@@ -1521,6 +1562,8 @@ export class HUD {
 
   hideOverlay(): void {
     if (this.overlay.classList.contains('hidden')) return;
+    this.briefingVisible = false;
+    document.body.classList.remove('briefing');
     this.overlay.classList.add('hidden');
     if (!this.isModalOpen()) this.onModalChange?.(false);
   }

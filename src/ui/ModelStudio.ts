@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { studioStage } from '../rendering/studioStage';
+import { surface } from '../rendering/pbr';
 import {
   CREATURE_STATS,
   CreatureKind,
@@ -155,6 +157,7 @@ const CATALOG: CatalogEntry[] = [
     poses: CREATURE_POSES,
     build: () => creatureMesh(CreatureKind.HeroArcher),
   },
+  { id: 'brightbane', name: 'Sir Brightbane', group: 'Enemies', poses: CREATURE_POSES, build: () => creatureMesh(CreatureKind.HeroKnight) },
   { id: 'door-closed', name: 'Door (closed)', group: 'Items', build: () => corridor({ door: DoorState.Closed }) },
   { id: 'hero-gate', name: 'Hero Gate', group: 'Items', build: () => single({ kind: TileKind.HeroGate }) },
   { id: 'door-open', name: 'Door (open)', group: 'Items', build: () => corridor({ door: DoorState.Open }) },
@@ -211,15 +214,18 @@ export class ModelStudio {
   private animT = 0;
   private spherical = new THREE.Spherical(5.2, 1.08, 0.28);
   private look = new THREE.Vector3(0, 1, 0);
+  private fingers = new Map<number, THREE.Vector2>();
   private dragging = false;
   private dragBtn = 0;
   private lastX = 0;
   private lastY = 0;
   private autoSpin = false;
   private openFlag = false;
+  private previousCursor = '';
+  private plinth!: THREE.Group;
   private stage!: THREE.Group;
   private prevClear = new THREE.Color();
-  private digWall: THREE.Object3D | null = null;
+  private digWall: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial> | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -229,6 +235,10 @@ export class ModelStudio {
     kit = dungeon;
     this.scene.environment = dungeon.scene.environment;
     this.camera = new THREE.PerspectiveCamera(42, Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight), 0.08, 80);
+    if (matchMedia('(pointer: coarse)').matches) {
+      const hint = document.getElementById('studio-hint');
+      if (hint) hint.textContent = 'Drag to orbit · Pinch to zoom';
+    }
     this.root = document.getElementById('studio') as HTMLElement;
     this.listEl = document.getElementById('studio-list') as HTMLElement;
     this.poseEl = document.getElementById('studio-poses') as HTMLElement;
@@ -254,6 +264,8 @@ export class ModelStudio {
   }
 
   open(): void {
+    if (this.openFlag) return;
+    this.previousCursor = this.canvas.style.cursor;
     this.openFlag = true;
     this.root.hidden = false;
     const hud = document.getElementById('hud');
@@ -264,8 +276,11 @@ export class ModelStudio {
   }
 
   close(): void {
+    if (!this.openFlag) return;
+    this.canvas.style.cursor = this.previousCursor;
     this.openFlag = false;
     this.dragging = false;
+    this.fingers.clear();
     this.root.hidden = true;
     const hud = document.getElementById('hud');
     if (hud) hud.hidden = false;
@@ -274,12 +289,14 @@ export class ModelStudio {
   resize(w: number, h: number): void {
     this.camera.aspect = Math.max(1, w) / Math.max(1, h);
     this.camera.updateProjectionMatrix();
+    if (this.openFlag) this.fitCurrent();
   }
 
   tick(dt: number): void {
     if (!this.openFlag) return;
     this.animT += dt;
     if (this.autoSpin) this.spherical.theta += dt * 0.55;
+    kit.tickPreview(this.animT);
     this.applyPose(dt);
     this.updateCamera();
   }
@@ -293,54 +310,7 @@ export class ModelStudio {
   }
 
   private buildScene(): void {
-    this.scene.background = new THREE.Color(0x140c08);
-    this.scene.fog = new THREE.Fog(0x140c08, 14, 32);
-
-    this.scene.add(new THREE.HemisphereLight(0xffe8c8, 0x2a1810, 0.9));
-    const key = new THREE.DirectionalLight(0xfff0d0, 2.05);
-    key.position.set(4.5, 7.5, 5.5);
-    key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.bias = -0.0004;
-    key.shadow.camera.near = 0.5;
-    key.shadow.camera.far = 28;
-    key.shadow.camera.left = -6;
-    key.shadow.camera.right = 6;
-    key.shadow.camera.top = 6;
-    key.shadow.camera.bottom = -6;
-    this.scene.add(key);
-
-    const fill = new THREE.DirectionalLight(0x88a0c8, 0.5);
-    fill.position.set(-6, 3.5, -2);
-    this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xff8040, 0.38);
-    rim.position.set(-2, 4, 7);
-    this.scene.add(rim);
-    this.scene.add(new THREE.AmbientLight(0x6a5040, 0.32));
-
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(7.2, 48),
-      new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.92, metalness: 0.08 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.55, 1.62, 48),
-      new THREE.MeshBasicMaterial({ color: 0xc08030, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.008;
-    this.scene.add(ring);
-
-    const grid = new THREE.GridHelper(8, 16, 0x6a4020, 0x2e2218);
-    grid.position.y = 0.004;
-    const gridMat = grid.material as THREE.Material;
-    gridMat.transparent = true;
-    gridMat.opacity = 0.32;
-    this.scene.add(grid);
-
+    this.plinth = studioStage(this.scene);
     this.stage = new THREE.Group();
     this.scene.add(this.stage);
   }
@@ -376,13 +346,20 @@ export class ModelStudio {
       (ev.currentTarget as HTMLButtonElement).classList.toggle('on', this.autoSpin);
     });
     window.addEventListener('keydown', (e) => {
+      if (this.openFlag && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && this.entry) {
+        const i = CATALOG.indexOf(this.entry) + (e.key === 'ArrowRight' ? 1 : -1);
+        this.select(CATALOG[(i + CATALOG.length) % CATALOG.length].id);
+        this.listEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'Escape' && this.openFlag) {
         this.close();
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         return;
       }
-      if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!e.repeat && !document.querySelector('#overlay:not(.hidden), .modal:not(.hidden)') && e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const t = e.target as HTMLElement | null;
         if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
         this.toggle();
@@ -395,6 +372,8 @@ export class ModelStudio {
     const onDown = (ev: PointerEvent) => {
       if (!this.openFlag) return;
       if (ev.target !== this.canvas) return;
+      if (this.fingers.size >= 2) return;
+      this.fingers.set(ev.pointerId, new THREE.Vector2(ev.clientX, ev.clientY));
       this.dragging = true;
       this.dragBtn = ev.button;
       this.lastX = ev.clientX;
@@ -405,6 +384,19 @@ export class ModelStudio {
     };
     const onMove = (ev: PointerEvent) => {
       if (!this.openFlag || !this.dragging) return;
+      const point = this.fingers.get(ev.pointerId);
+      if (!point) return;
+      if (this.fingers.size === 2) {
+        const [a, b] = this.fingers.values();
+        const previous = a.distanceTo(b);
+        point.set(ev.clientX, ev.clientY);
+        const distance = a.distanceTo(b);
+        if (distance > 2 && previous > 2) {
+          this.spherical.radius = THREE.MathUtils.clamp(this.spherical.radius * previous / distance, 0.38, 50);
+        }
+        return;
+      }
+      point.set(ev.clientX, ev.clientY);
       const dx = ev.clientX - this.lastX;
       const dy = ev.clientY - this.lastY;
       this.lastX = ev.clientX;
@@ -423,7 +415,13 @@ export class ModelStudio {
       }
     };
     const onUp = (ev: PointerEvent) => {
-      if (!this.dragging) return;
+      if (!this.fingers.delete(ev.pointerId)) return;
+      const remaining = this.fingers.values().next().value;
+      if (remaining) {
+        this.lastX = remaining.x;
+        this.lastY = remaining.y;
+        return;
+      }
       this.dragging = false;
       if (this.openFlag) this.canvas.style.cursor = 'grab';
       try {
@@ -435,6 +433,8 @@ export class ModelStudio {
     this.canvas.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    this.canvas.addEventListener('lostpointercapture', onUp);
     this.canvas.addEventListener('contextmenu', (ev) => {
       if (this.openFlag) ev.preventDefault();
     });
@@ -445,7 +445,7 @@ export class ModelStudio {
         ev.preventDefault();
         ev.stopPropagation();
         const next = this.spherical.radius * (ev.deltaY > 0 ? 1.08 : 0.92);
-        this.spherical.radius = Math.max(1.1, Math.min(22, next));
+        this.spherical.radius = Math.max(0.38, Math.min(50, next));
       },
       { passive: false, capture: true }
     );
@@ -454,6 +454,7 @@ export class ModelStudio {
   private select(id: string): void {
     const entry = CATALOG.find((e) => e.id === id);
     if (!entry) return;
+    if (this.digWall) this.digWall.visible = false;
     this.entry = entry;
     if (this.current) this.discard(this.current);
     this.current = entry.build();
@@ -463,6 +464,8 @@ export class ModelStudio {
     this.animT = 0;
     this.pose = entry.poses?.[0] ?? 'idle';
     this.titleEl.textContent = entry.name;
+    const kicker = this.root.querySelector('.studio-kicker');
+    if (kicker) kicker.textContent = entry.group + '  /  ' + String(CATALOG.indexOf(entry) + 1).padStart(2, '0') + ' of ' + CATALOG.length;
     this.listEl.querySelectorAll('.studio-item').forEach((btn) => {
       btn.classList.toggle('on', (btn as HTMLElement).dataset.id === id);
     });
@@ -475,6 +478,7 @@ export class ModelStudio {
     this.stage.remove(model);
     (model.userData.rig as CreatureRig | undefined)?.dispose();
     model.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
       if (o.userData.ownsGeometry) (o as THREE.Mesh).geometry.dispose();
     });
   }
@@ -504,15 +508,60 @@ export class ModelStudio {
 
   private fitCurrent(): void {
     if (!this.current) return;
+    this.applyPose(0);
     this.current.updateWorldMatrix(true, true);
-    const box = new THREE.Box3().setFromObject(this.current);
+    const box = new THREE.Box3();
+    const part = new THREE.Box3();
+    // Hidden variants and the selection ring are not part of the silhouette.
+    this.current.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      // An instanced mesh's source shape can be much larger than the finished
+      // pieces (such as the individual stitches around the gold pouch).
+      const shape = o instanceof THREE.InstancedMesh ? o : o.geometry;
+      if (!shape.boundingBox) shape.computeBoundingBox();
+      part.copy(shape.boundingBox!).applyMatrix4(o.matrixWorld);
+      box.union(part);
+    });
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     if (!Number.isFinite(center.y)) center.set(0, 0.8, 0);
     this.look.copy(center);
-    this.spherical.radius = Math.max(2.2, size.length() * 1.15);
-    this.spherical.phi = 1.2;
-    this.spherical.theta = 0.62;
+    const patch = this.current.userData.patch === true;
+    const phone = innerWidth <= 700;
+    const vacant = phone ? 0 : 184;
+    this.camera.setViewOffset(innerWidth, innerHeight, -vacant / 2, phone ? 34 : 0, innerWidth, innerHeight);
+    const aspect = Math.max(0.28, (innerWidth - vacant) / innerHeight);
+    const extent = Math.max(size.x, size.z);
+    const flying = this.entry?.id === 'skitterwing';
+    this.plinth.position.y = patch ? -0.33 : flying ? 0 : box.min.y - 0.004;
+    this.plinth.scale.setScalar(patch ? 4.66 : Math.max(0.28, size.y * 0.85, extent * 0.83));
+    this.spherical.phi = patch ? 0.81 : flying ? 0.98 : 1.29;
+    this.spherical.theta = patch ? 0.48 : 0.39;
+    const height = size.y + extent * (patch ? 0.85 : flying ? 0.52 : 0.16);
+    const width = extent * (patch ? 1.38 : 1.15);
+    const room = Math.max(0.35, Math.min(0.78, 1 - (phone ? 188 : 132) / innerHeight));
+    this.spherical.radius = Math.max(0.4, height / room, width / aspect) * 0.5 /
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) + 0.22 * extent;
+    const id = this.entry?.id;
+    if (id === 'keeper-hand' || id?.startsWith('flower-')) {
+      this.spherical.phi = id === 'keeper-hand' ? 0.62 : 0.32;
+      this.spherical.theta = id === 'keeper-hand' ? 2.44 : 0.39;
+      this.spherical.radius = extent * Math.max(2.18, 1.6 / aspect);
+    } else if (id === 'torch') {
+      this.look.set(0.44, 1.42, 0);
+      this.spherical.theta = -0.21;
+      this.spherical.phi = 1.21;
+      this.spherical.radius = Math.max(2.9, 2.35 / aspect);
+    } else if (id?.startsWith('door-')) {
+      this.spherical.theta = 0.07;
+      this.spherical.phi = 1.15;
+      this.spherical.radius = Math.max(5.75, 4.8 / aspect);
+    } else if ((this.entry?.group === 'Items' && patch) || id === 'heart') {
+      const tall = id === 'hero-gate' || id === 'rally' || id === 'heart';
+      this.look.y = tall ? 1.05 : id === 'spike' ? 0.22 : 0.8;
+      this.spherical.radius = Math.max(tall ? 5.35 : 4.5, 3.8 / aspect);
+      this.spherical.phi = tall ? 1.19 : 0.96;
+    }
     this.autoSpin = false;
     document.getElementById('studio-spin')?.classList.remove('on');
   }
@@ -525,6 +574,13 @@ export class ModelStudio {
 
   private applyPose(dt: number): void {
     if (!this.current || !this.entry) return;
+    const core = this.current.userData.heartCore as THREE.Mesh | undefined;
+    if (core) {
+      core.rotation.y = this.animT * 0.35;
+      core.scale.setScalar(1 + 0.08 * Math.pow(Math.max(0, Math.sin(this.animT * 7)), 5));
+    }
+    const light = this.current.userData.torchLight as THREE.PointLight | undefined;
+    if (light) light.intensity = 3.1 + 0.45 * Math.sin(17 * this.animT) + 0.23 * Math.cos(31 * this.animT);
     if (this.current.userData.portalAnimated) {
       const ring = this.current.userData.portalRing as THREE.Object3D | undefined;
       const core = this.current.userData.portalCore as THREE.Object3D | undefined;
@@ -542,24 +598,25 @@ export class ModelStudio {
     const rig = mesh.userData.rig as CreatureRig | undefined;
     if (rig) {
       const action: RigAction = pose === 'idle' ? 'idle' : pose === 'walk' ? 'walk' : pose === 'dig' ? 'dig' : 'attack';
-      if (pose === 'attack' && Math.floor(t / 1.2) !== Math.floor((t - dt) / 1.2)) rig.triggerAttack();
+      if (pose === 'attack' && (t <= dt || Math.floor(t / 1.2) !== Math.floor((t - dt) / 1.2))) rig.triggerAttack();
       rig.update({
         action, time: t, dt, moveSpeed: pose === 'walk' ? 3 : 0, selected: false, showHp: false,
-        hpFrac: 1, level: 1, tint: null, carrying: false, hostile: false,
+        hpFrac: 1, level: 1, tint: null, carrying: false, hostile: false, champion: this.entry?.id === 'brightbane',
       });
     }
     if (pose === 'dig') {
       if (!this.digWall) {
         this.digWall = new THREE.Mesh(
           new THREE.BoxGeometry(1.6, 1.6, 0.8),
-          new THREE.MeshStandardMaterial({ color: 0x7a5530, roughness: 0.95 })
+          new THREE.MeshStandardMaterial({ map: surface('earth').map, normalMap: surface('earth').normalMap, roughness: 0.95 })
         );
-        this.digWall.position.set(0, 0.8, 1.15);
+        this.digWall.position.set(-0.65, 0.36, 1.22);
+        this.digWall.scale.set(0.65, 0.45, 0.6);
         this.stage.add(this.digWall);
       }
+      this.digWall.visible = true;
     } else if (this.digWall) {
-      this.stage.remove(this.digWall);
-      this.digWall = null;
+      this.digWall.visible = false;
     }
   }
 }

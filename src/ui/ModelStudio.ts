@@ -515,8 +515,11 @@ export class ModelStudio {
     // Hidden variants and the selection ring are not part of the silhouette.
     this.current.traverseVisible((o) => {
       if (!(o instanceof THREE.Mesh)) return;
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      part.copy(o.geometry.boundingBox!).applyMatrix4(o.matrixWorld);
+      // An instanced mesh's source shape can be much larger than the finished
+      // pieces (such as the individual stitches around the gold pouch).
+      const shape = o instanceof THREE.InstancedMesh ? o : o.geometry;
+      if (!shape.boundingBox) shape.computeBoundingBox();
+      part.copy(shape.boundingBox!).applyMatrix4(o.matrixWorld);
       box.union(part);
     });
     const size = box.getSize(new THREE.Vector3());

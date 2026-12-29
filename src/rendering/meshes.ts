@@ -1840,23 +1840,67 @@ export function makeFortifiedWallMesh(): THREE.Group {
   return g;
 }
 
+/** Close-range finishes on the Keeper's items. Keep engravings in local space,
+ * including on instanced coins. No texture loads or extra meshes per coin. */
+export function detailItem(mat: THREE.MeshStandardMaterial, finish: 'coin' | 'leather' | 'horn' | 'bronze' | 'gem', scale = 1): THREE.MeshStandardMaterial {
+  const marks = {
+    coin: `
+      float r = length(q.xz);
+      float face = smoothstep(0.77, 0.96, abs(q.y));
+      float border = 1.0 - smoothstep(0.015, 0.065, abs(r - 0.77));
+      float stamp = 1.0 - smoothstep(0.015, 0.075, abs(abs(q.x) + abs(q.z) - 0.49));
+      float reed = sin(32.0 * atan(q.x, q.z + 0.00001));
+      float engraving = mix(0.25 * reed, -0.68 * max(stamp, border) + 0.24 * smoothstep(0.83, 0.94, r), face);`,
+    leather: `
+      vec2 uvHide = vec2(q.x + q.z * 0.5, q.y - q.z * 0.65);
+      float pores = sin(uvHide.x * 86.0 + sin(uvHide.y * 36.0) * 6.0) * cos(uvHide.y * 123.0 + uvHide.x * 23.0);
+      float folds = cos(uvHide.y * 48.0 + sin(q.x * 6.0 + q.z) * 1.8);
+      float engraving = 0.15 * pores + 0.13 * folds;`,
+    horn: `
+      float engraving = 0.16 * sin(atan(q.x, q.z + 0.00001) * 21.0 + 0.8 * q.y) + q.y * 0.14;`,
+    bronze: `
+      float lobes = sin(atan(q.x, q.z + 0.00001) * 14.0);
+      float engraving = -0.48 * (1.0 - smoothstep(0.015, 0.065, abs(abs(q.y) - 0.74)))
+        + 0.21 * lobes - 0.26 * (1.0 - smoothstep(0.02, 0.08, abs(q.y - lobes * 0.38)));`,
+    gem: `
+      vec3 cut = abs(q);
+      float line = min(cut.x, min(cut.y, cut.z));
+      float engraving = 0.88 * (1.0 - smoothstep(0.012, 0.037, abs(line - 0.071))) + 0.33 * sin(cut.y * 12.0);`,
+  };
+  const unit = finish === 'coin' ? 'vec3(0.085, 0.011, 0.085)' :
+    finish === 'horn' ? 'vec3(0.044, 0.095, 0.044)' : 'vec3(1.0)';
+  mat.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vItem;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvItem = position;');
+    sh.fragmentShader = 'varying vec3 vItem;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 q = vItem / (${unit} * ${scale.toFixed(4)});
+        ${marks[finish]}
+        engraving *= 1.0 - smoothstep(0.045, 0.27, length(fwidth(q)));
+        diffuseColor.rgb *= 1.0 + engraving;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor - engraving * 0.38, 0.1, 1.0);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= 1.0 + engraving;`);
+  };
+  mat.customProgramCacheKey = () => 'item-' + finish + scale;
+  return mat;
+}
+
 /** DK2-inspired health flower (5 petals). Red for minions, pale for heroes. */
 export function makeHealthFlower(hero = false): THREE.Group {
   const g = new THREE.Group();
   const petalMat = cachedMat('health-lacquer-' + hero, () =>
-    new THREE.MeshStandardMaterial({
+    detailItem(new THREE.MeshStandardMaterial({
       color: hero ? 0xfff2cd : 0xde1638, roughness: 0.29, metalness: 0.32,
       emissive: hero ? 0xffbd51 : 0xff0c2a, emissiveIntensity: 0.78,
-    }));
+    }), 'gem'));
   const petals: THREE.Mesh[] = [];
-  const petalGeo = cachedGeo('health-cut', () => {
-    const geom = new THREE.OctahedronGeometry(1);
-    geom.scale(0.105, 0.064, 0.175);
-    return geom;
-  });
+  const petalGeo = cachedGeo('health-cut', () => new THREE.OctahedronGeometry(1));
   for (let i = 0; i < 5; i++) {
     const petal = new THREE.Mesh(petalGeo, petalMat);
     const ang = (i / 5) * Math.PI * 2;
+    petal.scale.set(0.105, 0.064, 0.175);
     petal.position.set(Math.sin(ang) * 0.19, 0.035, Math.cos(ang) * 0.19);
     petal.rotation.set(0.18, ang, 0, 'YXZ');
     g.add(petal);
@@ -1886,7 +1930,7 @@ export function makeGoldBag(): THREE.Group {
       emissiveIntensity: 0.55,
     })
   );
-  const leather = cachedMat('sack-leather', () => new THREE.MeshStandardMaterial({ color: 0x88502b, roughness: 0.79 }));
+  const leather = cachedMat('sack-leather', () => detailItem(new THREE.MeshStandardMaterial({ color: 0x88502b, roughness: 0.79 }), 'leather', 0.17));
   const sack = new THREE.Mesh(cachedGeo('purse', () => {
     const profile = [[0, 0], [0.12, 0], [0.17, 0.07], [0.153, 0.16], [0.087, 0.24],
       [0.092, 0.265], [0.134, 0.318], [0.115, 0.32], [0.075, 0.277], [0, 0.27]];
@@ -1902,14 +1946,33 @@ export function makeGoldBag(): THREE.Group {
   }), leather);
   sack.castShadow = true;
   g.add(sack);
+  // Short waxed stitches follow the pouch profile on the two side seams.
+  const thread = cachedMat('sack-thread', () => new THREE.MeshStandardMaterial({ color: 0xd59d60, roughness: 0.82 }));
+  const stitches = new THREE.InstancedMesh(cachedGeo('sack-stitch', () => new THREE.SphereGeometry(1, 6, 4)), thread, 24);
+  const stitch = new THREE.Object3D();
+  for (let i = 0; i < 24; i++) {
+    const a = i < 12 ? 0.52 : 0.52 + Math.PI, h = 0.016 + i % 12 * 0.018;
+    const r = h < 0.07 ? 0.12 + 0.05 * h / 0.07 : h < 0.16 ?
+      0.17 - 0.017 * (h - 0.07) / 0.09 : 0.153 - 0.066 * (h - 0.16) / 0.08;
+    const d = Math.sin(8 * a + h * 4) * h;
+    const radius = r * (1 + 0.36 * d);
+    stitch.position.set(Math.sin(a) * radius, h * (1 + 0.12 * d), Math.cos(a) * radius);
+    stitch.rotation.set(0, a, 0.36);
+    stitch.scale.set(0.008, 0.0022, 0.0045);
+    stitch.updateMatrix();
+    stitches.setMatrixAt(i, stitch.matrix);
+  }
+  g.add(stitches);
   for (const y of [0.239, 0.258]) {
     const cord = new THREE.Mesh(cachedGeo('sack-cord', () => new THREE.TorusGeometry(0.097, 0.012, 6, 24)), mat);
     cord.rotation.x = Math.PI / 2;
     cord.position.y = y;
     g.add(cord);
   }
+  const minted = cachedMat('minted-dukat', () => detailItem(mat.clone(), 'coin'));
   for (let i = 0; i < 9; i++) {
-    const coin = new THREE.Mesh(cachedGeo('sack-coin', () => new THREE.CylinderGeometry(0.04, 0.04, 0.012, 12)), mat);
+    const coin = new THREE.Mesh(cachedGeo('sack-coin', () => new THREE.CylinderGeometry(0.085, 0.085, 0.022, 16)), minted);
+    coin.scale.set(0.04 / 0.085, 0.012 / 0.022, 0.04 / 0.085);
     coin.position.set(0.059 * Math.sin(i * 2.4), 0.307 + i * 0.004, 0.052 * Math.cos(i * 2.4));
     coin.rotation.set(i * 0.45, i, i * 0.22);
     g.add(coin);
@@ -1957,43 +2020,48 @@ export function poseScrabblerCombatPick(pick: THREE.Object3D, attack: number, lo
 export function makeKeeperHand(): THREE.Group {
   const g = new THREE.Group();
   const flesh = cachedMat('hand-flesh-v7', () =>
-    new THREE.MeshStandardMaterial({
+    detailItem(new THREE.MeshStandardMaterial({
       color: 0x66384a,
       metalness: 0.12,
       roughness: 0.62,
       emissive: 0x401010,
       emissiveIntensity: 0.18,
-    })
+    }), 'leather')
   );
   const claw = cachedMat('hand-claw-v7', () =>
-    new THREE.MeshStandardMaterial({
+    detailItem(new THREE.MeshStandardMaterial({
       color: 0xe8d8a0,
       metalness: 0.55,
       roughness: 0.35,
       emissive: 0x403010,
       emissiveIntensity: 0.2,
-    })
+    }), 'horn')
   );
-  const cuff = cachedMat('keeper-bronze', () => new THREE.MeshStandardMaterial({
+  const cuff = cachedMat('keeper-bronze', () => detailItem(new THREE.MeshStandardMaterial({
     color: 0xc89244, metalness: 0.83, roughness: 0.33, emissive: 0x402000,
-  }));
-  const gem = cachedMat('keeper-signet', () => new THREE.MeshStandardMaterial({
+  }), 'bronze'));
+  const gem = cachedMat('keeper-signet', () => detailItem(new THREE.MeshStandardMaterial({
     color: 0xdc152d, emissive: 0xff0c22, emissiveIntensity: 0.88, roughness: 0.17,
-  }));
+  }), 'gem'));
   const bead = cachedGeo('knuckle', () => new THREE.SphereGeometry(1, 12, 9));
   const palm = new THREE.Mesh(bead, flesh);
   palm.scale.set(0.23, 0.107, 0.285);
   palm.position.y = 0.07;
   g.add(palm);
-  const band = new THREE.Mesh(cachedGeo('keeper-cuff', () => new THREE.CylinderGeometry(0.174, 0.204, 0.16, 14)), cuff);
+  const band = new THREE.Mesh(cachedGeo('keeper-cuff', () => new THREE.CylinderGeometry(0.853, 1, 2, 28)), cuff);
   band.position.set(0, 0.069, 0.226);
   band.rotation.x = -Math.PI / 2;
-  band.scale.z = 0.71;
+  band.scale.set(0.204, 0.08, 0.204 * 0.71);
   g.add(band);
-  const eye = new THREE.Mesh(cachedGeo('keeper-stone', () => new THREE.OctahedronGeometry(0.084)), gem);
+  const eye = new THREE.Mesh(cachedGeo('keeper-stone', () => new THREE.OctahedronGeometry(1)), gem);
   eye.position.set(0, 0.196, 0.212);
-  eye.scale.set(0.8, 0.6, 1.05);
+  eye.scale.set(0.8, 0.6, 1.05).multiplyScalar(0.084);
   g.add(eye);
+  const bezel = new THREE.Mesh(cachedGeo('keeper-setting', () => new THREE.TorusGeometry(0.078, 0.009, 6, 4)), cuff);
+  bezel.position.set(0, 0.205, 0.212);
+  bezel.rotation.x = Math.PI / 2;
+  bezel.scale.set(0.9, 1.16, 1);
+  g.add(bezel);
   for (let i = 0; i < 5; i++) {
     const thumb = i === 4;
     const finger = new THREE.Group();

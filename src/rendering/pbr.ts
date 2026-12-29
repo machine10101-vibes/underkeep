@@ -299,7 +299,9 @@ function flag(u: number, v: number): Surf {
   const pin = 1 - sstep(0.087, 0.109, corner);
   const bevel = 1 - sstep(0.012, 0.028, Math.abs(corner - 0.153));
   const fillet = 1 - sstep(0.004, 0.016, Math.abs(d - 0.079));
-  const inlay = Math.max(pin, bevel * 0.84, fillet * 0.22);
+  const lip = 1 - sstep(0.005, 0.02, Math.abs(d - 0.111));
+  const inlay = Math.max(pin, bevel * 0.84, fillet * 0.52, lip * 0.23);
+  const etch = (1 - sstep(0.008, 0.025, Math.abs(corner - 0.115))) * face;
   const grain = fbm(u, v, 28, 4, 504);
   const wear = fbm(u, v, 5, 3, 505);
   const cr = worley(u, v, 7, 506);
@@ -314,11 +316,11 @@ function flag(u: number, v: number): Surf {
   r = mix(r, 26, m);
   g = mix(g, 22, m);
   b = mix(b, 22, m);
-  const dk = 1 - crackK;
+  const dk = 1 - crackK - etch * 0.32;
   S.r = mix(r * dk, 203, inlay);
   S.g = mix(g * dk, 151, inlay);
   S.b = mix(b * dk, 89, inlay);
-  S.h = mix(h, 0.82, pin) - bevel * 0.09;
+  S.h = mix(h, 0.82, pin) - bevel * 0.09 - etch * 0.065 + fillet * 0.035;
   S.rough = mix(mix(0.95, 0.35 + grain * 0.29 + wear * 0.16, face), 0.31, inlay);
   S.metal = inlay * 0.72;
   S.em = 0;
@@ -341,7 +343,8 @@ function planks(u: number, v: number): Surf {
   // wood grain: noise stretched along the board
   const g1 = pnoise(u * 6 + id * 7, v * 96, 96, 603);
   const g2 = pnoise(u * 3, v * 192 + id * 31, 192, 604);
-  const grain = g1 * 0.6 + g2 * 0.4;
+  const rings = Math.sin(Math.PI * 2 * (v * 52 + g1 * 2.2 + id));
+  const grain = g1 * 0.64 + g2 * 0.36 + rings * 0.105;
   const knotC = worley(u * 0.5 + id, v, 6, 605);
   const knot = id > 0.6 ? sstep(0.16, 0.05, knotC.f1) : 0;
   const h = clamp01(face * (0.6 + grain * 0.25 + id * 0.1) - knot * 0.15);
@@ -446,7 +449,8 @@ function marble(u: number, v: number): Surf {
   let r = mix(110, 214, tone);
   let g = mix(106, 208, tone);
   let b = mix(108, 204, tone);
-  const k = Math.max(inlay, inlay2 * 0.85);
+  const keyline = 1 - sstep(0.003, 0.011, Math.abs(dia - 0.034));
+  const k = Math.max(inlay, inlay2 * 0.85, keyline * 0.58);
   r = mix(r, 150, k);
   g = mix(g, 106, k);
   b = mix(b, 46, k);
@@ -499,6 +503,8 @@ export function surface(name: SurfaceName): SurfaceSet {
   if (hit) return hit;
   const { fn, bump } = SURFACES[name];
   const n = texSize;
+  const mineral = name === 'rock' || name === 'earth' || name === 'gold' || name === 'dirt';
+  const stone = name === 'brick' || name === 'flag' || name === 'marble';
   const albedo = new Uint8Array(n * n * 4);
   const orm = new Uint8Array(n * n * 4);
   const height = new Float32Array(n * n);
@@ -507,6 +513,21 @@ export function surface(name: SurfaceName): SurfaceSet {
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const s = fn((x + 0.5) / n, (y + 0.5) / n);
+      // Bake fine grain into the existing mipmapped maps, including roughness.
+      // Integral frequencies keep the veins continuous at texture boundaries.
+      const u = (x + 0.5) / n, v = (y + 0.5) / n;
+      const dust = hash(x, y, 966) - 0.5;
+      const strata = mineral
+        ? Math.sin(2 * Math.PI * (v * 17 + u * 4 + pnoise(u * 6, v * 6, 6, 961) * 1.7))
+        : 0;
+      const tooth = mineral ? 0.18 : stone ? 0.095 : 0.13;
+      const fleck = mineral && dust > 0.47 && s.h > 0.45 ? 0.24 : 0;
+      const value = 1 + dust * tooth + strata * 0.054 + fleck;
+      s.r *= value;
+      s.g *= value;
+      s.b *= value;
+      s.h += (value - 1) * (name === 'marble' ? 0.05 : 0.125);
+      s.rough -= dust * 0.14 + fleck;
       const i = y * n + x;
       const j = i * 4;
       albedo[j] = s.r < 0 ? 0 : s.r > 255 ? 255 : s.r;
@@ -547,7 +568,9 @@ export function surface(name: SurfaceName): SurfaceSet {
       normal[j + 3] = 255;
       // bake a touch of cavity shading into albedo so relief reads even in flat light
       const lap = 4 * height[y * n + x] - at(x + 2, y) - at(x - 2, y) - at(x, y + 2) - at(x, y - 2);
-      const cav = clamp01(0.87 + (height[y * n + x] - 0.5) * 0.35 + lap * 0.16);
+      const span = n / 64;
+      const wide = 4 * height[y * n + x] - at(x + span, y) - at(x - span, y) - at(x, y - span) - at(x, y + span);
+      const cav = clamp01(0.88 + (height[y * n + x] - 0.5) * 0.34 + lap * 0.18 + wide * 0.075);
       albedo[j] *= cav;
       albedo[j + 1] *= cav;
       albedo[j + 2] *= cav;

@@ -47,8 +47,11 @@ const FRAG_GLOW = /* glsl */ `
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float a = 1.0 - smoothstep(0.0, 0.5, d);
-    a *= a;
-    gl_FragColor = vec4(vColor.rgb * a * vColor.a, a * vColor.a);
+    // Hot centre and softer coloured halo. Keep the same particle lifetime and footprint.
+    float core = 1.0 - smoothstep(0.0, 0.145, d);
+    float halo = a * a * 0.82 + core * 0.18;
+    vec3 hot = mix(vColor.rgb, vec3(max(vColor.r, max(vColor.g, vColor.b))), core * 0.28);
+    gl_FragColor = vec4(hot * halo * vColor.a, halo * vColor.a);
   }
 `;
 
@@ -60,6 +63,9 @@ const FRAG_SOLID = /* glsl */ `
     float d = max(abs(p.x + p.y * 0.3), abs(p.y - p.x * 0.3));
     if (d > 0.36) discard;
     float lit = 0.75 + 0.5 * (0.5 - gl_PointCoord.y);
+    float edge = smoothstep(0.265, 0.36, d);
+    lit *= 0.83 + step(0.0, p.y * 0.6 - p.x) * 0.22;
+    lit += edge * (p.y < 0.0 ? 0.39 : -0.18);
     gl_FragColor = vec4(vColor.rgb * lit, vColor.a);
   }
 `;
@@ -370,6 +376,10 @@ export class FxSystem {
       const z = to.z + Math.cos(a) * r - Math.cos(yaw) * (r + 0.14);
       this.glow.spawn(x, to.y + (0.5 - t) * 0.86, z, 0, -0.5, 0,
         0.11 + t * 0.12, (0.06 + k * 0.18) * power, 0.04, this.c0, this.c1, 1.65, 1, 1);
+      if (i % 4 === 2) {
+        this.glow.spawn(x, to.y + (0.5 - t) * 0.86, z, Math.cos(a) * 1.2, 0.6 + k, -Math.sin(a) * 1.2,
+          0.21 + k * 0.12, 0.074 * power, 0.01, this.c0, this.c1, 1.4, 6, 1);
+      }
     }
   }
 

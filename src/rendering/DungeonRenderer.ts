@@ -8,7 +8,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Grid } from '../game/Grid';
 import { CreatureKind, DoorState, MarkType, RoomType, TILE_SIZE, Tile, TileKind, TrapType } from '../game/types';
 import { CreatureRig } from './creatureRigs';
-import { makeHealthFlower, makeKeeperHand } from './meshes';
+import { detailItem, makeHealthFlower, makeKeeperHand } from './meshes';
 import { FxSystem } from './fx';
 import { configurePbr, surface, surfaceMaterial } from './pbr';
 import { DOOR_HALF_WIDTH, PropGeo, SENTRY_HEAD_Y, doorLeafGeo, sentryHeadGeo } from './props';
@@ -334,6 +334,11 @@ export class DungeonRenderer {
           vec3 hot = mix(vec3(1.5, 0.26, 0.02), vec3(2.3, 1.0, 0.16), 1.0 - smoothstep(0.1, 0.36, n));
           vec3 cool = vec3(0.023, 0.009, 0.017) + vec3(0.2, 0.035, 0.035) * fbm(p * 5.0 + t);
           vec3 col = mix(hot, cool, crust) + vec3(1.8, 0.6, 0.08) * veins * 0.5 + vec3(1.0, 0.13, 0.015) * fissure;
+          vec2 drift = p * 13.0 + 1.7 * flow;
+          float clinker = vn(drift + vec2(t, -t));
+          float split = 1.0 - smoothstep(0.0, 0.045, abs(clinker + 0.13 * n - 0.55));
+          col *= 0.86 + 0.28 * clinker;
+          col += vec3(0.84, 0.115, 0.016) * split * crust * (1.0 - smoothstep(0.55, 0.68, n));
           col *= 0.9 + 0.12 * sin(uTime * 1.7 + vW.x * 0.6 + vW.z * 0.4);
           gl_FragColor = vec4(col, 1.0);
         }
@@ -363,6 +368,9 @@ export class DungeonRenderer {
           vec2 pool = vPool * 2.3;
           float wave = vn(pool + waterTime * 0.31) + vn(pool * 1.5 - waterTime * 0.23);
           float caustic = 1.0 - smoothstep(0.0, 0.084, abs(wave - 0.95));
+          float ripple = sin(5.0 * pool.x + 3.0 * pool.y + wave * 8.0 + waterTime * 1.6);
+          float glint = smoothstep(0.91, 1.0, ripple) * smoothstep(0.72, 1.34, wave);
+          totalEmissiveRadiance += vec3(0.04, 0.115, 0.13) * glint;
           totalEmissiveRadiance *= 0.53 + 0.38 * wave;
           totalEmissiveRadiance += vec3(0.04, 0.21, 0.26) * caustic * caustic;`);
     };
@@ -394,14 +402,27 @@ export class DungeonRenderer {
         shader.fragmentShader = 'varying vec3 vPatina;\n' + NOISE_GLSL + shader.fragmentShader
           .replace('#include <color_fragment>', `#include <color_fragment>
             vec2 p = vec2(vPatina.x + vPatina.z * 0.71, vPatina.y + vPatina.z * 0.56);
-            float grit = vn(p * 68.0);
+            float grainFade = 1.0 - smoothstep(0.009, 0.048, length(fwidth(p)));
+            float grit = mix(0.5, vn(p * 68.0), grainFade);
             float stain = vn(p * 7.3);
             float grain = mix(stain, grit, 0.52);
-            diffuseColor.rgb *= 0.68 + grain * 0.62;`)
+            float band = sin((p.x + p.y * 0.09) * 137.0 + stain * 22.0);
+            float brushing = sin((p.y - p.x * 0.26) * 295.0 + grit * 2.5);
+            float woodTone = smoothstep(0.01, 0.15, diffuseColor.r - diffuseColor.b) * (1.0 - metalness);
+            float pores = smoothstep(0.78, 0.96, grit);
+            float relief = (grain - 0.5) * 0.58 + grainFade *
+              (0.135 * woodTone * band + 0.088 * metalness * brushing - 0.23 * pores);
+            diffuseColor.rgb *= 1.0 + relief;`)
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-            roughnessFactor = clamp(roughnessFactor + (grain - 0.5) * 0.58, 0.15, 1.0);`);
+            roughnessFactor = clamp(roughnessFactor + (grain - 0.5) * 0.46 - relief * 0.35, 0.14, 1.0);`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
+            vec3 tx = cross(dpy, normal), ty = cross(normal, dpx);
+            float det = dot(dpx, tx);
+            vec3 slope = dFdx(relief) * tx + dFdy(relief) * ty;
+            normal = normalize(normal - sign(det) * slope * 0.0016 / max(abs(det), 0.00000001));`);
       };
-      mat.customProgramCacheKey = () => 'propPatina';
+      mat.customProgramCacheKey = () => 'propPatina42';
     }
 
     // void floor far below so nothing ever shows the clear colour through a seam
@@ -430,14 +451,22 @@ export class DungeonRenderer {
         '#include <begin_vertex>', '#include <begin_vertex>\nvCut = position;');
       shader.fragmentShader = 'varying vec3 vCut;\n' + NOISE_GLSL + shader.fragmentShader.replace(
         '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        vec2 facet = vec2(vCut.x + vCut.z, vCut.y);
-        float plane = dot(normalize(vViewPosition), normal);
-        float fleck = fbm(facet * 8.0 + plane);
-        float seam = 1.0 - smoothstep(0.0, 0.042, abs(fleck - 0.46));
-        float inner = 1.0 - smoothstep(0.0, 0.61, length(facet - vec2(0.13, 0.09)));
-        totalEmissiveRadiance *= (0.14 + fleck * fleck * 1.8 + seam * 0.64);
-        totalEmissiveRadiance += vec3(2.2, 0.62, 0.16) * inner * inner * (0.45 + seam);
-        totalEmissiveRadiance += vec3(0.9, 0.12, 0.04) * pow(1.0 - saturate(plane), 3.0);`);
+        // Barycentric distances on the eight faces avoid collapsed projections.
+        vec3 tri = abs(vCut / vec3(0.4675, 0.7095, 0.4675));
+        vec2 facet = vec2(vCut.x - 0.36 * vCut.z, vCut.y + 0.42 * vCut.z);
+        float plane = saturate(dot(normalize(vViewPosition), normal));
+        float fleck = fbm(facet * 7.5 + plane * 0.28);
+        float edge = min(tri.x, min(tri.y, tri.z));
+        float inset = min(abs(edge - 0.055), abs(edge - 0.074));
+        float cut = 1.0 - smoothstep(0.0, 0.006 + fwidth(edge), inset);
+        float inner = smoothstep(0.025, 0.32, edge);
+        float light = 0.5 + 0.5 * sin(10.0 * plane + 6.0 * fleck);
+        float band = step(0.51, max(tri.x, max(tri.y, tri.z)));
+        float vein = 1.0 - smoothstep(0.002, 0.028, abs(fleck - 0.48));
+        totalEmissiveRadiance *= 0.22 + 0.98 * fleck * fleck + 0.3 * band * light;
+        totalEmissiveRadiance += vec3(1.25, 0.25, 0.04) * inner * (0.38 + 0.62 * vein);
+        totalEmissiveRadiance += vec3(1.0, 0.43, 0.12) * (cut * 0.75 + 0.48 * vein * light);
+        totalEmissiveRadiance += vec3(0.9, 0.12, 0.04) * pow(1.0 - plane, 3.0);`);
     };
     const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.53, 0),
       new THREE.MeshStandardMaterial({ color: 0xa30b24, roughness: 0.19, metalness: 0.58,
@@ -481,6 +510,10 @@ export class DungeonRenderer {
           float fall = 1.0 - smoothstep(0.7, 1.0, r);
           vec3 col = mix(vec3(0.09, 0.008, 0.22), vec3(0.38, 0.12, 1.6), arms) * fall;
           col += vec3(0.35, 2.2, 3.6) * core * core + vec3(1.1, 0.25, 1.8) * rim * pow(arms, 4.0);
+          float spiral = pow(max(0.0, cos(swirl * 6.0 + r * 12.0)), 8.0);
+          float runes = smoothstep(0.4, 0.72, cos(24.0 * a - uTime * 0.6));
+          float edge = 1.0 - smoothstep(0.0, 0.032, abs(r - 0.768));
+          col += vec3(0.55, 0.55, 1.1) * (edge * runes + spiral * rim * 0.42);
           float alpha = fall * (0.35 + 0.65 * arms) + core;
           gl_FragColor = vec4(col * alpha, alpha);
         }
@@ -1129,7 +1162,8 @@ export class DungeonRenderer {
 
   private buildHoard(): void {
     const gold = new THREE.MeshStandardMaterial({ color: 0xffc22e, metalness: 0.9, roughness: 0.3, emissive: 0x4a2c00 });
-    const coin = new THREE.CylinderGeometry(0.085, 0.085, 0.022, 12);
+    detailItem(gold, 'coin');
+    const coin = new THREE.CylinderGeometry(0.085, 0.085, 0.022, 16);
     const spots: Array<[number, number]> = [
       [1.25, 0.5], [-1.3, 0.35], [0.45, 1.35], [1.45, -0.45], [-1.05, -0.8], [-0.5, 1.3], [0.9, -1.15], [-0.2, -1.4],
     ];
@@ -1145,6 +1179,7 @@ export class DungeonRenderer {
         d.rotation.set((rnd() - 0.5) * 0.7, rnd() * 3, (rnd() - 0.5) * 0.7);
         d.updateMatrix();
         heap.setMatrixAt(i, d.matrix);
+        heap.setColorAt(i, new THREE.Color().setScalar(0.62 + (i * 17 % 29) / 58));
       }
       heap.castShadow = true;
       heap.receiveShadow = true;

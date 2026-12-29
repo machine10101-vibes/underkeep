@@ -4,7 +4,9 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 ## Play online
 
-**https://machine10101-vibes.github.io/underkeep/?v=pass41**
+**https://machine10101-vibes.github.io/underkeep/?v=pass42**
+
+**Pass 42** adds fine stitching, engraved metal, joint shading, mineral layers, and sharper details on the Dungeon Heart and room fittings.
 
 **Pass 41** brings a new Dungeon Heart, room finishes, creature details, combat effects and a redesigned interface. Open Studio with **V** or the menu to inspect the collection. Browse with **← / →**, drag to orbit, scroll or pinch to zoom, and press **Esc** to return to the dungeon.
 

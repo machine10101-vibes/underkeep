@@ -253,6 +253,11 @@ class PB {
       this.quadOut(fz(-1, -1, s), fz(1, -1, s), fz(1, 1, s), fz(-1, 1, s));
     }
     if (b > 1e-5) {
+      // Polished corner wear uses the existing chamfers on all room furnishings.
+      if (this.bk !== GLOW) {
+        const gain = this.bk === METAL ? 1.34 : 1.19;
+        this.col = [this.col[0] * gain, this.col[1] * gain, this.col[2] * gain];
+      }
       for (const a of S)
         for (const c of S) {
           this.quadOut(fy(-1, a, c), fy(1, a, c), fz(1, a, c), fz(-1, a, c));
@@ -2539,6 +2544,10 @@ export function doorFrameGeo(): PropGeo {
     for (const sz of [-1, 1]) p.at(0, H + 0.35, sz * (D / 2 + 0.045), sz > 0 ? 0 : PI, () => glyph(p, 0, 0, 0, 1, 0.8, 0xff5a20, 1.3));
     // threshold
     p.slab(hw * 2, 0.03, D - 0.1, 0, 0, 0, C.stoneD, { bev: 0.012 });
+    for (const z of [-1, 1]) for (const side of [-1, 1]) {
+      p.box(0.65, 0.022, 0.012, side * 0.55, H + 0.11, z * (D / 2 + 0.034), C.goldD, { b: METAL, bev: 0 });
+      p.box(0.062, 0.062, 0.018, side * 0.19, H + 0.11, z * (D / 2 + 0.038), C.iron, { b: METAL, rz: PI / 4 });
+    }
   });
 }
 
@@ -2571,6 +2580,14 @@ export function doorLeafGeo(): PropGeo {
       p.torus(0.045, 0.01, W - 0.13, 0.97, sz * (T / 2 + 0.02), C.steel, { b: METAL, seg: 8, tseg: 3 });
       p.sph(0.016, W - 0.13, 1.03, sz * (T / 2 + 0.016), C.steel, { b: METAL, seg: 5, tseg: 3 });
     }
+    // Notched iron strapping and bronze escutcheon around the ring pull.
+    for (const side of [-1, 1]) {
+      for (const y of [0.32, 0.95, 1.58]) {
+        p.box(0.065, 0.065, 0.012, 0.072, y, side * (T / 2 + 0.011), C.goldD, { b: METAL, rz: PI / 4 });
+        p.box(0.36, 0.008, 0.006, 0.31, y + 0.017, side * (T / 2 + 0.013), C.steel, { b: METAL, bev: 0 });
+      }
+      p.torus(0.032, 0.006, W - 0.13, 1.033, side * (T / 2 + 0.015), C.goldD, { b: METAL, seg: 12, tseg: 4 });
+    }
   });
 }
 
@@ -2596,6 +2613,11 @@ export function sentryBaseGeo(): PropGeo {
     p.slab(0.16, 0.34, 0.16, 0.43, 0.26, 0.2, C.wood, { ry: 0.4 });
     for (let i = 0; i < 4; i++) p.cyl(0.01, 0.01, 0.34, 0.43 + p.r(-0.04, 0.04), 0.6, 0.2 + p.r(-0.04, 0.04), C.woodL, { seg: 4, rx: p.r(-0.1, 0.1) });
     for (let i = 0; i < 4; i++) p.box(0.04, 0.06, 0.004, 0.43 + p.r(-0.04, 0.04), 0.76, 0.2 + p.r(-0.04, 0.04), 0xa02828, { ry: p.r(PI), bev: 0 });
+    for (let i = 0; i < 16; i++) {
+      const a = i * PI / 8;
+      p.box(0.036, i % 4 ? 0.045 : 0.088, 0.025, Math.cos(a) * 0.336, 0.69, Math.sin(a) * 0.336,
+        C.goldD, { b: METAL, ry: PI / 2 - a, bev: 0 });
+    }
   });
 }
 
@@ -2657,10 +2679,12 @@ export function rallyFlagGeo(): PropGeo {
     p.at(0, 0, 0.045, 0, () => {
       p.cyl(0.018, 0.018, 0.84, 0, H - 0.22, 0, C.woodD, { rz: PI / 2, seg: 6 });
       for (const sx of [-1, 1]) p.cyl(0, 0.03, 0.09, sx * 0.46, H - 0.22, 0, C.gold, { b: METAL, seg: 5, rz: sx * -PI / 2 });
-      p.cloth(0.74, 1.35, 12, 16, 0, H - 0.23, 0.02, 0x8a1418, {
+      p.cloth(0.74, 1.35, 30, 40, 0, H - 0.23, 0.02, 0x8a1418, {
         wave: (u, v) => Math.sin(u * 6.5 + v * 3) * 0.045 * v + Math.sin(v * 7 + 1) * 0.015,
         dag: 0.22, teeth: 3, j: 0.03,
         colFn: (u, v) => {
+          if (Math.abs(u - 0.5) > 0.45 && Math.floor(v * 36) % 2) return 0xffd474;
+          if (Math.abs(Math.abs(u - 0.5) - 0.37) < 0.018) return 0xb07e38;
           if (u < 0.09 || u > 0.91 || v < 0.05) return 0xc89a2c;
           if (v > 0.74 && v < 0.79) return 0xc89a2c;
           // original sigil: horned eye over a claw
@@ -2722,6 +2746,15 @@ export function bridgeGeo(stone: boolean): PropGeo {
         }
       }
     }
+    for (const side of [-1, 1]) for (const z of [-0.9, 0.9]) {
+      if (stone) {
+        p.torus(0.123, 0.009, 0.9 * side, TOP + 0.448, z, C.goldD,
+          { b: METAL, seg: 4, tseg: 4, rx: PI / 2, rz: PI / 4 });
+      } else {
+        for (const y of [0.09, 0.44]) p.cyl(0.061, 0.063, 0.028, side * 0.93, TOP + y, z,
+          C.ironD, { b: METAL, seg: 8 });
+      }
+    }
   });
 }
 
@@ -2762,6 +2795,10 @@ export function torchSconceGeo(): PropGeo {
       }
       p.cyl(0.05, 0.045, 0.02, 0, 0.09, 0, 0x140e0a, { seg: 7 });
     }, 1, 0.3);
+    for (const side of [-1, 1]) {
+      p.tube([[side * 0.016, fy + 0.006, fz], [side * 0.069, fy + 0.073, fz - 0.008],
+        [side * 0.052, fy + 0.154, fz]], t => 0.034 * (1 - t), 0xff5318, { b: GLOW, seg: 5, g: 1.75 });
+    }
   });
 }
 
@@ -2836,6 +2873,17 @@ export function heartPedestalGeo(): PropGeo {
       p.cyl(0, 0.06, 0.3, Math.cos(a) * 0.56, 0.53, Math.sin(a) * 0.56, obs, { seg: 5, ry: -a, rz: 0.35 });
       p.sph(0.03, Math.cos(a) * 0.72, 0.3, Math.sin(a) * 0.72, RED, { b: GLOW, g: 2.0, seg: 4, tseg: 2, sy: 1.6 });
     }
+    // Brass chase around each obsidian step and tiny glowing slots in its blocks.
+    for (const [r, y] of [[0.927, 0.129], [0.784, 0.256], [0.59, 0.403]]) {
+      p.ring(r - 0.017, r, 0, y + 0.005, 0, C.goldD, { b: METAL, seg: 32 });
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i + 0.5) * TAU / 16;
+      p.box(0.058, 0.008, 0.058, Math.cos(a) * 0.895, 0.192, Math.sin(a) * 0.895,
+        C.gold, { b: METAL, ry: PI / 4 - a, bev: 0 });
+      p.box(0.033, 0.01, 0.033, Math.cos(a) * 0.895, 0.196, Math.sin(a) * 0.895,
+        RED, { b: GLOW, g: 1.9, ry: PI / 4 - a, bev: 0 });
+    }
   });
 }
 
@@ -2857,6 +2905,12 @@ export function spikeTrapGeo(): PropGeo {
     spike(0, 0, 0.46);
     for (let i = 0; i < 5; i++) spike(Math.cos((i / 5) * TAU) * 0.22, Math.sin((i / 5) * TAU) * 0.22, p.r(0.32, 0.4));
     for (let i = 0; i < 9; i++) spike(Math.cos((i / 9) * TAU + 0.3) * 0.4, Math.sin((i / 9) * TAU + 0.3) * 0.4, p.r(0.24, 0.32));
+    p.ring(0.305, 0.318, 0, 0.073, 0, C.goldD, { b: METAL, seg: 32 });
+    for (let i = 0; i < 8; i++) {
+      const a = i * PI / 4;
+      p.box(0.046, 0.009, 0.046, 0.558 * Math.cos(a), 0.075, 0.558 * Math.sin(a),
+        0xff672d, { b: GLOW, g: 1.05, ry: PI / 4 - a, bev: 0 });
+    }
   });
 }
 
@@ -2887,6 +2941,22 @@ export function heroGateGeo(): PropGeo {
     // shimmering motes standing in for the portal veil
     for (let i = 0; i < 46; i++) {
       p.sph(p.r(0.014, 0.034), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
+    }
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 10; j++) {
+        const a = j * TAU / 10;
+        p.cyl(0.009, 0.012, 1.105, side * 0.72 + 0.148 * Math.sin(a), 0.985,
+          0.148 * Math.cos(a), C.stoneL, { seg: 5 });
+      }
+      for (const y of [0.49, 0.95, 1.49]) p.torus(0.155, 0.009, side * 0.72, y, 0, C.goldD,
+        { b: METAL, seg: 16, tseg: 4, rx: PI / 2 });
+    }
+    for (let j = 1; j < 8; j++) {
+      if (j === 4) continue;
+      const a = j * PI / 8;
+      const x = Math.cos(a) * 0.72, y = 1.8 + Math.sin(a) * 0.55;
+      p.box(0.097, 0.097, 0.016, x, y, 0.18, C.goldD, { b: METAL, rz: a - PI / 4 });
+      p.box(0.058, 0.058, 0.012, x, y, 0.19, 0x68cfff, { b: GLOW, rz: a - PI / 4, g: 1.3 });
     }
   });
 }
@@ -2933,6 +3003,11 @@ function threshold(p: PB, room: RoomType, mask: number): void {
     }
     p.box(0.14, 0.025, 0.14, 0, 0.026, -0.89, 0xe8ae5a, { b: METAL, ry: PI / 4 });
     p.box(0.094, 0.018, 0.094, 0, 0.04, -0.89, enamel[room], { b: GLOW, g: 1.15, ry: PI / 4 });
+    p.box(0.048, 0.008, 0.048, 0, 0.05, -0.89, C.gold, { b: METAL, ry: PI / 4, bev: 0 });
+    for (const side of [-1, 1]) {
+      for (const x of [0.196, 0.712]) p.box(0.045, 0.011, 0.045, side * x, 0.032, -0.926,
+        C.goldD, { b: METAL, ry: PI / 4, bev: 0 });
+    }
   });
 }
 

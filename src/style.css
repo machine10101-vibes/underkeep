@@ -1049,8 +1049,16 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
   --ok: #64e5ba;
   --blood: #ff746a;
   --radius: 5px;
-  --metal: linear-gradient(162deg, #233045fa, #111a29fa 42%, #090e18fa);
-  --shadow: inset 0 1px #ffdfa229, inset 0 -2px #0006, 0 0 0 2px #070b13b0, 0 6px 18px #0008;
+  /* Etched corners and a fine brushed finish stay inside the existing frame. */
+  --rivet: radial-gradient(circle, #ffe1a6 0.65px, #a2713f 1.2px, #060811 1.95px, transparent 2.3px);
+  --metal:
+    var(--rivet) left 0 top 0 / 9px 9px no-repeat,
+    var(--rivet) right 0 top 0 / 9px 9px no-repeat,
+    var(--rivet) left 0 bottom 0 / 9px 9px no-repeat,
+    var(--rivet) right 0 bottom 0 / 9px 9px no-repeat,
+    repeating-linear-gradient(171deg, #ffffff03 0 1px, transparent 1px 4px),
+    linear-gradient(162deg, #233045fa, #111a29fa 42%, #090e18fa);
+  --shadow: inset 0 1px #ffdfa237, inset 0 0 0 2px #060c1361, inset 0 -2px #0006, 0 0 0 2px #070b13b0, 0 6px 18px #0008;
 }
 #toolbar, .tb-group, #mission, #mentor, #inspector, .sheet, .modal-panel,
 #overlay-panel, #studio-side, #studio-bottom, #hud-tip, #place-tag, #hover-info #tooltip {
@@ -1065,7 +1073,7 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
 #toolbar .tbtn { color: #e6ddca; }
 #toolbar .tbtn:is(.active,.open), #speed-bar button.active, .tab.active, .seg button.active,
 .studio-item.on, .studio-pose.on, #studio-spin.on, .card.active {
-  background: linear-gradient(#195357, #113339);
+  background: linear-gradient(110deg, transparent 20%, #7dffea11, transparent 74%), linear-gradient(#195357, #113339);
   border-color: #66d9c1;
   color: #d8fff1;
   box-shadow: inset 0 -2px #58d0b9, inset 0 1px #ffffff26, 0 0 10px #3df8ce16;
@@ -1099,7 +1107,9 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
 .card.short .price, .sbtn.short .price { color: #ff9489; }
 #overlay-btn, .menu-list > button.primary {
   border: 1px solid #ffe4a3; border-radius: 4px;
-  background: linear-gradient(#ffda89,#e59f4f);
+  background:
+    radial-gradient(ellipse at 50% 0%, #fff1bd61, transparent 68%),
+    linear-gradient(#ffda89,#e59f4f);
   color: #251709; font-weight: 750; box-shadow: inset 0 -3px #ad6229, 0 5px 20px #0006;
 }
 .modal-panel h2, #overlay-panel h1, .boot-splash-inner h1, #studio-model-name {

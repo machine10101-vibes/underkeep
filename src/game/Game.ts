@@ -369,6 +369,7 @@ export class Game {
     this.grid = new Grid(40, 40);
     this.renderer = new DungeonRenderer(canvas);
     this.hud.setQuality(this.renderer.quality);
+    this.renderer.onQualityChange = (q) => this.hud.setQuality(q);
     this.renderer.onContextLost = () => this.handleContextLost();
     this.renderer.onContextRestored = () => this.handleContextRestored();
     this.studio = new ModelStudio(canvas, this.renderer.renderer, this.renderer);
@@ -663,7 +664,7 @@ export class Game {
 
     const hw = this.grid.tileToWorld(this.grid.heartPos.x, this.grid.heartPos.y);
     this.camTarget.set(hw.x, 0, hw.z);
-    this.renderer.camera.position.set(hw.x + 5, 28, hw.z + 19);
+    this.renderer.camera.position.set(hw.x + 6, 15.8, hw.z + 12.8);
     this.renderer.camera.lookAt(this.camTarget);
 
     this.hud.say(MENTOR_LINES.start);
@@ -671,16 +672,16 @@ export class Game {
     if (this.grid.layout === 'stair') this.hud.say(MENTOR_LINES.stair);
     if (showIntro) {
       this.hud.showOverlay(
-        'Mission Briefing',
-        'You are the Keeper of the Underkeep. The Heart beats at its centre, and it must not fall.',
-        'Begin',
+        'Underkeep',
+        'Protect the Dungeon Heart. Every tunnel you carve brings the heroes closer.',
+        'Enter the dungeon',
         undefined,
         {
           tone: 'brief',
           bullets: [
-            'Tag earth with Dig and your Scrabblers will carve it out. Gold seams fill the vault.',
-            'A Portal sleeps in the rock. Dig to it and Claim it — nothing joins a keep without one.',
-            'Lay a Lair and a Hatchery so what arrives can sleep and eat. Then build what tempts stronger things.',
+            'Mark earth for your Scrabblers to dig. Mine gold to fill the vault.',
+            'Find the buried Portal and claim it to attract minions.',
+            'Build a Lair for rest and a Hatchery for food.',
             `Break ${WIN_WAVES} hero raids — or hoard ${GOLD_WIN_THRESHOLD} gold.`,
           ],
         }
@@ -1332,20 +1333,7 @@ export class Game {
           if (this.pinchStartDist > 0) {
             const ratio = dist / this.pinchStartDist;
             // pinch out = zoom in (lower cam Y toward ground along look dir)
-            const cam = this.renderer.camera;
-            const targetY = THREE.MathUtils.clamp(this.pinchStartCamY / ratio, 10, 48);
-            const dy = targetY - cam.position.y;
-            if (Math.abs(dy) > 0.01) {
-              const dir = new THREE.Vector3();
-              cam.getWorldDirection(dir);
-              // move along view so look-at stays sensible
-              cam.position.y = targetY;
-              // nudge xz with height change for isometric feel
-              const scale = dy * 0.35;
-              cam.position.x += dir.x * -scale;
-              cam.position.z += dir.z * -scale;
-              cam.lookAt(this.camTarget.x, 0, this.camTarget.z);
-            }
+            this.setCameraHeight(this.pinchStartCamY / ratio);
           }
         }
         return;
@@ -2662,9 +2650,17 @@ export class Game {
     const cam = this.renderer.camera;
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
-    cam.position.addScaledVector(dir, amount);
-    cam.position.y = THREE.MathUtils.clamp(cam.position.y, 10, 48);
-    cam.lookAt(this.camTarget.x, 0, this.camTarget.z);
+    this.setCameraHeight(cam.position.y + dir.y * amount);
+  }
+
+  /** Keep the orbit angle and focus fixed, including at either zoom limit. */
+  private setCameraHeight(height: number): void {
+    const cam = this.renderer.camera;
+    const dy = cam.position.y - this.camTarget.y;
+    if (dy < 0.001) return;
+    const k = THREE.MathUtils.clamp(height, 6.5, 48) / dy;
+    cam.position.sub(this.camTarget).multiplyScalar(k).add(this.camTarget);
+    cam.lookAt(this.camTarget);
   }
 
   private pointerNdc(
@@ -10318,13 +10314,8 @@ export class Game {
     if (c.kind === CreatureKind.Ashreaver) dmg *= 1.05;
     const rival = this.rivalKind(c.kind);
     if (rival && target.kind === rival) dmg *= 1.22;
-    if (c.kind === CreatureKind.Gravemage || c.kind === CreatureKind.HeroArcher) {
-      this.renderer.spawnLightning(
-        new THREE.Vector3(c.wx, 1.05, c.wz),
-        new THREE.Vector3(target.wx, 0.85, target.wz)
-      );
-    }
     this.applyDamage(target, dmg);
+    this.renderer.strike(c.kind, c.wx, c.wz, target.wx, target.wz);
     if (c.kind === CreatureKind.Ironhide && target.alive && !target.knockedOut) {
       this.ironhideStomp(c, target);
     }
@@ -11031,6 +11022,10 @@ export class Game {
   render(): void {
     if (this.studio?.isOpen()) {
       this.studio.render();
+      return;
+    }
+    if (this.hud.briefingVisible) {
+      this.renderer.renderBriefing();
       return;
     }
     this.renderer.render();

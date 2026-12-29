@@ -55,9 +55,9 @@ const GradeShader = {
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(luma), col, 1.12);
       col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
-      col *= mix(vec3(0.94, 0.97, 1.06), vec3(1.05, 1.0, 0.94), smoothstep(0.0, 0.7, luma));
+      col *= mix(vec3(0.94, 1.02, 1.11), vec3(1.05, 1.0, 0.94), smoothstep(0.0, 0.7, luma));
       vec2 q = vUv - 0.5;
-      float v = smoothstep(0.85, 0.25, length(q * vec2(1.0, 0.85)));
+      float v = 1.0 - smoothstep(0.25, 0.85, length(q * vec2(1.0, 0.85)));
       col *= mix(1.0, v, uVignette);
       // heart-in-danger pulse at the screen edge
       col += vec3(0.55, 0.02, 0.02) * (1.0 - v) * uDanger * (0.6 + 0.4 * sin(uTime * 6.0));
@@ -121,12 +121,21 @@ interface PoolLight {
   seed: number;
 }
 
+const strikeColors: Partial<Record<CreatureKind, number>> = {
+  [CreatureKind.Emberling]: 0xff6b18, [CreatureKind.Ashreaver]: 0xff3820,
+  [CreatureKind.Ironhide]: 0x95ccff, [CreatureKind.Skitterwing]: 0x40ffd9,
+  [CreatureKind.Thornwitch]: 0xf4449b, [CreatureKind.Nightleech]: 0xd32255,
+  [CreatureKind.HeroKnight]: 0xc0ebff, [CreatureKind.Forgebrute]: 0xff9924,
+  [CreatureKind.Bonewretch]: 0x82ead1, [CreatureKind.Rattlekin]: 0xbbea53,
+};
+
 export class DungeonRenderer {
   private selectRing!: THREE.Mesh;
   private keeperHand!: THREE.Group;
   private heartWardRing: THREE.Mesh | null = null;
   private goldHoard = new THREE.Group();
   private shake = 0;
+  private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
@@ -160,6 +169,8 @@ export class DungeonRenderer {
   private lavaMat: THREE.ShaderMaterial;
   private fogMat!: THREE.ShaderMaterial;
   private waterNormal: THREE.Texture;
+  private waterTime = { value: 0 };
+  onQualityChange?: (quality: Quality) => void;
 
   // aggregated features
   private torches: Array<{ x: number; y: number; z: number }> = [];
@@ -207,9 +218,10 @@ export class DungeonRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x07060a);
-    this.scene.fog = new THREE.FogExp2(0x0a0810, 0.0075);
+    this.scene.fog = new THREE.FogExp2(0x101222, 0.0105);
 
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.3, 260);
+    this.camera.layers.enable(1); // health flowers, hidden during the briefing
     this.camera.position.set(0, 32, 24);
     this.camera.lookAt(0, 0, 0);
 
@@ -233,7 +245,7 @@ export class DungeonRenderer {
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.22;
+      this.scene.environmentIntensity = 0.31;
       pmrem.dispose();
     } catch (err) {
       console.warn('[underkeep] environment map unavailable', err);
@@ -241,9 +253,9 @@ export class DungeonRenderer {
 
     // --- lights: cool, dim overhead "keeper sight" + warm practicals (torches, lava, heart)
     this.scene.add(new THREE.AmbientLight(0x8a86a8, 0.22));
-    const hemi = new THREE.HemisphereLight(0x9aa8d8, 0x2a1c18, 0.5);
+    const hemi = new THREE.HemisphereLight(0x9bc6ff, 0x643953, 0.68);
     this.scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xc8d4ff, 1.35);
+    const dir = new THREE.DirectionalLight(0xc4d6ff, 1.55);
     dir.castShadow = true;
     dir.shadow.bias = -0.0004;
     dir.shadow.normalBias = 0.05;
@@ -317,10 +329,11 @@ export class DungeonRenderer {
           vec2 flow = vec2(fbm(p + vec2(t, -t * 0.6)), fbm(p + vec2(-t * 0.7, t) + 5.2));
           float n = fbm(p * 1.7 + flow * 1.6 + vec2(0.0, t * 0.5));
           float crust = smoothstep(0.34, 0.54, n);
-          float veins = smoothstep(0.1, 0.0, abs(n - 0.34));
-          vec3 hot = mix(vec3(1.5, 0.26, 0.02), vec3(2.3, 1.0, 0.16), smoothstep(0.36, 0.1, n));
-          vec3 cool = vec3(0.09, 0.03, 0.02) + vec3(0.5, 0.08, 0.0) * fbm(p * 5.0 + t);
-          vec3 col = mix(hot, cool, crust) + vec3(1.8, 0.6, 0.08) * veins * 0.5;
+          float veins = 1.0 - smoothstep(0.0, 0.075, abs(n - 0.34));
+          float fissure = 1.0 - smoothstep(0.0, 0.03, abs(n - 0.53));
+          vec3 hot = mix(vec3(1.5, 0.26, 0.02), vec3(2.3, 1.0, 0.16), 1.0 - smoothstep(0.1, 0.36, n));
+          vec3 cool = vec3(0.023, 0.009, 0.017) + vec3(0.2, 0.035, 0.035) * fbm(p * 5.0 + t);
+          vec3 col = mix(hot, cool, crust) + vec3(1.8, 0.6, 0.08) * veins * 0.5 + vec3(1.0, 0.13, 0.015) * fissure;
           col *= 0.9 + 0.12 * sin(uTime * 1.7 + vW.x * 0.6 + vW.z * 0.4);
           gl_FragColor = vec4(col, 1.0);
         }
@@ -331,16 +344,28 @@ export class DungeonRenderer {
     this.waterNormal.repeat.set(1.4, 1.4);
     this.waterNormal.needsUpdate = true;
     const water = new THREE.MeshStandardMaterial({
-      color: 0x0c3140,
+      color: 0x0f5265,
       roughness: 0.1,
       metalness: 0.2,
       normalMap: this.waterNormal,
-      normalScale: new THREE.Vector2(0.5, 0.5),
+      normalScale: new THREE.Vector2(0.21, 0.21),
       envMapIntensity: 3.2,
-      emissive: 0x04202a,
+      emissive: 0x044859,
       emissiveIntensity: 0.6,
       vertexColors: true,
     });
+    water.onBeforeCompile = (shader) => {
+      shader.uniforms.waterTime = this.waterTime;
+      shader.vertexShader = 'varying vec2 vPool;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvPool = position.xz;');
+      shader.fragmentShader = 'varying vec2 vPool; uniform float waterTime;\n' + NOISE_GLSL +
+        shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          vec2 pool = vPool * 2.3;
+          float wave = vn(pool + waterTime * 0.31) + vn(pool * 1.5 - waterTime * 0.23);
+          float caustic = 1.0 - smoothstep(0.0, 0.084, abs(wave - 0.95));
+          totalEmissiveRadiance *= 0.53 + 0.38 * wave;
+          totalEmissiveRadiance += vec3(0.04, 0.21, 0.26) * caustic * caustic;`);
+    };
     this.mats = {
       earth: surfaceMaterial('earth'),
       rock: surfaceMaterial('rock'),
@@ -359,6 +384,26 @@ export class DungeonRenderer {
       glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
     };
 
+    // Baked props share a batch per material. Object-space grain needs no UVs
+    // and follows animated doors and sentry heads.
+    for (const name of ['matte', 'metal'] as const) {
+      const mat = this.mats[name] as THREE.MeshStandardMaterial;
+      mat.onBeforeCompile = (shader) => {
+        shader.vertexShader = 'varying vec3 vPatina;\n' + shader.vertexShader.replace(
+          '#include <begin_vertex>', '#include <begin_vertex>\nvPatina = position;');
+        shader.fragmentShader = 'varying vec3 vPatina;\n' + NOISE_GLSL + shader.fragmentShader
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            vec2 p = vec2(vPatina.x + vPatina.z * 0.71, vPatina.y + vPatina.z * 0.56);
+            float grit = vn(p * 68.0);
+            float stain = vn(p * 7.3);
+            float grain = mix(stain, grit, 0.52);
+            diffuseColor.rgb *= 0.68 + grain * 0.62;`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+            roughnessFactor = clamp(roughnessFactor + (grain - 0.5) * 0.58, 0.15, 1.0);`);
+      };
+      mat.customProgramCacheKey = () => 'propPatina';
+    }
+
     // void floor far below so nothing ever shows the clear colour through a seam
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(600, 600),
@@ -372,34 +417,40 @@ export class DungeonRenderer {
 
     // --- Dungeon Heart core
     this.heart = new THREE.Group();
-    const hg = new THREE.IcosahedronGeometry(0.5, 5);
-    const hp = hg.getAttribute('position');
-    const v = new THREE.Vector3();
-    for (let i = 0; i < hp.count; i++) {
-      v.fromBufferAttribute(hp, i);
-      const n =
-        Math.sin(v.x * 7.1 + 1.3) * Math.sin(v.y * 6.3 + 0.4) * Math.sin(v.z * 6.7 + 2.1) * 0.07 +
-        Math.sin(v.x * 3.1) * Math.cos(v.z * 2.7) * 0.06;
-      v.multiplyScalar(1 + n);
-      v.y *= 1.12;
-      hp.setXYZ(i, v.x, v.y, v.z);
-    }
-    hg.computeVertexNormals();
-    this.heartCore = new THREE.Mesh(
-      hg,
-      new THREE.MeshStandardMaterial({
-        color: 0x7a0a12,
-        roughness: 0.28,
-        metalness: 0.1,
-        emissive: 0xff1a22,
-        emissiveIntensity: 1.6,
-        envMapIntensity: 2,
-      })
-    );
+    // Two interlocked ruby cuts with luminous veins visible even without bloom.
+    const hg = new THREE.OctahedronGeometry(0.55, 0);
+    hg.scale(0.85, 1.29, 0.85);
+    this.heartCore = new THREE.Mesh(hg, new THREE.MeshStandardMaterial({
+      color: 0x840317, roughness: 0.14, metalness: 0.46,
+      emissive: 0xf20928, emissiveIntensity: 1, envMapIntensity: 2.4, flatShading: true,
+    }));
+    const ruby = this.heartCore.material as THREE.MeshStandardMaterial;
+    ruby.onBeforeCompile = (shader) => {
+      shader.vertexShader = 'varying vec3 vCut;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvCut = position;');
+      shader.fragmentShader = 'varying vec3 vCut;\n' + NOISE_GLSL + shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        vec2 facet = vec2(vCut.x + vCut.z, vCut.y);
+        float plane = dot(normalize(vViewPosition), normal);
+        float fleck = fbm(facet * 8.0 + plane);
+        float seam = 1.0 - smoothstep(0.0, 0.042, abs(fleck - 0.46));
+        float inner = 1.0 - smoothstep(0.0, 0.61, length(facet - vec2(0.13, 0.09)));
+        totalEmissiveRadiance *= (0.14 + fleck * fleck * 1.8 + seam * 0.64);
+        totalEmissiveRadiance += vec3(2.2, 0.62, 0.16) * inner * inner * (0.45 + seam);
+        totalEmissiveRadiance += vec3(0.9, 0.12, 0.04) * pow(1.0 - saturate(plane), 3.0);`);
+    };
+    const clasp = new THREE.Mesh(new THREE.OctahedronGeometry(0.53, 0),
+      new THREE.MeshStandardMaterial({ color: 0xa30b24, roughness: 0.19, metalness: 0.58,
+        emissive: 0x9c0012, flatShading: true }));
+    clasp.rotation.y = Math.PI / 4;
+    clasp.scale.set(0.88, 1.05, 0.88);
+    const wire = new THREE.LineSegments(new THREE.EdgesGeometry(hg),
+      new THREE.LineBasicMaterial({ color: 0xffdec0 }));
+    this.heartCore.add(clasp, wire);
     this.heartCore.position.y = 1.15;
     this.heartCore.castShadow = true;
     this.heart.add(this.heartCore);
-    this.heartLight = new THREE.PointLight(0xff2a2a, 30, 16, 1.6);
+    this.heartLight = new THREE.PointLight(0xff2440, 16, 11, 1.75);
     this.heartLight.position.y = 1.6;
     this.heart.add(this.heartLight);
     this.heart.visible = false;
@@ -425,11 +476,11 @@ export class DungeonRenderer {
           float a = atan(p.y, p.x);
           float swirl = a + r * 5.0 - uTime * 1.6;
           float arms = 0.5 + 0.5 * sin(swirl * 3.0 + fbm(p * 6.0 + uTime * 0.2) * 3.0);
-          float core = smoothstep(0.55, 0.0, r);
-          float rim = smoothstep(1.0, 0.8, r) * smoothstep(0.45, 0.85, r);
-          float fall = smoothstep(1.0, 0.7, r);
-          vec3 col = mix(vec3(0.25, 0.05, 0.7), vec3(0.9, 0.5, 2.6), arms) * fall;
-          col += vec3(2.2, 1.6, 3.6) * core * core + vec3(1.2, 0.5, 2.4) * rim * arms;
+          float core = 1.0 - smoothstep(0.0, 0.38, r);
+          float rim = (1.0 - smoothstep(0.8, 1.0, r)) * smoothstep(0.45, 0.85, r);
+          float fall = 1.0 - smoothstep(0.7, 1.0, r);
+          vec3 col = mix(vec3(0.09, 0.008, 0.22), vec3(0.38, 0.12, 1.6), arms) * fall;
+          col += vec3(0.35, 2.2, 3.6) * core * core + vec3(1.1, 0.25, 1.8) * rim * pow(arms, 4.0);
           float alpha = fall * (0.35 + 0.65 * arms) + core;
           gl_FragColor = vec4(col * alpha, alpha);
         }
@@ -585,6 +636,10 @@ export class DungeonRenderer {
       type: THREE.HalfFloatType,
       samples: this.quality === 'high' ? 4 : 0,
     });
+    if (this.composer) {
+      for (const pass of this.composer.passes) pass.dispose();
+      this.composer.dispose();
+    }
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.5, 0.55, 0.92);
@@ -614,6 +669,7 @@ export class DungeonRenderer {
       if (m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) m.needsUpdate = true;
     });
     this.onResize();
+    this.onQualityChange?.(q);
   }
 
   /** Drop one quality tier (called automatically when frames run long). */
@@ -869,7 +925,7 @@ export class DungeonRenderer {
 
     // light candidates
     const c: LightCand[] = [];
-    for (const t of this.torches) c.push({ key: `t${t.x.toFixed(1)},${t.z.toFixed(1)}`, x: t.x, y: t.y + 0.25, z: t.z, color: 0xffac68, power: 1 });
+    for (const t of this.torches) c.push({ key: `t${t.x.toFixed(1)},${t.z.toFixed(1)}`, x: t.x, y: t.y + 0.25, z: t.z, color: 0xffa456, power: 1.62 });
     this.lavaSpots.forEach((l, i) => {
       if (i % 3 === 0) c.push({ key: `l${l.wx},${l.wz}`, x: l.wx, y: 0.9, z: l.wz, color: 0xff4a12, power: 0.8 });
     });
@@ -1128,6 +1184,7 @@ export class DungeonRenderer {
     const flower = makeHealthFlower(hero);
     // sized for the rigs, which are drawn at true scale
     flower.scale.setScalar(0.5);
+    flower.traverse(o => o.layers.set(1));
     group.add(flower);
     Object.assign(group, { healthFlower: flower });
     group.userData.rig = rig;
@@ -1145,6 +1202,13 @@ export class DungeonRenderer {
   removeEntityMesh(mesh: THREE.Object3D): void {
     this.entityGroup.remove(mesh);
     (mesh.userData.rig as CreatureRig | undefined)?.dispose();
+  }
+
+  tickPreview(time: number): void {
+    this.lavaMat.uniforms.uTime.value = time;
+    this.portalMat.uniforms.uTime.value = time;
+    this.waterTime.value = time;
+    this.waterNormal.offset.set(time * 0.012, time * 0.02);
   }
 
   /** A 3×3 diorama built with the in-game mesher, centred on the origin (used by the Model Studio). */
@@ -1176,7 +1240,7 @@ export class DungeonRenderer {
     mesher.prepare(grid);
     const build = mesher.buildChunk(0, 0);
     const out = new THREE.Group();
-    out.position.y = 0.03; // clear of the studio stage floor
+    out.userData.patch = true;
     for (const name of ALL_BUCKETS) {
       const geo = build.geos[name];
       if (!geo) continue;
@@ -1211,10 +1275,20 @@ export class DungeonRenderer {
       disc.setMatrixAt(0, new THREE.Matrix4().makeTranslation(p.wx, 0.1, p.wz));
       out.add(disc);
     }
+    for (const t of build.features.torches) {
+      const light = new THREE.PointLight(0xffa64e, 3, 4, 1.6);
+      light.position.set(t.x - 0.12, t.y + 0.18, t.z);
+      out.add(light);
+      out.userData.torchLight = light;
+    }
     if (build.features.heart) {
       const core = this.heartCore.clone();
       core.position.set(build.features.heart.wx, 1.15, build.features.heart.wz);
+      out.userData.heartCore = core;
       out.add(core);
+      const light = this.heartLight.clone();
+      light.intensity = 5;
+      out.add(light);
     }
     return out;
   }
@@ -1281,6 +1355,24 @@ export class DungeonRenderer {
 
   spawnProjectile(from: THREE.Vector3, to: THREE.Vector3, color: number, speed = 16, arc = 0.5): void {
     this.fx.projectile(from, to, color, speed, arc);
+  }
+
+  /** The simulation resolves damage immediately. These trails are visual only. */
+  strike(kind: CreatureKind, x: number, z: number, tx: number, tz: number): void {
+    const from = new THREE.Vector3(x, 1.08, z), to = new THREE.Vector3(tx, 0.84, tz);
+    if (kind === CreatureKind.HeroArcher || kind === CreatureKind.Gravemage) {
+      const arrow = kind === CreatureKind.HeroArcher;
+      this.fx.projectile(from, to, arrow ? 0xffdc82 : 0xbb7aff, arrow ? 36 : 25, arrow ? 0.16 : 0.53);
+      return;
+    }
+    const color = strikeColors[kind] ?? 0xffda98;
+    if (kind === CreatureKind.Ironhide || kind === CreatureKind.Emberling) {
+      this.spawnPing(tx, tz, color, kind === CreatureKind.Emberling ? 3.7 : 2.5);
+    }
+    this.fx.slash(from, to, color, kind === CreatureKind.Ashreaver ? 1.5 : 1);
+    if (kind === CreatureKind.Nightleech || kind === CreatureKind.Thornwitch) {
+      this.fx.projectile(to, from, color, 12, 0.62);
+    }
   }
 
   /** Blood/spark hit burst. */
@@ -1458,7 +1550,7 @@ export class DungeonRenderer {
     const fx = Math.round(this.focus.x / texel) * texel;
     const fz = Math.round(this.focus.z / texel) * texel;
     this.dirLight.target.position.set(fx, 0, fz);
-    this.dirLight.position.set(fx + 18, 52, fz + 22);
+    this.dirLight.position.set(fx - 33, 46, fz + 24);
 
     // Dungeon Heart — double "lub-dub" beat that races as it is hurt
     if (this.heart.visible) {
@@ -1471,8 +1563,8 @@ export class DungeonRenderer {
       this.heartCore.rotation.y = time * 0.25;
       this.heartCore.position.y = 1.15 + Math.sin(time * 1.3) * 0.04;
       const mat = this.heartCore.material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = (0.9 + beat * 2.6) * (0.5 + 0.5 * this.heartHealth);
-      this.heartLight.intensity = (22 + beat * 34) * (0.45 + 0.55 * this.heartHealth);
+      mat.emissiveIntensity = (0.52 + beat * 1.7) * (0.5 + 0.5 * this.heartHealth);
+      this.heartLight.intensity = (12 + beat * 17) * (0.45 + 0.55 * this.heartHealth);
     }
 
     for (const d of this.doors.values()) {
@@ -1524,10 +1616,8 @@ export class DungeonRenderer {
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.95;
     }
 
-    this.lavaMat.uniforms.uTime.value = time;
+    this.tickPreview(time);
     this.fogMat.uniforms.uTime.value = time;
-    this.portalMat.uniforms.uTime.value = time;
-    this.waterNormal.offset.set(time * 0.012, time * 0.02);
     this.markMat.opacity = 0.22 + 0.1 * Math.sin(time * 4);
     if (this.cursor.visible) {
       const s = 1 + Math.sin(time * 5) * 0.03;
@@ -1556,10 +1646,34 @@ export class DungeonRenderer {
     }
   }
 
+  /** Use the live Heart for the title screen, without changing the saved view. */
+  renderBriefing(): void {
+    const cam = this.camera;
+    const pos = cam.position.clone(), rot = cam.quaternion.clone();
+    const h = this.heart.position;
+    const wide = innerWidth > 800 && innerWidth / innerHeight >= 1.17;
+    const arc = 0.46 + (this.still ? 0 : 0.17 * Math.sin(this.clock * 0.19));
+    const range = wide ? 3.95 : 5.7;
+    try {
+      cam.layers.disable(1);
+      cam.position.set(h.x + range * Math.sin(arc), 2.58, h.z + range * Math.cos(arc));
+      cam.lookAt(h.x, 0.97, h.z);
+      cam.setViewOffset(innerWidth, innerHeight, wide ? -innerWidth * 0.205 : 0,
+        wide ? 0 : innerHeight * 0.265, innerWidth, innerHeight);
+      this.render();
+    } finally {
+      cam.layers.enable(1);
+      cam.clearViewOffset();
+      cam.position.copy(pos);
+      cam.quaternion.copy(rot);
+      cam.updateMatrixWorld();
+    }
+  }
+
   render(): void {
     if (this.contextLost) return;
     const home = this.camera.position.clone();
-    if (this.shake > 0.02) {
+    if (!this.still && this.shake > 0.02) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55;
       this.camera.position.z += (Math.random() - 0.5) * this.shake;

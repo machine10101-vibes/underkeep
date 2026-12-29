@@ -1843,33 +1843,32 @@ export function makeFortifiedWallMesh(): THREE.Group {
 /** DK2-inspired health flower (5 petals). Red for minions, pale for heroes. */
 export function makeHealthFlower(hero = false): THREE.Group {
   const g = new THREE.Group();
-  const petalMat = new THREE.MeshBasicMaterial({
-    color: hero ? 0xf6f0dc : 0xe02828,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    transparent: true,
-    opacity: 0.95,
-  });
+  const petalMat = cachedMat('health-lacquer-' + hero, () =>
+    new THREE.MeshStandardMaterial({
+      color: hero ? 0xfff2cd : 0xde1638, roughness: 0.29, metalness: 0.32,
+      emissive: hero ? 0xffbd51 : 0xff0c2a, emissiveIntensity: 0.78,
+    }));
   const petals: THREE.Mesh[] = [];
-  const petalGeo = cachedGeo('flower-petal-v7', () => new THREE.CircleGeometry(0.18, 8));
+  const petalGeo = cachedGeo('health-cut', () => {
+    const geom = new THREE.OctahedronGeometry(1);
+    geom.scale(0.105, 0.064, 0.175);
+    return geom;
+  });
   for (let i = 0; i < 5; i++) {
     const petal = new THREE.Mesh(petalGeo, petalMat);
-    const ang = (i / 5) * Math.PI * 2 - Math.PI / 2;
-    petal.position.set(Math.cos(ang) * 0.18, 0.01, Math.sin(ang) * 0.18);
-    petal.rotation.x = -Math.PI / 2;
-    petal.rotation.z = ang;
+    const ang = (i / 5) * Math.PI * 2;
+    petal.position.set(Math.sin(ang) * 0.19, 0.035, Math.cos(ang) * 0.19);
+    petal.rotation.set(0.18, ang, 0, 'YXZ');
     g.add(petal);
     petals.push(petal);
   }
   const center = new THREE.Mesh(
-    cachedGeo('flower-center-v7', () => new THREE.CircleGeometry(0.08, 8)),
-    new THREE.MeshBasicMaterial({
-      color: hero ? 0xffe080 : 0x4a1808,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
+    cachedGeo('health-stamen', () => new THREE.IcosahedronGeometry(0.096, 0)),
+    cachedMat('health-gold', () => new THREE.MeshStandardMaterial({
+      color: 0xffdf86, metalness: 0.68, roughness: 0.22, emissive: 0xf59227, emissiveIntensity: 0.46,
+    }))
   );
-  center.rotation.x = -Math.PI / 2;
+  center.position.y = 0.075;
   g.add(center);
   (g as THREE.Group & { petals?: THREE.Mesh[] }).petals = petals;
   return g;
@@ -1887,17 +1886,34 @@ export function makeGoldBag(): THREE.Group {
       emissiveIntensity: 0.55,
     })
   );
-  const sack = new THREE.Mesh(cachedGeo('gold-bag-body-v7', () => new THREE.SphereGeometry(0.16, 8, 6)), mat);
-  sack.scale.set(1.1, 0.75, 1.0);
-  sack.position.y = 0.12;
+  const leather = cachedMat('sack-leather', () => new THREE.MeshStandardMaterial({ color: 0x88502b, roughness: 0.79 }));
+  const sack = new THREE.Mesh(cachedGeo('purse', () => {
+    const profile = [[0, 0], [0.12, 0], [0.17, 0.07], [0.153, 0.16], [0.087, 0.24],
+      [0.092, 0.265], [0.134, 0.318], [0.115, 0.32], [0.075, 0.277], [0, 0.27]];
+    const geo = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), 48);
+    const pos = geo.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const a = Math.atan2(pos.getX(i), pos.getZ(i));
+      const d = Math.sin(8 * a + pos.getY(i) * 4) * pos.getY(i);
+      pos.setXYZ(i, pos.getX(i) * (1 + d * 0.36), pos.getY(i) * (1 + d * 0.12), pos.getZ(i) * (1 + d * 0.36));
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }), leather);
   sack.castShadow = true;
   g.add(sack);
-  const nugget = new THREE.Mesh(
-    cachedGeo('gold-bag-nugget-v7', () => new THREE.OctahedronGeometry(0.07, 0)),
-    mat
-  );
-  nugget.position.set(0.04, 0.22, 0.02);
-  g.add(nugget);
+  for (const y of [0.239, 0.258]) {
+    const cord = new THREE.Mesh(cachedGeo('sack-cord', () => new THREE.TorusGeometry(0.097, 0.012, 6, 24)), mat);
+    cord.rotation.x = Math.PI / 2;
+    cord.position.y = y;
+    g.add(cord);
+  }
+  for (let i = 0; i < 9; i++) {
+    const coin = new THREE.Mesh(cachedGeo('sack-coin', () => new THREE.CylinderGeometry(0.04, 0.04, 0.012, 12)), mat);
+    coin.position.set(0.059 * Math.sin(i * 2.4), 0.307 + i * 0.004, 0.052 * Math.cos(i * 2.4));
+    coin.rotation.set(i * 0.45, i, i * 0.22);
+    g.add(coin);
+  }
   return g;
 }
 
@@ -1942,7 +1958,7 @@ export function makeKeeperHand(): THREE.Group {
   const g = new THREE.Group();
   const flesh = cachedMat('hand-flesh-v7', () =>
     new THREE.MeshStandardMaterial({
-      color: 0x8a5040,
+      color: 0x66384a,
       metalness: 0.12,
       roughness: 0.62,
       emissive: 0x401010,
@@ -1958,22 +1974,50 @@ export function makeKeeperHand(): THREE.Group {
       emissiveIntensity: 0.2,
     })
   );
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 0.5), flesh);
-  palm.position.y = 0.06;
+  const cuff = cachedMat('keeper-bronze', () => new THREE.MeshStandardMaterial({
+    color: 0xc89244, metalness: 0.83, roughness: 0.33, emissive: 0x402000,
+  }));
+  const gem = cachedMat('keeper-signet', () => new THREE.MeshStandardMaterial({
+    color: 0xdc152d, emissive: 0xff0c22, emissiveIntensity: 0.88, roughness: 0.17,
+  }));
+  const bead = cachedGeo('knuckle', () => new THREE.SphereGeometry(1, 12, 9));
+  const palm = new THREE.Mesh(bead, flesh);
+  palm.scale.set(0.23, 0.107, 0.285);
+  palm.position.y = 0.07;
   g.add(palm);
-  for (let i = 0; i < 4; i++) {
-    const finger = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.32), flesh);
-    finger.position.set((i - 1.5) * 0.1, 0.08, -0.34);
+  const band = new THREE.Mesh(cachedGeo('keeper-cuff', () => new THREE.CylinderGeometry(0.174, 0.204, 0.16, 14)), cuff);
+  band.position.set(0, 0.069, 0.226);
+  band.rotation.x = -Math.PI / 2;
+  band.scale.z = 0.71;
+  g.add(band);
+  const eye = new THREE.Mesh(cachedGeo('keeper-stone', () => new THREE.OctahedronGeometry(0.084)), gem);
+  eye.position.set(0, 0.196, 0.212);
+  eye.scale.set(0.8, 0.6, 1.05);
+  g.add(eye);
+  for (let i = 0; i < 5; i++) {
+    const thumb = i === 4;
+    const finger = new THREE.Group();
+    finger.position.set(thumb ? 0.166 : (i - 1.5) * 0.103, 0.088, thumb ? 0.012 : -0.147);
+    finger.rotation.y = thumb ? -0.89 : (1.5 - i) * 0.086;
+    const k = [0.77, 0.92, 1, 0.93, 0.74][i];
+    finger.scale.set(thumb ? 1.22 : 1, 1, k);
+    for (let j = 0; j < 2; j++) {
+      const link = new THREE.Mesh(bead, flesh);
+      link.position.set(0, 0.03, -0.096 - j * 0.162);
+      link.rotation.x = j ? -0.4 : 0.3;
+      link.scale.set(0.053, 0.052, 0.124);
+      finger.add(link);
+    }
+    const joint = new THREE.Mesh(bead, cuff);
+    joint.scale.set(0.058, 0.061, 0.049);
+    joint.position.set(0, 0.063, -0.175);
+    finger.add(joint);
+    const tip = new THREE.Mesh(cachedGeo('keeper-talon', () => new THREE.ConeGeometry(0.044, 0.19, 8)), claw);
+    tip.rotation.x = -2.29;
+    tip.position.set(0, -0.064, -0.423);
+    finger.add(tip);
     g.add(finger);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.14, 5), claw);
-    tip.rotation.x = Math.PI / 2;
-    tip.position.set((i - 1.5) * 0.1, 0.08, -0.52);
-    g.add(tip);
   }
-  const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.22), flesh);
-  thumb.position.set(0.28, 0.06, -0.08);
-  thumb.rotation.y = 0.6;
-  g.add(thumb);
   g.scale.setScalar(1.32);
   g.traverse((o) => {
     o.renderOrder = 12;

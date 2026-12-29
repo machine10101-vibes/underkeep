@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
-    <meta name="underkeep-build" content="pass40" />
+    <meta name="underkeep-build" content="pass41" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -160,11 +160,11 @@
             <span class="studio-kicker">Inspect</span>
             <span id="studio-model-name">Scrabbler</span>
           </div>
-          <span id="studio-hint">Drag to orbit · Scroll to zoom · Shift-drag to pan · Esc to close</span>
+          <span id="studio-hint">Drag to orbit · Scroll to zoom · ← → Browse · Esc to close</span>
           <button type="button" id="studio-close" aria-label="Close studio">✕</button>
         </div>
         <aside id="studio-side">
-          <div class="panel-head">Models</div>
+          <div class="panel-head">The collection</div>
           <div id="studio-list"></div>
         </aside>
         <div id="studio-bottom">
@@ -177,6 +177,7 @@
       </div>
       <div id="overlay" class="hidden">
         <div id="overlay-panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+          <div class="chapter">Keeper’s briefing</div>
           <div class="overlay-sigil" aria-hidden="true"></div>
           <h1 id="overlay-title">Underkeep</h1>
           <p id="overlay-msg"></p>

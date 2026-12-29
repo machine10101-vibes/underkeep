@@ -2477,6 +2477,7 @@ export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: 
   if (!g) {
     const p = new PB(0x9e3779b1 ^ Math.imul(key + 1, 2654435761));
     fn(p, v, mask);
+    threshold(p, room, mask);
     g = p.build();
     roomCache.set(key, g);
   }
@@ -2740,6 +2741,11 @@ export function torchSconceGeo(): PropGeo {
     p.tube([[0, 0.06, 0.02], [0, 0.05, 0.14], [0, 0.03, 0.22]], 0.013, C.iron, { b: METAL, seg: 5 });
     // shaft leans out to the socket
     const fy = TORCH_FLAME_Y, fz = TORCH_FLAME_Z;
+    // A steady flame core remains visible between sparks on lower settings.
+    p.tube([[0, fy - 0.01, fz], [0.014, fy + 0.09, fz], [-0.019, fy + 0.19, fz], [0.01, fy + 0.31, fz]],
+      t => 0.077 * Math.pow(1 - t, 0.74), 0xff8d26, { b: GLOW, g: 3.1, seg: 7 });
+    p.tube([[0, fy, fz + 0.04], [0, fy + 0.076, fz + 0.047], [0.037, fy + 0.17, fz + 0.026]],
+      t => 0.048 * (1 - t), 0xffdf71, { b: GLOW, g: 3.6, seg: 5 });
     const base: V = [0, -0.14, 0.2], top: V = [0, fy - 0.1, fz - 0.03];
     p.tube([base, top], (t) => 0.022 + t * 0.012, C.wood, { seg: 6 });
     p.sph(0.026, base[0], base[1], base[2], C.woodD, { seg: 5 });
@@ -2842,7 +2848,9 @@ export function spikeTrapGeo(): PropGeo {
       const a = (i / 8) * TAU + PI / 8;
       p.sph(0.028, Math.cos(a) * 0.59, 0.07, Math.sin(a) * 0.59, C.steel, { b: METAL, seg: 6, tseg: 3 });
     }
+    p.ring(0.472, 0.49, 0, 0.074, 0, 0xff4627, { b: GLOW, g: 1.45, seg: 32 });
     const spike = (x: number, z: number, h: number) => {
+      p.torus(0.065, 0.011, x, 0.1, z, 0xbd7c42, { b: METAL, seg: 8, tseg: 3, rx: PI / 2 });
       p.cyl(0.062, 0.07, 0.03, x, 0.085, z, 0x14100e, { seg: 8 });
       p.cyl(0.001, 0.048, h, x, 0.08 + h / 2, z, C.steel, { b: METAL, seg: 5 });
     };
@@ -2869,6 +2877,13 @@ export function heroGateGeo(): PropGeo {
       p.box(0.27, 0.22, i === 4 ? 0.46 : 0.36, Math.cos(a) * 0.72, 1.8 + Math.sin(a) * 0.55, 0, i % 2 ? C.stone : C.stoneL, { rz: a - PI / 2, bev: 0.035 });
     }
     p.sph(0.1, 0, 2.42, 0.2, 0xffd870, { b: GLOW, seg: 10, tseg: 7 });
+    // Sapphire inlay behind the arch stones and a sunburst over the keystone.
+    for (const side of [-1, 1]) {
+      p.box(0.036, 1.25, 0.06, 0.56 * side, 0.984, 0, 0x68cfff, { b: GLOW, g: 1.9 });
+      for (let i = 0; i < 5; i++) p.cyl(0, 0.056, 0.34 - i * 0.036, side * (0.12 + 0.062 * i),
+        2.51 - 0.022 * i, 0.12, 0xeab667, { b: METAL, seg: 5, rz: -side * (0.29 + 0.22 * i) });
+    }
+    p.torus(0.155, 0.021, 0, 2.42, 0.203, 0xffd069, { b: METAL, seg: 24, tseg: 5 });
     // shimmering motes standing in for the portal veil
     for (let i = 0; i < 46; i++) {
       p.sph(p.r(0.014, 0.034), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
@@ -2889,6 +2904,52 @@ export function gemClusterGeo(tileX: number, tileY: number): PropGeo {
       const rz = p.r(-0.45, 0.45);
       const rx = p.r(-0.45, 0.45);
       p.cyl(0.001, p.r(0.06, 0.12), h, x, h * 0.42, z, col, { b: GLOW, seg: 5, rz, rx });
+    }
+  });
+}
+
+// The enamel strip follows only the outside of a room. Each workshop, etc.
+// shares one cached design across all the chunks where that floor appears.
+const enamel: Record<Exclude<RoomType, RoomType.None>, number> = {
+  [RoomType.Treasury]: 0xffbe38, [RoomType.Lair]: 0xb478db,
+  [RoomType.Hatchery]: 0x98ca42, [RoomType.Training]: 0xe36338,
+  [RoomType.Library]: 0x569eff, [RoomType.Portal]: 0xc059ff,
+  [RoomType.Guard]: 0x77bfff, [RoomType.Workshop]: 0xf48f42,
+  [RoomType.Prison]: 0x8396af, [RoomType.Torture]: 0xc52239,
+  [RoomType.Graveyard]: 0x46d7bd, [RoomType.Temple]: 0xffea9d,
+  [RoomType.CombatPit]: 0xef4e26, [RoomType.Casino]: 0x31d685,
+};
+
+function threshold(p: PB, room: RoomType, mask: number): void {
+  if (room === RoomType.None) return;
+  onEdges(p, mask, () => {
+    p.box(2, 0.024, 0.14, 0, 0.008, -0.925, 0x30242d);
+    for (const z of [-0.88, -0.975]) {
+      p.box(1.99, 0.018, 0.018, 0, 0.023, z, 0xe8ae5a, { b: METAL });
+    }
+    for (const s of [-1, 1]) {
+      p.box(0.62, 0.008, 0.021, 0.46 * s, 0.025, -0.926, enamel[room], { b: GLOW, g: 0.68 });
+      p.box(0.06, 0.016, 0.06, 0.83 * s, 0.03, -0.926, 0xffd17c, { b: METAL, ry: PI / 4 });
+    }
+    p.box(0.14, 0.025, 0.14, 0, 0.026, -0.89, 0xe8ae5a, { b: METAL, ry: PI / 4 });
+    p.box(0.094, 0.018, 0.094, 0, 0.04, -0.89, enamel[room], { b: GLOW, g: 1.15, ry: PI / 4 });
+  });
+}
+
+/** Fractured outcrops stand proud of the height field, clustered along a seam. */
+export function outcropGeo(x: number, y: number, ore: boolean): PropGeo {
+  const v = hash2(x, y) % 12;
+  return once((ore ? 'ore' : 'shale') + v, v + 415, (p) => {
+    p.aoOn = false;
+    for (let i = 0; i < (ore ? 9 : 5); i++) {
+      const dx = p.r(-0.7, 0.7), dz = Math.sin(dx * 4 + v) * 0.29 + p.r(-0.25, 0.25);
+      const r = p.r(0.09, ore ? 0.25 : 0.39);
+      const h = p.r(0.13, 0.42);
+      p.cyl(r * 0.67, r, h + 0.28, dx, h * 0.5 - 0.28, dz,
+        ore ? p.pick([0x916022, 0xdf8f25, 0xfdb540]) : p.pick([0x434355, 0x464858, 0x333645]),
+        { b: ore ? METAL : MATTE, seg: 5, ry: p.r(PI), rx: p.r(-0.5, 0.5), rz: 0.36, j: 0.14 });
+      if (ore && i % 2 === 0) p.cyl(0.018, r * 0.58, 0.23, dx, h - 0.14, dz, 0xffad26,
+        { b: GLOW, seg: 4, g: 1.1, rz: 0.45 });
     }
   });
 }

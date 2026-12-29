@@ -132,17 +132,17 @@ const S: Surf = { h: 0, r: 0, g: 0, b: 0, rough: 1, metal: 0, em: 0 };
 function earth(u: number, v: number): Surf {
   const big = fbm(u, v, 3, 3, 11);
   const fine = fbm(u, v, 16, 4, 23);
-  const c = worley(u, v, 9, 31);
+  const c = worley(u + fine * 0.051, v + big * 0.067, 7, 31);
   const clump = 1 - clamp01(c.f1 * 1.25);
   const crack = sstep(0.0, 0.09, c.f2 - c.f1);
   let h = big * 0.3 + fine * 0.3 + clump * 0.4;
-  h *= 0.55 + 0.45 * crack;
+  h *= 0.69 + 0.31 * crack;
   // Soft horizontal strata so wall faces read as layered soil
   const strata = 0.5 + 0.5 * Math.sin((v + big * 0.12) * Math.PI * 2 * 5);
   const tone = clamp01(h * 0.95 + strata * 0.14 + (c.id - 0.5) * 0.18);
-  S.r = mix(50, 126, tone);
-  S.g = mix(37, 96, tone);
-  S.b = mix(27, 68, tone);
+  S.r = mix(40, 146, tone);
+  S.g = mix(33, 108, tone);
+  S.b = mix(36, 83, tone);
   // reddish clay patches
   const clay = sstep(0.55, 0.8, fbm(u, v, 4, 2, 77));
   S.r += clay * 12;
@@ -158,7 +158,7 @@ function earth(u: number, v: number): Surf {
     h = mix(h, 0.95, k * 0.8);
   }
   S.h = h;
-  S.rough = 0.92;
+  S.rough = 0.59 + 0.36 * fine;
   S.metal = 0;
   S.em = 0;
   return S;
@@ -195,7 +195,7 @@ function gold(u: number, v: number): Surf {
   S.r *= 0.72;
   S.g *= 0.7;
   S.b *= 0.74;
-  const vein = sstep(0.03, 0.006, Math.abs(fbm(u, v, 5, 3, 201) - 0.5)) * sstep(0.45, 0.6, fbm(u, v, 3, 2, 207));
+  const vein = sstep(0.045, 0.009, Math.abs(fbm(u, v, 5, 3, 201) - 0.5)) * sstep(0.45, 0.6, fbm(u, v, 3, 2, 207));
   const n = worley(u, v, 11, 211);
   const nugget = n.id > 0.6 ? sstep(0.3, 0.16, n.f1) : 0;
   const k = clamp01(Math.max(vein * 0.9, nugget));
@@ -292,7 +292,14 @@ function flag(u: number, v: number): Surf {
   const id2 = hash(cx, cy, 502);
   const warp = (fbm(u, v, 20, 2, 503) - 0.5) * 0.035;
   const d = Math.min(Math.min(fx, 1 - fx), Math.min(fy, 1 - fy)) + warp;
-  const face = sstep(0.025, 0.075, d);
+  const face = sstep(0.006, 0.052, d);
+  const u0 = Math.abs(fx - 0.5), v0 = Math.abs(fy - 0.5);
+  // Chamfered slate, with a bronze lozenge at each four-way junction.
+  const corner = 1 - u0 - v0;
+  const pin = 1 - sstep(0.087, 0.109, corner);
+  const bevel = 1 - sstep(0.012, 0.028, Math.abs(corner - 0.153));
+  const fillet = 1 - sstep(0.004, 0.016, Math.abs(d - 0.079));
+  const inlay = Math.max(pin, bevel * 0.84, fillet * 0.22);
   const grain = fbm(u, v, 28, 4, 504);
   const wear = fbm(u, v, 5, 3, 505);
   const cr = worley(u, v, 7, 506);
@@ -300,20 +307,20 @@ function flag(u: number, v: number): Surf {
   const crackK = crack * face * 0.55;
   const h = clamp01(face * (0.66 + id * 0.14 + grain * 0.2) - crackK * 0.4);
   const tone = clamp01(0.42 + (id - 0.5) * 0.34 + (grain - 0.5) * 0.4 + (wear - 0.5) * 0.3);
-  let r = mix(96, 186, tone);
-  let g = mix(90, 176, tone);
-  let b = mix(84, 164, tone);
+  let r = mix(63, 139, tone);
+  let g = mix(68, 146, tone);
+  let b = mix(84, 172, tone);
   const m = 1 - face;
   r = mix(r, 26, m);
   g = mix(g, 22, m);
   b = mix(b, 22, m);
   const dk = 1 - crackK;
-  S.r = r * dk;
-  S.g = g * dk;
-  S.b = b * dk;
-  S.h = h;
-  S.rough = mix(0.95, 0.52 + grain * 0.3 + wear * 0.12, face);
-  S.metal = 0;
+  S.r = mix(r * dk, 203, inlay);
+  S.g = mix(g * dk, 151, inlay);
+  S.b = mix(b * dk, 89, inlay);
+  S.h = mix(h, 0.82, pin) - bevel * 0.09;
+  S.rough = mix(mix(0.95, 0.35 + grain * 0.29 + wear * 0.16, face), 0.31, inlay);
+  S.metal = inlay * 0.72;
   S.em = 0;
   return S;
 }
@@ -539,7 +546,8 @@ export function surface(name: SurfaceName): SurfaceSet {
       normal[j + 2] = (nz / len) * 0.5 * 255 + 127.5;
       normal[j + 3] = 255;
       // bake a touch of cavity shading into albedo so relief reads even in flat light
-      const cav = clamp01(0.82 + (height[y * n + x] - 0.5) * 0.36);
+      const lap = 4 * height[y * n + x] - at(x + 2, y) - at(x - 2, y) - at(x, y + 2) - at(x, y - 2);
+      const cav = clamp01(0.87 + (height[y * n + x] - 0.5) * 0.35 + lap * 0.16);
       albedo[j] *= cav;
       albedo[j + 1] *= cav;
       albedo[j + 2] *= cav;

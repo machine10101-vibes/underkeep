@@ -46,7 +46,7 @@ const FRAG_GLOW = /* glsl */ `
   varying vec4 vColor;
   void main() {
     float d = length(gl_PointCoord - 0.5);
-    float a = smoothstep(0.5, 0.0, d);
+    float a = 1.0 - smoothstep(0.0, 0.5, d);
     a *= a;
     gl_FragColor = vec4(vColor.rgb * a * vColor.a, a * vColor.a);
   }
@@ -358,6 +358,21 @@ export class FxSystem {
     this.emit({ x: to.x, y: to.y, z: to.z, n: 10, color: 0x40404a, speed: 1.2, up: 1.4, life: 1.1, size: 0.5, sizeTo: 2.2, solid: false, boost: 0.25, drag: 1 });
   }
 
+  /** A tapered ribbon of pooled sparks across the target, normal to the swing. */
+  slash(from: THREE.Vector3, to: THREE.Vector3, color: number, power: number): void {
+    const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+    this.c0.setHex(color).multiplyScalar(2.5);
+    this.c1.setHex(color).multiplyScalar(0.3);
+    for (let i = 0; i < 22; i++) {
+      const t = i / 21, a = yaw + (t - 0.5) * 2.2;
+      const r = 0.71 * power, k = Math.sin(t * Math.PI);
+      const x = to.x + Math.sin(a) * r - Math.sin(yaw) * (r + 0.14);
+      const z = to.z + Math.cos(a) * r - Math.cos(yaw) * (r + 0.14);
+      this.glow.spawn(x, to.y + (0.5 - t) * 0.86, z, 0, -0.5, 0,
+        0.11 + t * 0.12, (0.06 + k * 0.18) * power, 0.04, this.c0, this.c1, 1.65, 1, 1);
+    }
+  }
+
   /** Glowing bolt/arrow that flies from → to, leaving a short trail. */
   projectile(from: THREE.Vector3, to: THREE.Vector3, color: THREE.ColorRepresentation, speed = 16, arc = 0.6): void {
     if (this.shots.length > 40) return;
@@ -377,13 +392,22 @@ export class FxSystem {
   update(dt: number): void {
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
+      const lastT = s.done / s.total;
       s.done += dt;
       const t = Math.min(1, s.done / s.total);
       s.pos.copy(s.from).lerp(s.to, t);
       s.pos.y += Math.sin(t * Math.PI) * s.arc;
       this.c0.copy(s.color);
       this.c1.copy(s.color).multiplyScalar(0.3);
-      this.glow.spawn(s.pos.x, s.pos.y, s.pos.z, 0, 0, 0, 0.16, 0.22, 0.04, this.c0, this.c1, 3.2, 0, 0);
+      // Fill the swept segment even on a low frame rate display.
+      const count = Math.min(24, Math.ceil((t - lastT) * s.from.distanceTo(s.to) * 9));
+      for (let j = 1; j <= count; j++) {
+        const u = lastT + (t - lastT) * j / count;
+        this.glow.spawn(THREE.MathUtils.lerp(s.from.x, s.to.x, u),
+          THREE.MathUtils.lerp(s.from.y, s.to.y, u) + Math.sin(u * Math.PI) * s.arc,
+          THREE.MathUtils.lerp(s.from.z, s.to.z, u), 0, 0, 0,
+          0.11, 0.17, 0.025, this.c0, this.c1, 2.4, 0, 0);
+      }
       this.glow.spawn(s.pos.x, s.pos.y, s.pos.z, 0, 0, 0, 0.05, 0.34, 0.2, this.c0, this.c0, 4.5, 0, 0);
       if (t >= 1) {
         this.emit({ x: s.to.x, y: s.to.y, z: s.to.z, n: 10, color: s.color, boost: 3, speed: 2.4, life: 0.3, size: 0.12, gravity: 5 });

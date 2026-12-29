@@ -236,6 +236,7 @@ export class HUD {
   private mentorText = byId('mentor-text')!;
   private tooltipEl = byId('tooltip')!;
   private hoverEl = byId('hover-info')!;
+  briefingVisible = false;
   private overlay = byId('overlay')!;
   private overlayTitle = byId('overlay-title')!;
   private overlayMsg = byId('overlay-msg')!;
@@ -1397,21 +1398,28 @@ export class HUD {
             const solid = kind === 0 || kind === 1 || kind === 2 || kind === 11 || kind === 6;
             if (!explored && !solid) continue;
             let col: string;
-            if (kind === 0) col = '#23232e';
-            else if (kind === 1) col = opts.fortifiedAt?.(x, y) ? '#6a4436' : '#33221c';
+            if (kind === 0) col = '#252d40';
+            else if (kind === 1) col = opts.fortifiedAt?.(x, y) ? '#6a4436' : '#423234';
             else if (kind === 6) col = '#6a4436';
-            else if (kind === 2) col = '#c89a2e';
+            else if (kind === 2) col = '#e2ad46';
             else if (kind === 11) col = '#4a86d8';
             else if (kind === 3) col = '#5a4638';
-            else if (kind === 4) col = MINIMAP_ROOM_COLORS[opts.roomAt?.(x, y) ?? 0] ?? '#8a7a68';
+            else if (kind === 4) col = MINIMAP_ROOM_COLORS[opts.roomAt?.(x, y) ?? 0] ?? '#8390a6';
             else if (kind === 5) col = '#ff3838';
             else if (kind === 7) col = '#e2521c';
             else if (kind === 8) col = '#2c6a86';
             else if (kind === 9 || kind === 10) col = '#9a7a50';
             else if (kind === 12) col = '#e8e8ff';
-            else col = '#33221c';
+            else col = '#423234';
             b.fillStyle = col;
             b.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+            if (solid && kind !== 2 && kind !== 11) {
+              b.fillStyle = 'rgba(6,10,20,0.22)';
+              b.fillRect(ox + x * cell, oy + (y + 1) * cell - 1, cell, 1);
+            } else if (kind === 2 || kind === 11) {
+              b.fillStyle = kind === 2 ? '#ffe19c' : '#abf5ff';
+              b.fillRect(ox + x * cell + 1, oy + y * cell + 1, cell / 2, 1);
+            }
             const mark = opts.markAt?.(x, y) ?? 0;
             if (mark) {
               b.fillStyle = mark === 1 ? 'rgba(255,150,40,0.85)' : mark === 2 ? 'rgba(90,160,255,0.85)' : 'rgba(170,190,220,0.7)';
@@ -1504,7 +1512,7 @@ export class HUD {
     if (this.overlayExtra) {
       let html = '';
       if (extra?.bullets?.length) {
-        html += '<ul class="overlay-bullets">' + extra.bullets.map((b) => `<li>${esc(b)}</li>`).join('') + '</ul>';
+        html += '<ul class="overlay-bullets">' + extra.bullets.map((b, i) => `<li>${icon(['dig', 'portal', 'lair', 'guard'][i] ?? 'heart')}<span>${esc(b)}</span></li>`).join('') + '</ul>';
       }
       if (extra?.stats?.length) {
         html +=
@@ -1514,6 +1522,8 @@ export class HUD {
       }
       this.overlayExtra.innerHTML = html;
     }
+    this.briefingVisible = extra?.tone === 'brief';
+    document.body.classList.toggle('briefing', this.briefingVisible);
     this.overlay.dataset.tone = extra?.tone ?? '';
     this.overlay.classList.remove('hidden');
     if (!was) this.onModalChange?.(true);
@@ -1521,6 +1531,8 @@ export class HUD {
 
   hideOverlay(): void {
     if (this.overlay.classList.contains('hidden')) return;
+    this.briefingVisible = false;
+    document.body.classList.remove('briefing');
     this.overlay.classList.add('hidden');
     if (!this.isModalOpen()) this.onModalChange?.(false);
   }

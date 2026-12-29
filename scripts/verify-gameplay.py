@@ -236,6 +236,8 @@ with sync_playwright() as pw:
     save_rect = page.locator("#menu-save").bounding_box()
     assert save_rect and save_rect["y"] >= 0 and save_rect["y"]+save_rect["height"] <= 390, save_rect
     results.append("landscape save access")
+    cases = Path(__file__).with_name("verify-raid-economy.js").read_text()
+    results += page.evaluate(cases)
     assert not errors, errors
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

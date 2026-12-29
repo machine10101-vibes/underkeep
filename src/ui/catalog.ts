@@ -212,11 +212,11 @@ export interface SpellDef {
 export const SPELLS: SpellDef[] = [
   {
     id: 'speed', name: 'Haste', icon: 'speed', key: 'E',
-    desc: 'Every creature you own moves and works faster for a few seconds.',
+    desc: 'Six seconds of faster movement and 50% faster digging, claiming, fortifying, crafting and research.',
   },
   {
     id: 'lightning', name: 'Lightning', icon: 'lightning', key: 'R',
-    desc: 'Strikes the hero nearest your Heart.',
+    desc: 'Strikes the inspected invader, or the closest one to the Heart.',
     tip: 'Research makes it hit harder.',
   },
   {
@@ -226,7 +226,7 @@ export const SPELLS: SpellDef[] = [
   },
   {
     id: 'sight', name: 'Sight', icon: 'sight', key: 'I', targeted: true,
-    desc: 'Peel the fog from a patch of the map.',
+    desc: 'Peel back fog. A fully explored area costs no mana.',
   },
   {
     id: 'callToArms', name: 'Call to Arms', icon: 'callToArms', key: 'Z', targeted: true,

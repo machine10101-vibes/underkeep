@@ -214,6 +214,8 @@ export class HUD {
   /** A menu, help sheet, log or briefing card opened or closed — the game holds the clock while one is up. */
   onModalChange: ((open: boolean) => void) | null = null;
   onQuality: ((q: QualityId) => void) | null = null;
+  onRaidFocus: (() => void) | null = null;
+  onReserve: (() => void) | null = null;
   onCycle: ((which: 'workers' | 'minions') => void) | null = null;
   onRosterOpen: (() => void) | null = null;
 
@@ -272,6 +274,7 @@ export class HUD {
   private missionKey = '';
   private hoverKey = '';
   private inspKey = '';
+  private actionKey = '';
   private rosterKey = '';
   private attractKey = '';
   private buildKey = '';
@@ -553,6 +556,8 @@ export class HUD {
         if (s === 0 || s === 1 || s === 2 || s === 3) this.onSpeed?.(s);
       });
     });
+    this.waveEl?.addEventListener('click', () => this.onRaidFocus?.());
+    this.paydayChip?.addEventListener('click', () => this.onReserve?.());
     byId('stat-workers')?.addEventListener('click', () => this.onCycle?.('workers'));
     byId('stat-creatures')?.addEventListener('click', () => this.onCycle?.('minions'));
     byId('stat-heart')?.addEventListener('click', () => this.onCamera?.('home'));
@@ -680,7 +685,8 @@ export class HUD {
         return {
           title: 'Payday',
           body: s.paydayDue > 0 ? `${s.paydayDue} gold due in ${Math.ceil(s.paydayIn)}s.` : `Next payday in ${Math.ceil(s.paydayIn)}s. Nobody is owed yet.`,
-          tip: 'Minions are paid from the vault. Unpaid minions sulk — and may walk out.',
+          tip: this.reserveWages ? 'Wages protected from training and wagers. Tap to release.' :
+            'Tap to protect wages from training and wagers. You can still spend gold directly.',
           warn: s.paydayDue > s.gold ? 'You cannot cover the next payday.' : undefined,
         };
       case 'workers':
@@ -1028,6 +1034,13 @@ export class HUD {
     setText(this.workersEl, String(s.workers));
   }
 
+  private reserveWages = false;
+
+  setWageReserve(enabled: boolean): void {
+    this.reserveWages = enabled;
+    this.paydayChip?.setAttribute('aria-pressed', String(enabled));
+  }
+
   updateKeepVitals(opts: {
     goldCap: number;
     heartHp: number;
@@ -1055,7 +1068,9 @@ export class HUD {
     this.heartChip?.classList.toggle('low', hpPct < 50);
     const secs = Math.max(0, Math.ceil(opts.paydayIn));
     setText(this.paydayEl, `${secs}s`);
-    setText(this.paydayDueEl, opts.paydayDue > 0 ? `${opts.paydayDue}g due` : 'Payday');
+    const short = Math.ceil(opts.paydayDue - s.gold);
+    setText(this.paydayDueEl, short > 0 ? `${short}g short` :
+      this.reserveWages ? `${opts.paydayDue}g held` : opts.paydayDue > 0 ? `${opts.paydayDue}g due` : 'Payday');
     const every = opts.paydayEvery && opts.paydayEvery > 0 ? opts.paydayEvery : 48;
     setWidth(this.paydayBar, (1 - opts.paydayIn / every) * 100);
     this.paydayChip?.classList.toggle('short', opts.paydayDue > s.gold && opts.paydayDue > 0);
@@ -1167,7 +1182,11 @@ export class HUD {
     setText(el, text);
     el.classList.toggle('bad', !ok);
     el.hidden = false;
-    el.style.transform = `translate(${Math.round(clientX + 18)}px, ${Math.round(clientY + 18)}px)`;
+    // Flip the price tag beside the pointer at the edges of the screen.
+    const width = el.offsetWidth, height = el.offsetHeight;
+    const x = clientX + width + 26 <= innerWidth ? clientX + 18 : clientX - width - 18;
+    const y = clientY + height + 26 <= innerHeight ? clientY + 18 : clientY - height - 18;
+    el.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px)`;
   }
 
   hidePlaceTag(): void {
@@ -1277,7 +1296,7 @@ export class HUD {
 
       const facts: Array<[string, string]> = data.noBars || data.tone === 'foe' ? [] : [['Efficiency', `${Math.round(eff * 100)}%`]];
       for (const f of data.facts ?? []) facts.push(f);
-      const key = JSON.stringify([facts, data.note ?? '', data.actions ?? []]);
+      const key = JSON.stringify([facts, data.note ?? '']);
       if (key !== this.inspKey) {
         this.inspKey = key;
         const fEl = byId('insp-facts');
@@ -1286,6 +1305,11 @@ export class HUD {
             facts.map(([k, v]) => `<div class="fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
             (data.note ? `<p class="insp-note">${esc(data.note)}</p>` : '');
         }
+      }
+      // Live countdowns must not remove a button between pointerdown and click.
+      const actionsKey = JSON.stringify(data.actions ?? []);
+      if (actionsKey !== this.actionKey) {
+        this.actionKey = actionsKey;
         const aEl = byId('insp-actions');
         if (aEl) {
           aEl.innerHTML = (data.actions ?? [])

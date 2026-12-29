@@ -4,7 +4,15 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 ## Play online
 
-**https://machine10101-vibes.github.io/underkeep/?v=pass42**
+**https://machine10101-vibes.github.io/underkeep/?v=pass44**
+
+## Gameplay updates on this branch
+
+**Pass 44** adds raid scouting, early challenges and a wage reserve. Tap the raid bar to see the party expected at the Hero Gate. Once the countdown starts, choose **Call early** and confirm within five seconds to shorten it to ten game seconds. During a raid, tap the same bar to inspect each invader, starting with the one carrying the most gold. Lightning targets the inspected invader.
+
+Tap the **payday timer** to reserve the next payroll from training and wagers. This setting starts off and is saved per dungeon. Direct purchases can still use that money. Drag a room to see the cost and potential wage shortfall before building.
+
+**Pass 43** added direct training orders, improved routing, and save recovery. Drop a minion into a Training Room or Combat Pit to request one level. Open the menu and choose **Save dungeon** to make a local checkpoint.
 
 **Pass 42** adds fine stitching, engraved metal, joint shading, mineral layers, and sharper details on the Dungeon Heart and room fittings.
 
@@ -32,6 +40,8 @@ npm run preview
 ```
 
 `vite` `base` is `/underkeep/` for GitHub Pages project hosting.
+
+To verify gameplay after building, install Python Playwright and Chromium. Run `python scripts/verify-gameplay.py` from the repository root. Set `CHROMIUM_PATH` to use an existing Chromium binary. The tests use the local build in an isolated browser context.
 
 Publish a finished pass to the live site:
 
@@ -71,12 +81,12 @@ Pushes to `main` also deploy via `.github/workflows/deploy-pages.yml`.
 | **Tab** | Build panel |
 | **L** | Creature roster · who the Portal will send next |
 | **Q** | Create Scrabbler (gold; cost scales) |
-| **E** | Haste (mana) — speed every minion |
+| **E** | Haste gives six seconds of faster movement and 50% faster digging, claiming, fortifying, crafting and research |
 | **R** | Lightning (mana) — strikes the invader you are reading, else the one nearest the Heart |
 | **T** | Heal (mana; Library research unlock) |
 | **P** | Possess (mana) — then click a minion; Esc exits |
 | **I** | Sight of Evil (mana) — then click the dark |
-| **Z** | Call to Arms (mana) — then click claimed land |
+| **Z** | Call to Arms on claimed land or the Heart. Use **Lower flag** in the inspector to dismiss it. |
 | **G** | Cave-In (mana) — then click earth, gold, or a fortified wall |
 | **Shift+Z** | Call the Ashreaver (mana; Library research or a Temple) |
 | **−** / **=** | Slower / faster simulation (pause, 1×, 2×, 3×) |

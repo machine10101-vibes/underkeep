@@ -41,6 +41,7 @@ export interface SavedCreature {
   prayerBuff?: number;
   bloodedFor?: number;
   speedBuff?: number;
+  hasteFor?: number;
   slapWorkBuff?: number;
   slowTimer?: number;
   stunTimer?: number;
@@ -113,6 +114,8 @@ export interface SaveData {
   portalCooldown: number;
   time: number;
   wageAcc: number;
+  reserveWages?: boolean;
+  spellRally?: boolean;
   mentored: string[];
   gameOver: boolean;
   won: boolean;

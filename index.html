@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
-    <meta name="underkeep-build" content="pass42" />
+    <meta name="underkeep-build" content="pass44" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -43,13 +43,13 @@
                 <div class="meter"><i id="heart-bar"></i></div>
               </div>
             </div>
-            <div class="chip chip-payday" id="stat-payday" data-tip="payday">
+            <button type="button" class="chip chip-btn chip-payday" id="stat-payday" data-tip="payday" aria-pressed="false" title="Reserve wages from training and wagers">
               <span class="chip-ic" data-ic="payday"></span>
               <div class="chip-body">
                 <div class="chip-line"><span class="chip-num" id="payday-value">48s</span><span class="chip-sub" id="payday-due"></span></div>
                 <div class="meter"><i id="payday-bar"></i></div>
               </div>
-            </div>
+            </button>
             <button type="button" class="chip chip-btn" id="stat-workers" data-tip="workers">
               <span class="chip-ic" data-ic="dig"></span>
               <div class="chip-body"><div class="chip-line"><span class="chip-num" id="workers-value">0</span></div><div class="chip-cap">Scrabblers</div></div>
@@ -73,7 +73,7 @@
           </div>
         </header>
 
-        <div id="wave-line" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></div>
+        <button type="button" id="wave-line" title="Scout the Hero Gate or cycle through active raiders" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></button>
 
         <div id="mentor" role="status">
           <span class="mentor-mark">❝</span>

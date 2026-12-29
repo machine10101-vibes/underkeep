@@ -171,19 +171,23 @@ export class Creature {
   /** Overhead bar so a fight reads without opening the inspector. */
   private buildHpBar(): void {
     if (!this.mesh || this.hpRoot) return;
-    const geo = new THREE.PlaneGeometry(0.92, 0.12);
+    const geo = new THREE.PlaneGeometry(0.92, 0.078);
     const root = new THREE.Group();
     root.position.y = this.rig ? this.rig.height + 0.2 : this.kind === CreatureKind.Skitterwing ? 1.85 : 1.62;
     root.visible = false;
     const bg = new THREE.Mesh(
       geo,
-      new THREE.MeshBasicMaterial({ color: 0x140c08, transparent: true, opacity: 0.85, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: 0x080e19, transparent: true, opacity: 0.93, depthTest: false, depthWrite: false })
     );
     const fill = new THREE.Mesh(
       geo,
-      new THREE.MeshBasicMaterial({ color: 0x3dcc66, depthTest: false })
+      new THREE.MeshBasicMaterial({ color: 0x56e4b4, transparent: true, depthTest: false, depthWrite: false })
     );
-    fill.position.z = 0.02;
+    bg.scale.set(1.08, 1.72, 1);
+    bg.renderOrder = 120;
+    fill.renderOrder = 121;
+    bg.layers.set(1);
+    fill.layers.set(1);
     root.add(bg);
     root.add(fill);
     this.mesh.add(root);
@@ -202,17 +206,21 @@ export class Creature {
       (warded || this.enraged || this.isChampion || this.selected || fighting || frac < 0.98);
     this.hpRoot.visible = show;
     if (!show) return;
-    const shown = warded ? this.ward / this.wardMax : Math.max(0.04, frac);
+    const shown = THREE.MathUtils.clamp(warded ? this.ward / this.wardMax : frac, 0.04, 1);
     this.hpFill.scale.x = shown;
     this.hpFill.position.x = (shown - 1) * 0.46;
     const mat = this.hpFill.material as THREE.MeshBasicMaterial;
     if (warded) mat.color.set(0x9fd4ff);
     else if (this.enraged || frac < 0.35) mat.color.set(0xff4040);
     else if (frac < 0.65) mat.color.set(0xf0c040);
-    else mat.color.set(0x3dcc66);
-    this.hpRoot.rotation.x = -1.05;
-    this.hpRoot.rotation.y = -this.mesh.rotation.y;
-    this.hpRoot.rotation.z = -this.mesh.rotation.z;
+    else mat.color.set(0x56e4b4);
+  }
+
+  /** Cancel the parent rotation even when the player orbits while paused. */
+  faceHpBar(camera: THREE.Camera): void {
+    if (!this.hpRoot?.visible) return;
+    this.mesh.getWorldQuaternion(this.hpRoot.quaternion);
+    this.hpRoot.quaternion.invert().multiply(camera.quaternion);
   }
 
   /** Keep vitals in sane finite ranges (prevents NaN bar widths / HUD overflow). */

@@ -11028,6 +11028,7 @@ export class Game {
       this.renderer.renderBriefing();
       return;
     }
+    for (const c of this.creatures) c.faceHpBar(this.renderer.camera);
     this.renderer.render();
   }
 

@@ -4,7 +4,11 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 ## Play online
 
-**https://machine10101-vibes.github.io/underkeep/?v=pass44**
+[Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
+
+**Pass 45** adds a lightweight landing page, a three-step guide, a swipeable in-game gallery and desktop and touch controls. Play now changes to Continue when a valid dungeon is saved in this browser. Use **Save & return home** from the pause menu to leave safely. Both pages share the sound preference. Existing QA, Studio and quality query links still launch the game directly.
+
+The landing page uses an original illustration based on the Gravemage and Dungeon Heart models and screenshots from the game. The bundled Cinzel font is distributed under the [SIL Open Font License](public/art/OFL.txt).
 
 ## Gameplay updates on this branch
 
@@ -41,7 +45,7 @@ npm run preview
 
 `vite` `base` is `/underkeep/` for GitHub Pages project hosting.
 
-To verify gameplay after building, install Python Playwright and Chromium. Run `python scripts/verify-gameplay.py` from the repository root. Set `CHROMIUM_PATH` to use an existing Chromium binary. The tests use the local build in an isolated browser context.
+To verify gameplay after building, install Python Playwright and Chromium. Run `python scripts/verify-gameplay.py` and `python scripts/verify-landing.py` from the repository root. Set `CHROMIUM_PATH` to use an existing Chromium binary. The tests use the local build in an isolated browser context.
 
 Publish a finished pass to the live site:
 

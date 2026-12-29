@@ -523,6 +523,11 @@ export class HUD {
     save?.addEventListener('click', () => {
       save.textContent = this.onSave?.() ? 'Saved on this device' : 'Save failed · Retry';
     });
+    const home = byId('menu-home');
+    home?.addEventListener('click', () => {
+      if (this.onSave?.()) location.assign('./');
+      else home.textContent = 'Save failed · Retry before leaving';
+    });
     byId('menu-resume')?.addEventListener('click', () => this.closeModal());
     byId('menu-help')?.addEventListener('click', () => this.setModal('help'));
     byId('help-close')?.addEventListener('click', () => this.closeModal());
@@ -862,6 +867,8 @@ export class HUD {
   toggleMenu(): void {
     const save = byId('menu-save');
     if (save) save.textContent = 'Save dungeon';
+    const home = byId('menu-home');
+    if (home) home.textContent = 'Save & return home';
     this.setModal(this.openModal === 'menu' ? null : 'menu');
   }
 

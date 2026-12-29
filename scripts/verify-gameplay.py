@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 DIST = Path(__file__).resolve().parents[1] / "dist"
-URL = "http://localhost/underkeep/?q=low"
+URL = "http://localhost/underkeep/game.html?q=low"
 
 
 def serve(route):

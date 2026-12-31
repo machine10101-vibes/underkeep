@@ -42,6 +42,9 @@ export interface SavedCreature {
   bloodedFor?: number;
   speedBuff?: number;
   hasteFor?: number;
+  skillCooldown?: number;
+  warCryFor?: number;
+  bulwarkFor?: number;
   slapWorkBuff?: number;
   slowTimer?: number;
   stunTimer?: number;

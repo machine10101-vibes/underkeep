@@ -1046,6 +1046,25 @@ function buildScrabbler(): Blueprint {
     B.add('altHatA', 'tooth', sph(0.004, 5, 3), 0.035 * Math.cos(a), 0.276 + Math.sin(a) * 0.034, 0.195 - Math.sin(a) * 0.01);
   }
 
+  // Survey goggles with open eyepieces. Keep the pupils clear across hat variants.
+  B.mat('copper', { color: 0xd68b43, metal: 0.7, rough: 0.32 });
+  for (const side of SIDES) {
+    const x = 0.078 * side;
+    B.add('head', 'leatherD', tube([x,0.17,0.154, side*0.165,0.18,0.102, side*0.17,0.19,-0.05],0.021,8,5));
+    B.add('head', 'leatherD', tor(0.058,0.016,TAU,16,5),x,0.168,0.166);
+    B.add('head', 'copper', tor(0.055,0.011,TAU,18,5),x,0.168,0.19);
+    B.add('head', 'lens', tor(0.046,0.004,TAU,16,4),x,0.168,0.19);
+    for (let i=0;i<6;i++) {
+      const a = TAU*i/6;
+      B.add('head','iron',sph(0.005,5,3),x+0.057*Math.cos(a),0.168+0.057*Math.sin(a),0.2);
+    }
+    // Buckled ore sample tubes on the front of the apron.
+    B.add('torso','leatherD',cyl(0.021,0.021,0.082,8),side*0.052,0.128,0.199);
+    for (const y of [0.093,0.162]) B.add('torso','copper',cyl(0.023,0.023,0.012,8),side*0.052,y,0.199);
+    B.add('torso',side>0?'lens':'gold',new THREE.OctahedronGeometry(0.02),side*0.052,0.172,0.199);
+  }
+  B.add('head','copper',rod(-0.025,0.18,0.193,0.025,0.18,0.193,0.008));
+
   return B.finish(baseStyle({
     height: 0.95, ring: 0.42, hipY: 0.3, legU: 0.13, hunch: 0.32, stride: 0.75, swing: 0.45, bob: 0.035,
     cadence: 9, maxRate: 17, lean: 0.14, lieY: 0.17, attack: 'chop',
@@ -1465,6 +1484,24 @@ function buildRattlekin(): Blueprint {
       0.088, -0.13 + 0.19 * Math.cos(a + 0.085), 0.19 * Math.sin(a + 0.085), 0.004, 4));
   }
 
+  // Sunburst drum shield, its boss and rays follow the existing forearm.
+  B.mat('bronze', { color: 0xe0a448, metal: 0.74, rough: 0.32 });
+  B.add('foreL','scaleD',cyl(0.151,0.16,0.021,18),0.116,-0.13,0,0,0,-PI/2);
+  B.add('foreL','bronze',tor(0.154,0.009,TAU,24,5),0.128,-0.13,0,0,PI/2);
+  for (let i=0;i<12;i++) {
+    const a=i*TAU/12;
+    const ray=ext([-0.024,0, 0,0.079, 0.024,0, 0,-0.014],0.009,0.002);
+    ray.rotateZ(a).rotateY(PI/2);
+    B.add('foreL',i%2?'crest':'bronze',ray,0.134,-0.13+0.059*Math.cos(a),0.059*Math.sin(a));
+  }
+  B.add('foreL','bronze',tor(0.061,0.012,TAU,16,5),0.14,-0.13,0,0,PI/2);
+  B.add('foreL','crest',new THREE.IcosahedronGeometry(0.053),0.146,-0.13,0);
+  for (let i=0;i<3;i++) {
+    const y=0.15+i*0.069;
+    B.add('torso','leather',ext([-0.117,0.03,0,-0.026,0.117,0.03,0.102,-0.023,0,-0.078,-0.102,-0.023],0.022),0,y,0.14);
+    B.add('torso','bronze',tube([-0.115,y+0.025,0.15,0,y-0.024,0.17,0.115,y+0.025,0.15],0.009,8,4));
+  }
+
   return B.finish(baseStyle({
     height: 1.38, ring: 0.55, hipY: 0.52, legU: 0.24, hunch: 0.18, stride: 0.55, swing: 0.4, bob: 0.035,
     cadence: 6.2, maxRate: 13, lean: 0.1, lieY: 0.16, attack: 'thrust',
@@ -1629,6 +1666,26 @@ function buildEmberling(): Blueprint {
     B.add(fore, 'magma', tube([0.028, -0.024, 0.085, -0.01, -0.097, 0.095,
       0.031, -0.136, 0.093, -0.013, -0.214, 0.104, 0.018, -0.29, 0.11], 0.005, 12, 4));
     B.add(fore, 'magma', rod(0.03, -0.136, 0.094, 0.071, -0.18, 0.068, 0.003, 4));
+  }
+
+  // A vented furnace embedded in the rib cage. Segmented obsidian cuffs
+  // overlap the lava bands as the shoulders and elbows flex.
+  B.add('torso','plate',tor(0.121,0.026,TAU,12,5),0,0.181,0.235);
+  B.add('torso','magma',cyl(0.108,0.108,0.028,10),0,0.181,0.244,PI/2);
+  B.add('torso','flameC',new THREE.IcosahedronGeometry(0.076),0,0.181,0.26);
+  for (let i=-1;i<=1;i++) B.add('torso','plate',tube([i*0.052,0.077,0.25,i*0.065,0.181,0.336,i*0.052,0.278,0.25],0.012,8,5));
+  for (const side of SIDES) {
+    const arm='arm'+sn(side);
+    for (let j=0;j<3;j++) {
+      const y=0.045-j*0.061, r=0.163-j*0.009;
+      B.add(arm,'plate',cyl(r-0.021,r,0.056,8),side*0.01,y,0);
+      B.add(arm,'magma',cyl(r-0.009,r-0.013,0.017,8),side*0.01,y-0.033,0);
+    }
+    for (let j=-1;j<=1;j++) {
+      const dx=side*(0.096-0.018*Math.abs(j));
+      B.add(arm,'rock',cone(0.056,0.204,5),dx,0.108,j*0.075,0.4*j,0,-side*0.58);
+      B.add(arm,'flame',cone(0.021,0.089,5),dx+side*0.046,0.181,j*0.104,0.4*j,0,-side*0.58);
+    }
   }
 
   return B.finish(baseStyle({
@@ -1850,6 +1907,22 @@ function buildGravemage(): Blueprint {
     B.add('skirt', 'trim', ext([0, 0.047, 0.017, 0, 0, -0.047, -0.017, 0], 0.007),
       0.281 * Math.sin(a), -0.575, 0.281 * Math.cos(a), 0.24, a, 0);
   }
+
+  // Gilded funerary mask. The split cheek plates frame the eye lights.
+  for (const side of SIDES) {
+    B.add('head','trim',ext([0.01,0.027,0.092,0.085,0.106,0.029,0.054,-0.062,0.018,-0.045],0.014,0.003),
+      0,0.082,0.14,0,side*0.14,0,side,1,1);
+    B.add('head','trim',tube([0,0.18,0.151,side*0.048,0.183,0.157,side*0.112,0.216,0.141],0.012,10,5));
+    B.add('head','halo',rod(side*0.072,0.107,0.15,side*0.042,0.063,0.152,0.004));
+    B.add('head','trim',cone(0.026,0.129,5),side*0.095,0.28,0.125,-0.16,0,-side*0.36);
+    // Star clasp and a pair of split stole panels.
+    B.add('torso','robeD',ext([-0.04,0.15,0.04,0.15,0.04,-0.14,0,-0.208,-0.04,-0.14],0.015),
+      side*0.092,0.241,0.143,0,0,-side*0.1);
+    B.add('torso','trim',rod(side*0.13,0.404,0.151,side*0.11,0.108,0.16,0.007));
+    for(let i=0;i<3;i++) B.add('torso','orb',new THREE.OctahedronGeometry(0.012),side*0.09,0.14+i*0.081,0.159,0,0,0,1,1.8,1);
+  }
+  B.add('head','trim',ext([0,0.096,0.039,0.012,0,-0.119,-0.039,0.012],0.014,0.004),0,0.187,0.154);
+  B.add('head','orb',new THREE.OctahedronGeometry(0.019),0,0.218,0.174,0,0,0,1,1.8,1);
 
   return B.finish(baseStyle({
     height: 1.52, ring: 0.55, hipY: 0.72, legU: 0.3, hunch: 0.06, stride: 0.3, swing: 0.15, bob: 0.02,
@@ -3311,6 +3384,22 @@ function buildIronhide(): Blueprint {
     for (let i = 0; i < 8; i++) B.add(fore, 'brass', sph(0.012, 6, 4),
       0.117 * Math.sin(i * PI / 4), -0.119, 0.117 * Math.cos(i * PI / 4));
   }
+
+  // Portable ramparts. Each tower shield travels with its own gauntlet.
+  for (const side of SIDES) {
+    const joint='fore'+sn(side);
+    const outline=[-0.17,0.23,-0.094,0.23,-0.094,0.164,-0.038,0.164,-0.038,0.23,
+      0.038,0.23,0.038,0.164,0.094,0.164,0.094,0.23,0.17,0.23,0.17,-0.118,0,-0.244,-0.17,-0.118];
+    B.add(joint,'brass',ext(outline,0.045,0.009),0,-0.136,0.136);
+    B.add(joint,'plateD',ext(outline,0.022,0.005),0,-0.136,0.166,0,0,0,0.88,0.92,1);
+    B.add(joint,'paint',ext([0,0.11,0.113,0,0,-0.157,-0.113,0],0.013),0,-0.14,0.184);
+    B.add(joint,'brass',tor(0.061,0.012,TAU,12,5),0,-0.15,0.199);
+    B.add(joint,'plate',new THREE.IcosahedronGeometry(0.054),0,-0.15,0.201);
+    for(const x of [-0.13,0.13]) for(const y of [-0.228,-0.036]) B.add(joint,'brass',sph(0.013,6,4),x,y,0.183);
+    B.add('head','brass',tube([0,0.243,0.02,side*0.103,0.179,0.174,side*0.184,0.096,0.21],0.018,8,5));
+    B.add('head','tusk',cone(0.061,0.264,8),side*0.18,0.213,0.055,-0.45,0,-side*0.63);
+  }
+  B.add('head','brass',ext([0,0.12,0.05,0,0,-0.12,-0.05,0],0.02,0.007),0,0.109,0.22,-0.3);
 
   return B.finish(baseStyle({
     height: 1.45, ring: 0.85, hipY: 0.42, legU: 0.19, hunch: 0.12, stride: 0.34, swing: 0.18, bob: 0.03,

@@ -28,7 +28,9 @@ with sync_playwright() as pw:
     failures = []
     page.on('pageerror', lambda error: failures.append(str(error)))
     page.add_init_script("window.requestAnimationFrame = () => 1")
-    snapshot = zipfile.ZipFile(io.BytesIO(bundled))
+    # Can also simulate a device already running a previously downloaded game pack.
+    previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
+    snapshot = zipfile.ZipFile(previous if previous else io.BytesIO(bundled))
     def serve(route):
         url = route.request.url
         name = urlsplit(url).path.removeprefix('/underkeep/') or 'index.html'
@@ -44,18 +46,22 @@ with sync_playwright() as pw:
     page.wait_for_function("!!window.__underkeep",polling=200)
     page.evaluate("""window.__underkeep.hud.hideOverlay();
         window.__underkeep.gold=715;
+        window.__underkeep.wagersClosed=true;
+        window.__underkeep.studySeconds=13;
         document.querySelector('#menu-home').click()""")
     page.wait_for_url(HOME)
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
-    assert 'pass 48' in page.locator('.eyebrow').inner_text().lower()
+    assert 'pass 49' in page.locator('.eyebrow').inner_text().lower()
     assert page.locator('.apk').is_hidden()
     assert page.locator('.launch').inner_text().lower() == 'continue'
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 48'
+    assert page.locator('#menu .release').text_content() == 'Pass 49'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
+    if previous:
+        assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')
     assert not failures, failures
     print('Offline APK resources, launch, save and resume from published game pack passed')
     browser.close()

@@ -1407,7 +1407,9 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
     width: min(505px,calc(100vw - 132px - var(--safe-l) - var(--safe-r)));
     display: grid; grid-template-columns: 1.18fr 1fr; align-items: start;
   }
-  #inspector:has([data-insp=skill]) .insp-head { grid-column: 1/-1; }
+  #inspector:has([data-insp=skill]) .insp-head { grid-column: 1/-1; padding-block: 4px; }
+  #inspector:has([data-insp=skill]) #insp-bars { padding-block: 5px 2px; gap: 3px; }
+  #inspector:has([data-insp=skill]) #insp-facts { padding-block: 2px 4px; }
   #inspector:has([data-insp=skill]) #insp-facts .fact { padding-block: 2px; }
   #inspector:has([data-insp=skill]) #insp-actions { grid-column: 2; grid-row: 2/4; padding: 8px 8px 8px 0; }
   #inspector:has([data-insp=skill]) .insp-note { font-size: 11px; line-height: 1.25; }

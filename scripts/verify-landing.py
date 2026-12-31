@@ -1,5 +1,9 @@
 """Run after npm run build with Playwright and Chromium, like verify-gameplay.py."""
 import os
+import tempfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,6 +41,29 @@ with sync_playwright() as pw:
         expect(launch).to_have_text('Play now')
         rect = launch.bounding_box()
         assert rect['y'] + rect['height'] <= height
+        apk = page.locator('.apk')
+        expect(apk).to_be_visible()
+        rect = apk.bounding_box()
+        assert rect and rect['x'] >= 0 and rect['x'] + rect['width'] <= width
+        assert rect['y'] >= 0 and rect['y'] + rect['height'] <= height, rect
+        expect(apk).to_have_attribute('href', './downloads/Underkeep.apk')
+    # Browser-managed downloads bypass Playwright's request interception.
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, 'underkeep').symlink_to(DIST, target_is_directory=True)
+        handler = partial(SimpleHTTPRequestHandler, directory=tmp)
+        with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                phone = browser.new_page(has_touch=True, viewport=dict(width=390, height=844))
+                phone.goto(f'http://127.0.0.1:{server.server_port}/underkeep/')
+                with phone.expect_download() as download:
+                    phone.tap('.apk')
+                assert download.value.suggested_filename == 'Underkeep.apk'
+                assert download.value.path().read_bytes() == (DIST / 'downloads' / 'Underkeep.apk').read_bytes()
+                phone.close()
+            finally:
+                server.shutdown()
+    print('Android download matches signed build', flush=True)
     assert not any(path.startswith('assets/game-') for path in paths)
     print('Layout and deferred game loading passed', flush=True)
     page.set_viewport_size(dict(width=390,height=844))

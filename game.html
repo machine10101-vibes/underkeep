@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Underkeep</title>
+    <link rel="icon" href="/underkeep/art/heart.svg" />
+    <meta name="underkeep-build" content="pass47" />
+    <script type="module" crossorigin src="/underkeep/assets/game-DaXkj4k7.js"></script>
+    <link rel="modulepreload" crossorigin href="/underkeep/assets/Save-Cz9SRli4.js">
+    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-50nrEqcr.css">
+  </head>
+  <body class="booting">
+    <div id="boot-splash" aria-live="polite">
+      <div class="boot-splash-inner">
+        <h1>Underkeep</h1>
+        <p>Awakening the dungeon…</p>
+      </div>
+    </div>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <div id="select-marquee" class="hidden" aria-hidden="true"></div>
+      <div id="hud">
+        <header id="topbar">
+          <div class="tb-group tb-stats" id="tb-stats">
+            <div class="chip chip-gold" id="stat-gold" data-tip="gold">
+              <span class="chip-ic" data-ic="gold"></span>
+              <div class="chip-body">
+                <div class="chip-line"><span class="chip-num" id="gold-value">0</span><span class="chip-sub" id="gold-cap">/1000</span></div>
+                <div class="meter"><i id="gold-bar"></i></div>
+              </div>
+            </div>
+            <div class="chip chip-mana" id="stat-mana" data-tip="mana">
+              <span class="chip-ic" data-ic="mana"></span>
+              <div class="chip-body">
+                <div class="chip-line"><span class="chip-num" id="mana-value">0</span><span class="chip-sub" id="mana-cap">/100</span></div>
+                <div class="meter"><i id="mana-bar"></i></div>
+              </div>
+            </div>
+            <div class="chip chip-heart" id="stat-heart" data-tip="heart">
+              <span class="chip-ic" data-ic="heart"></span>
+              <div class="chip-body">
+                <div class="chip-line"><span class="chip-num" id="heart-value">500</span><span class="chip-sub">Heart</span></div>
+                <div class="meter"><i id="heart-bar"></i></div>
+              </div>
+            </div>
+            <button type="button" class="chip chip-btn chip-payday" id="stat-payday" data-tip="payday" aria-pressed="false" title="Reserve wages from training and wagers">
+              <span class="chip-ic" data-ic="payday"></span>
+              <div class="chip-body">
+                <div class="chip-line"><span class="chip-num" id="payday-value">48s</span><span class="chip-sub" id="payday-due"></span></div>
+                <div class="meter"><i id="payday-bar"></i></div>
+              </div>
+            </button>
+            <button type="button" class="chip chip-btn" id="stat-workers" data-tip="workers">
+              <span class="chip-ic" data-ic="dig"></span>
+              <div class="chip-body"><div class="chip-line"><span class="chip-num" id="workers-value">0</span></div><div class="chip-cap">Scrabblers</div></div>
+            </button>
+            <button type="button" class="chip chip-btn" id="stat-creatures" data-tip="minions">
+              <span class="chip-ic" data-ic="minions"></span>
+              <div class="chip-body"><div class="chip-line"><span class="chip-num" id="creatures-value">0</span></div><div class="chip-cap">Minions</div></div>
+            </button>
+          </div>
+          <div class="tb-group tb-controls">
+            <div id="speed-bar" role="group" aria-label="Game speed">
+              <button type="button" data-speed="0" data-tip="speed0" aria-label="Pause"></button>
+              <button type="button" data-speed="1" class="active" data-tip="speed1" aria-label="Normal speed"></button>
+              <button type="button" data-speed="2" data-tip="speed2" aria-label="Double speed"></button>
+              <button type="button" data-speed="3" data-tip="speed3" aria-label="Triple speed"></button>
+            </div>
+            <button type="button" class="tb-btn" id="btn-log" data-tip="log" aria-label="Message log"></button>
+            <button type="button" class="tb-btn" id="btn-help" data-tip="help" aria-label="Controls"></button>
+            <button type="button" class="tb-btn" id="btn-mute" data-tip="mute" aria-pressed="false" aria-label="Sound"></button>
+            <button type="button" class="tb-btn" id="btn-menu" data-tip="menu" aria-label="Menu"></button>
+          </div>
+        </header>
+
+        <button type="button" id="wave-line" title="Scout the Hero Gate or cycle through active raiders" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></button>
+
+        <div id="mentor" role="status">
+          <span class="mentor-mark">❝</span>
+          <span id="mentor-text">The earth awaits your cruelty, Keeper.</span>
+          <button type="button" id="mentor-dismiss" aria-label="Dismiss"></button>
+        </div>
+
+        <aside id="mission" aria-label="Mission">
+          <button type="button" id="mission-head" aria-expanded="true">
+            <span class="mission-title">Mission</span>
+            <span id="objective-value">—</span>
+          </button>
+          <div id="mission-body"></div>
+        </aside>
+
+        <div id="alerts" aria-live="polite"></div>
+
+        <div id="hover-info" aria-hidden="true"><span id="tooltip"></span></div>
+
+        <div id="spell-dock" class="dock" aria-label="Spells"></div>
+
+        <nav id="toolbar" aria-label="Tools"></nav>
+
+        <section id="build-sheet" class="sheet" hidden aria-label="Build">
+          <div class="sheet-head"><span>Build</span><span class="sheet-sub" id="build-kits"></span><button type="button" class="sheet-close" data-close="build" aria-label="Close"></button></div>
+          <div id="build-body"></div>
+        </section>
+
+        <section id="spells-sheet" class="sheet" hidden aria-label="Spells">
+          <div class="sheet-head"><span>Spells</span><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
+          <div id="spells-body" class="dock"></div>
+        </section>
+
+        <section id="roster-sheet" class="sheet roster-sheet" hidden aria-label="Creatures">
+          <div class="sheet-head">
+            <span>Creatures</span>
+            <div class="tabs" role="tablist">
+              <button type="button" class="tab active" data-tab="roster" role="tab">Roster</button>
+              <button type="button" class="tab" data-tab="portal" role="tab">Who will come</button>
+            </div>
+            <button type="button" class="sheet-close" data-close="roster" aria-label="Close"></button>
+          </div>
+          <div id="roster-filters" role="group" aria-label="Filter creatures">
+            <button type="button" data-filter="all" aria-pressed="true">All <b></b></button>
+            <button type="button" data-filter="guard" aria-pressed="false">Minions <b></b></button>
+            <button type="button" data-filter="dig" aria-pressed="false">Workers <b></b></button>
+            <button type="button" data-filter="hurt" aria-pressed="false">Wounded <b></b></button>
+          </div>
+          <div id="roster-list" class="roster-list" role="list"></div>
+          <div id="attract-list" class="attract-list" hidden></div>
+        </section>
+
+        <div id="minimap-wrap">
+          <canvas id="minimap" width="220" height="220" aria-label="Dungeon minimap"></canvas>
+          <div id="minimap-tools">
+            <button type="button" id="mm-home" data-tip="mmHome" aria-label="Centre on the Heart"></button>
+            <button type="button" id="mm-rot-l" data-tip="mmRotL" aria-label="Rotate left"></button>
+            <button type="button" id="mm-rot-r" data-tip="mmRotR" aria-label="Rotate right"></button>
+            <button type="button" id="mm-zoom-in" data-tip="mmZoomIn" aria-label="Zoom in"></button>
+            <button type="button" id="mm-zoom-out" data-tip="mmZoomOut" aria-label="Zoom out"></button>
+          </div>
+        </div>
+
+        <div id="pan-zone" aria-label="Pan camera">✥</div>
+
+        <aside id="inspector" class="hidden" aria-live="polite">
+          <div class="insp-head">
+            <span class="insp-ic" id="insp-ic"></span>
+            <div class="insp-titles"><span id="insp-name">Creature</span><span id="insp-job">—</span></div>
+            <button type="button" id="insp-close" aria-label="Close"></button>
+          </div>
+          <div id="insp-bars">
+            <div class="ibar ibar-hp"><label>Health</label><div class="meter"><i id="insp-hp-bar"></i></div><span id="insp-hp">—</span></div>
+            <div class="ibar ibar-hunger" id="insp-hunger-row"><label>Hunger</label><div class="meter"><i id="insp-hunger-bar"></i></div><span id="insp-hunger">—</span></div>
+            <div class="ibar ibar-tired" id="insp-tired-row"><label>Fatigue</label><div class="meter"><i id="insp-tired-bar"></i></div><span id="insp-tired">—</span></div>
+            <div class="ibar ibar-mood"><label>Mood</label><div class="meter"><i id="insp-mood-bar"></i></div><span id="insp-mood">—</span></div>
+          </div>
+          <div id="insp-facts"></div>
+          <div id="insp-actions"></div>
+        </aside>
+
+        <div id="hud-tip" role="tooltip" hidden></div>
+        <div id="place-tag" hidden></div>
+        <div id="floaters" aria-hidden="true"></div>
+        <div id="touch-hint">Tap · Hold to slap · Drag to pan · Pinch to zoom</div>
+      </div>
+      <div id="studio" hidden>
+        <div id="studio-top">
+          <div class="studio-brand">
+            <span class="studio-kicker">Inspect</span>
+            <span id="studio-model-name">Scrabbler</span>
+          </div>
+          <select id="studio-jump" aria-label="Jump to collection"></select>
+          <span id="studio-hint">Drag to orbit · Scroll to zoom · ← → Browse · Esc to close</span>
+          <button type="button" id="studio-close" aria-label="Close studio">✕</button>
+        </div>
+        <aside id="studio-side">
+          <div class="panel-head">The collection</div>
+          <div id="studio-list"></div>
+        </aside>
+        <div id="studio-bottom">
+          <div id="studio-poses"></div>
+          <div id="studio-tools">
+            <button type="button" id="studio-spin">Spin</button>
+            <button type="button" id="studio-reset">Reset</button>
+          </div>
+        </div>
+      </div>
+      <div id="overlay" class="hidden">
+        <div id="overlay-panel" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+          <div class="chapter">Keeper’s briefing</div>
+          <div class="overlay-sigil" aria-hidden="true"></div>
+          <h1 id="overlay-title">Underkeep</h1>
+          <p id="overlay-msg"></p>
+          <div id="overlay-extra"></div>
+          <div id="overlay-actions">
+            <button id="overlay-btn" type="button">Continue</button>
+            <button id="overlay-btn-secondary" class="hidden" type="button">New Game</button>
+          </div>
+        </div>
+      </div>
+      <div id="menu" class="modal hidden">
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
+          <h2>Paused</h2>
+          <div class="menu-list">
+            <button type="button" id="menu-resume" class="primary">Resume</button>
+            <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>
+            <button type="button" id="menu-home" aria-live="polite">Save &amp; return home</button>
+            <button type="button" id="menu-help">Controls</button>
+            <button type="button" id="menu-fullscreen">Fullscreen</button>
+            <div class="menu-row"><span>Graphics</span>
+              <div class="seg" id="menu-quality">
+                <button type="button" data-q="low">Low</button>
+                <button type="button" data-q="medium">Medium</button>
+                <button type="button" data-q="high">High</button>
+              </div>
+            </div>
+            <button type="button" id="btn-studio">Model Studio</button>
+            <button type="button" id="btn-new-game" class="danger">New Game…</button>
+          </div>
+        </div>
+      </div>
+      <div id="help" class="modal hidden">
+        <div class="modal-panel wide" role="dialog" aria-modal="true" aria-label="Controls">
+          <button type="button" class="modal-close" id="help-close" aria-label="Close"></button>
+          <h2>Controls</h2>
+          <div id="help-body"></div>
+        </div>
+      </div>
+      <div id="log" class="modal hidden">
+        <div class="modal-panel wide" role="dialog" aria-modal="true" aria-label="Message log">
+          <button type="button" class="modal-close" id="log-close" aria-label="Close"></button>
+          <h2>The Mentor said…</h2>
+          <div id="log-body"></div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

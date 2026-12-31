@@ -81,6 +81,16 @@ export interface InspectorData {
   actions?: InspectorAction[];
 }
 
+export interface RoomRow {
+  id: number;
+  name: string;
+  icon: string;
+  tiles: number;
+  detail: string;
+  fill?: number;
+  order?: InspectorAction;
+}
+
 export interface RosterRow {
   level: number;
   skill?: string;
@@ -210,6 +220,7 @@ export class HUD {
   onSave: (() => boolean) | null = null;
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
+  onRoomSelect: ((id: number) => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
   onToggleMute: (() => void) | null = null;
   onSpeed: ((speed: Speed) => void) | null = null;
@@ -498,6 +509,18 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
+    for (const id of ['rooms-ready','rooms-largest']) {
+      const button = byId(id)!;
+      button.onclick = () => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        this.onRosterOpen?.();
+        byId('room-list')!.scrollTop = 0;
+      };
+    }
+    byId('room-list')!.onclick = e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-room-id]');
+      if (row) this.onRoomSelect?.(Number(row.dataset.roomId));
+    };
     byId('roster-order')?.addEventListener('click', e => {
       const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-order]');
       if (!choice) return;
@@ -547,7 +570,7 @@ export class HUD {
       }
       const tab = t.closest<HTMLElement>('.tab[data-tab]');
       if (tab) {
-        this.setRosterTab(tab.dataset.tab === 'portal' ? 'portal' : 'roster');
+        this.setRosterTab(tab.dataset.tab === 'portal' ? 'portal' : tab.dataset.tab === 'rooms' ? 'rooms' : 'roster');
         return;
       }
       const row = t.closest<HTMLElement>('.roster-row');
@@ -911,7 +934,46 @@ export class HUD {
     return this.openSheet === 'roster';
   }
 
-  private setRosterTab(tab: 'roster' | 'portal'): void {
+  isRoomDirectoryOpen(): boolean {
+    return this.isRosterOpen() && !byId('room-directory')!.hidden;
+  }
+
+  updateRooms(all: RoomRow[]): void {
+    const list = byId('room-list')!;
+    const ready = (r: RoomRow) => !!r.order && !r.order.disabled;
+    const only = byId('rooms-ready')!.getAttribute('aria-pressed') === 'true';
+    const rows = only ? all.filter(ready) : all;
+    if (byId('rooms-largest')!.getAttribute('aria-pressed') === 'true')
+      rows.sort((a,b) => b.tiles-a.tiles || a.id-b.id);
+    setText(byId('room-count'), `${all.length} types · ${all.filter(ready).length} ready`);
+    if (!rows.length) {
+      list.innerHTML = '<div class="roster-empty">' + (only ? 'No orders ready. Turn off Ready only to see every room.' :
+        'Build your first room on claimed ground.') + '</div>';
+      return;
+    }
+    // Keep the same button under a finger as meters or costs change.
+    if (list.dataset.ids !== rows.map(r=>r.id).join(',') || !list.querySelector('button')) {
+      list.dataset.ids = rows.map(r=>r.id).join(',');
+      list.innerHTML = rows.map(r =>
+        `<button type="button" class="room-entry" data-room-id="${r.id}">` +
+        `<span class="rm-icon">${icon(r.icon)}</span><span class="rm-body"><b>${esc(r.name)}</b> <small></small>` +
+        '<span class="rm-detail"></span><span class="rm-track" aria-hidden="true"><i></i></span></span>' +
+        '<span class="rm-order"></span><span class="rm-arrow" aria-hidden="true">›</span></button>'
+      ).join('');
+    }
+    rows.forEach((r,i) => {
+      const b = list.children[i] as HTMLElement;
+      b.classList.toggle('ready', ready(r));
+      setText(b.querySelector('small'), r.tiles + (r.tiles===1 ? ' tile' : ' tiles'));
+      setText(b.querySelector('.rm-detail'), r.detail);
+      setText(b.querySelector('.rm-order'), r.order?.label ?? 'Inspect');
+      b.querySelector<HTMLElement>('.rm-track')!.hidden = r.fill === undefined;
+      b.querySelector<HTMLElement>('i')!.style.width = 100*Math.min(1,Math.max(0,r.fill ?? 0)) + '%';
+      b.setAttribute('aria-label', `Find ${r.name}, ${r.tiles} tiles, ${r.detail}. ${ready(r) ? 'Ready' : 'Inspect'} ${r.order?.label ?? ''}`);
+    });
+  }
+
+  private setRosterTab(tab: 'roster' | 'portal' | 'rooms'): void {
     document.querySelectorAll<HTMLElement>('#roster-sheet .tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -920,6 +982,8 @@ export class HUD {
     byId('roster-filters')?.toggleAttribute('hidden', tab !== 'roster');
     if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
     if (this.attractList) this.attractList.hidden = tab !== 'portal';
+    byId('room-directory')!.hidden = tab !== 'rooms';
+    this.onRosterOpen?.();
   }
 
   /* -------------------------------------------------------------- modals */

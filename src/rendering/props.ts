@@ -961,10 +961,26 @@ const lair: RoomFn = (p, v, mask) => {
         p.box(L - 0.08, 0.1, W - 0.08, 0, 0.29, 0, C.linen, { bev: 0.04 });
         // straw poking out
         for (let i = 0; i < 10; i++) p.box(0.16, 0.01, 0.014, p.r(-0.6, 0.6), 0.245, (p.rnd() < 0.5 ? -1 : 1) * (W / 2 - 0.02), C.straw, { ry: p.r(1.2, 1.9), rz: p.r(-0.3, 0.3), bev: 0, j: 0.15 });
+        // A stitched half-canopy leaves the foot of the bed visible from overhead.
+        for (const z of [-0.36,0.36]) {
+          p.cyl(0.032,0.044,0.97,-0.675,0.52,z,C.woodR,{seg:6});
+          p.cyl(0.049,0.049,0.065,-0.675,0.946,z,C.bronze,{b:METAL,seg:6});
+          p.sph(0.061,-0.675,1.034,z,0x8df8da,{b:GLOW,g:1.3,seg:6,tseg:4});
+          p.tube([[-0.67,0.94,z],[-0.49,0.907,z],[-0.29,0.81,z],[-0.19,0.68,z]],
+            0.025,C.gold,{b:METAL,seg:5});
+        }
+        for (let i=0;i<5;i++) {
+          const z=(i-2)*0.14;
+          p.box(0.51,0.044,0.141,-0.44,0.84,z,i%2 ? 0x31767b : 0x23515e,{rz:-0.38,bev:0.01});
+          p.box(0.03,0.094,0.094,-0.205,0.715,z,C.gold,{b:METAL,rx:PI/4});
+        }
         const bc = BLANKETS[v % 4];
         p.box(L * 0.6, 0.05, W - 0.02, L * 0.17, 0.345, 0, bc, { bev: 0.022 });
         p.box(0.09, 0.065, W - 0.01, -L * 0.13, 0.355, 0, 0xb8ac90, { bev: 0.03 });
         p.box(L * 0.6, 0.2, 0.02, L * 0.17, 0.25, W / 2 + 0.005, bc, { bev: 0.008, j: 0.03 });
+        for (const x of [-0.059,0.516]) p.box(0.032,0.012,0.66,x,0.375,0,0xe9bc65,{bev:0});
+        p.box(0.23,0.015,0.23,0.23,0.377,0,0xf6cd80,{ry:PI/4});
+        p.box(0.15,0.016,0.15,0.23,0.386,0,bc,{ry:PI/4});
         p.sph(0.17, -L / 2 + 0.22, 0.37, 0, 0xb4a888, { sy: 0.4, sz: 1.35, seg: 8 });
       });
     } else {
@@ -1012,6 +1028,15 @@ const lair: RoomFn = (p, v, mask) => {
         skull(p, 0.74, 0.02, -0.5, -0.5);
         candle(p, 0.52, 0, -0.78, 0.13);
         break;
+    }
+    if (v%2) {
+      // Nest wards: small suspended lamps on the back ribs.
+      for (const dx of [-0.32,0.32]) {
+        p.tube([[-0.15+dx,0,-0.81],[-0.15+dx,0.71,-0.81],[-0.15+dx,0.83,-0.64]],
+          0.024,C.bronze,{b:METAL,seg:5});
+        p.lathe([0,-0.19,0.083,-0.066,0.073,0,0,0.06],-0.15+dx,0.77,-0.64,0x85efd3,{b:GLOW,g:1.25,seg:6});
+        p.cyl(0.105,0.086,0.046,-0.15+dx,0.766,-0.64,C.gold,{b:METAL,seg:6});
+      }
     }
     // pelt rug in front
     p.disc(0.34, 0.1, 0.014, 0.42, v % 2 ? 0x56402c : 0x6a5a48, { irr: 0.22, seg: 11, sx: 1.5, ry: p.r(-0.4, 0.4), ao: false });
@@ -1154,6 +1179,20 @@ function dummy(p: PB, x: number, z: number, ry: number, withShield: boolean): vo
     p.cyl(0.14, 0.14, 0.012, 0, 0.92, 0.212, 0x9a2222, { rx: PI / 2, seg: 12, ao: false });
     p.cyl(0.095, 0.095, 0.012, 0, 0.92, 0.218, 0xd8d0b8, { rx: PI / 2, seg: 12, ao: false });
     p.cyl(0.045, 0.045, 0.012, 0, 0.92, 0.224, 0x9a2222, { rx: PI / 2, seg: 10, ao: false });
+    // A painted sparring circle doubles as a footwork guide.
+    p.ring(0.44,0.49,0,0.04,0,0x9c2520,{seg:24});
+    p.ring(0.492,0.507,0,0.041,0,C.gold,{b:METAL,seg:24});
+    for (let j=0;j<8;j++) {
+      const a=j*PI/4;
+      p.box(0.074,0.013,0.074,0.47*Math.cos(a),0.046,0.47*Math.sin(a),C.straw,{ry:PI/4-a,bev:0});
+    }
+    for (const side of [-1,1]) {
+      p.sph(0.161,side*0.29,1.075,0,0x862729,{sy:0.76,sz:1.16,seg:7,tseg:4});
+      p.cyl(0.168,0.178,0.047,side*0.29,1.044,0,C.bronze,{b:METAL,seg:8});
+    }
+    p.cyl(0.174,0.183,0.039,0,1.412,0,C.goldD,{b:METAL,seg:10});
+    p.extrude([-0.135,0,-0.1,0.14,0.07,0.23,0.242,0.15,0.079,0.105,0.045,0],
+      0.059,0,1.536,0,0xc73726,{ry:PI/2});
     // battered pot helm
     p.lathe([0.135, 0, 0.14, 0.09, 0.1, 0.15, 0, 0.17], 0, 1.4, 0, C.iron, { b: METAL, seg: 8 });
     if (withShield) p.at(-0.44, 0.9, 0.07, 0.15, () => shield(p, C.blue, 0.2));
@@ -1527,6 +1566,19 @@ function bannerStand(p: PB, x: number, z: number, ry: number, hex: number, emble
     banner(p, 0.46, 0.95, h - 0.12, hex, 0xb9b4a8, emblem);
   });
 }
+// Bronze watch beacons face the hall. A single post marks each outside edge.
+function watchBeacon(p: PB, x: number): void {
+  p.lathe([0.13,0,0.135,0.14,0.068,0.2,0.055,1.26,0.16,1.35,0.16,1.42,0,1.42],
+    x,0,-0.48,0x203148,{b:METAL,seg:6});
+  for (const y of [0.19,1.25,1.43,1.72]) {
+    const r=y<1.4 ? 0.095 : 0.166;
+    p.cyl(r,r,0.055,x,y,-0.48,C.bronze,{b:METAL,seg:6});
+  }
+  p.lathe([0,1.4,0.12,1.46,0.12,1.71,0,1.84],x,0,-0.48,0x51caff,{b:GLOW,g:1.65,seg:6});
+  for(const side of [-1,1]) p.box(0.029,0.3,0.03,x+side*0.085,1.58,-0.382,C.ironD,{b:METAL});
+  p.cyl(0,0.18,0.28,x,1.87,-0.48,C.goldD,{b:METAL,seg:6});
+  p.at(x,1.01,-0.39,0,()=>shield(p,GUARD_BLUE,0.195));
+}
 const guard: RoomFn = (p, v, mask) => {
   onEdges(p, mask, (x0, x1, k) => {
     const cx = (x0 + x1) / 2, w = x1 - x0;
@@ -1562,6 +1614,11 @@ const guard: RoomFn = (p, v, mask) => {
         break;
     }
   });
+  onEdges(p,mask,(x0,x1) => {
+    if (x1-x0 > 1.1) watchBeacon(p,x0+0.25);
+  });
+  p.ring(0.52,0.556,0,0.029,0,0x438ed4,{b:GLOW,g:0.84,seg:16});
+  for(const side of [-1,1]) p.box(0.13,0.022,0.13,side*0.54,0.034,0,C.goldD,{b:METAL,ry:PI/4});
   const interior = mask === 15;
   switch (v) {
     case 0:
@@ -1664,6 +1721,20 @@ const workshop: RoomFn = (p, v, mask) => {
         // hood + chimney
         p.lathe([fw * 0.74, 1.08, 0.2, 1.62, 0.2, 2.3, 0.14, 2.3, 0.14, 1.6], 0, 0, 0, 0x4c4f58, { b: METAL, seg: 4, a0: PI / 4, sz: 0.6, j: 0.05 });
         p.box(fw + 0.04, 0.05, 0.56, 0, 1.09, 0.02, C.ironD, { b: METAL });
+        // Square collars encase the flue. A flywheel runs on each hood face.
+        for (const y of [1.66,1.99,2.24]) {
+          p.box(0.393,0.068,0.296,0,y,0,C.bronze,{b:METAL,bev:0.012});
+          p.box(0.321,0.036,0.215,0,y-0.064,0,0xff701a,{b:GLOW,g:1.45});
+        }
+        for (const side of [-1,1]) {
+          p.tube([[side*fw*0.43,1.09,0.25],[side*0.175,1.61,0.116],[side*0.17,2.21,0.116]],
+            0.027,C.goldD,{b:METAL,seg:5});
+          p.at(0,1.33,side*0.23,side>0?0:PI,()=>{
+            gear(p,0.223,11,0xd18537);
+            p.torus(0.107,0.018,0,0,0.032,0xff7b16,{b:GLOW,g:1.55,seg:12,tseg:4});
+          });
+        }
+        p.cyl(0.127,0.117,0.022,0,2.308,0,0xff9531,{b:GLOW,g:1.52,seg:4,a0:PI/4,sz:0.6});
         // iron bar heating in the coals
         p.tube([[0.1, 0.64, 0.0], [0.3, 0.68, 0.42]], 0.012, C.ironD, { b: METAL, seg: 4 });
         p.tube([[0.04, 0.63, -0.12], [0.1, 0.64, 0.0]], 0.014, 0xff8a28, { b: GLOW, seg: 4, g: 2.6 });
@@ -2117,6 +2188,25 @@ const graveyard: RoomFn = (p, v, mask) => {
     }
   });
   const interior = mask === 15;
+  // Each memorial has a spectral marker. The innermost one forms an arch.
+  const z = interior ? -0.61 : -0.31;
+  for (const sign of [-1,1]) {
+    const x=sign*0.38;
+    p.lathe([0.109,0,0.108,0.1,0.067,0.16,0.064,0.78,0.12,0.86,0,0.945],x,0,z,0x424658,{seg:6});
+    for (const y of [0.18,0.72,0.858]) p.cyl(0.096,0.092,0.046,x,y,z,C.bronze,{seg:6,b:METAL});
+    p.lathe([0,0.88,0.091,1.01,0,1.29],x,0,z,0x4bf2b0,{b:GLOW,g:1.45,seg:5});
+    if (interior) {
+      p.tube([[x,0.72,z],[x,1.33,z],[sign*0.26,1.62,z],[0,1.77,z]],
+        0.08,0x34344a,{seg:6});
+      p.tube([[x*0.82,0.84,z+0.04],[x*0.82,1.3,z+0.04],[sign*0.21,1.57,z+0.04],[0,1.7,z+0.04]],
+        0.019,GHOST,{b:GLOW,g:1.25,seg:5});
+    }
+  }
+  if (interior) {
+    p.torus(0.215,0.03,0,1.43,z+0.035,C.goldD,{b:METAL,seg:16});
+    skull(p,0,1.409,z+0.046,0,1.61);
+  }
+  p.ring(0.61,0.632,0,0.028,0,0x36bf96,{b:GLOW,g:0.89,seg:20});
   const oz = interior ? 0 : 0.2;
   switch (v) {
     case 0:

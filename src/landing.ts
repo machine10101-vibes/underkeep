@@ -10,6 +10,8 @@ if (['q', 'pass', 'shot', 'studio', 'smoke', 'audit'].some(key => params.has(key
 
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 let audio = new KeeperAudio();
+const installed = location.hostname === 'appassets.androidplatform.net';
+if (installed) find('.apk').hidden = true;
 const sound = find('#audio');
 function showSound() {
   sound.setAttribute('aria-pressed', String(!audio.isMuted()));
@@ -30,7 +32,7 @@ window.addEventListener('pageshow', event => {
   const save = loadSave(40, 40);
   find('.launch span').textContent = save ? 'Continue' : 'Play now';
   if (save) find('small').textContent = 'Saved on this device';
-  else find('small').innerHTML = 'Free to play <i></i> No download';
+  else find('small').innerHTML = installed ? 'Offline play <i></i> Automatic updates' : 'Free to play <i></i> Browser or Android';
 });
 
 const screenshots = [

@@ -2,3 +2,10 @@ node_modules/
 dist/
 *.bak
 .DS_Store
+
+# Android build output and signing material
+android/out/
+*.jks
+*.keystore
+*.p12
+*.apk.idsig

@@ -6,6 +6,8 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 47** adds the [Android APK](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep.apk) with offline play and automatic game updates. Browser and Android saves are separate. See the [Android release guide](android/README.md) for installation, updates and signing.
+
 **Pass 46** adds five defensive orders. Use the Hand with no creature selected, then tap a fixture to inspect it.
 
 - **Dungeon Heart** can close vacant doors across the keep.

@@ -445,6 +445,13 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
+    byId('roster-filters')?.addEventListener('click', e => {
+      const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-filter]');
+      if (!choice) return;
+      this.rosterFilter = choice.dataset.filter || 'all';
+      this.onRosterOpen?.();
+      if (this.rosterList) this.rosterList.scrollTop = 0;
+    });
     const hud = byId('hud');
     hud?.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
@@ -844,7 +851,9 @@ export class HUD {
   private setRosterTab(tab: 'roster' | 'portal'): void {
     document.querySelectorAll<HTMLElement>('#roster-sheet .tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
+      b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     });
+    byId('roster-filters')?.toggleAttribute('hidden', tab !== 'roster');
     if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
     if (this.attractList) this.attractList.hidden = tab !== 'portal';
   }
@@ -1274,6 +1283,10 @@ export class HUD {
       eff = clamp(eff, 0, 1.2, 0.85);
 
       const root = this.inspectorEl;
+      if (root.classList.contains('hidden') || root.dataset.subject !== data.kind) {
+        root.scrollTop = 0;
+        root.dataset.subject = data.kind;
+      }
       root.dataset.tone = data.tone ?? 'friend';
       root.classList.toggle('no-bars', !!data.noBars);
       root.classList.toggle('no-needs', !!data.noNeeds || !!data.worker);
@@ -1341,13 +1354,30 @@ export class HUD {
 
   /* -------------------------------------------------------------- roster */
 
-  updateRoster(rows: RosterRow[]): void {
+  private rosterFilter = 'all';
+
+  updateRoster(all: RosterRow[]): void {
     const list = this.rosterList;
     if (!list) return;
+    const groups: Record<string, RosterRow[]> = {
+      all,
+      guard: all.filter(r => !r.worker),
+      dig: all.filter(r => r.worker),
+      hurt: all.filter(r => r.knockedOut || r.hp < r.maxHp)
+        .sort((a,b) => Number(!!b.knockedOut) - Number(!!a.knockedOut) || a.hp/a.maxHp - b.hp/b.maxHp),
+    };
+    document.querySelectorAll<HTMLElement>('#roster-filters button').forEach(b => {
+      const key = b.dataset.filter!;
+      b.setAttribute('aria-pressed', String(key === this.rosterFilter));
+      setText(b.querySelector('b'), String(groups[key].length));
+    });
+    const rows = groups[this.rosterFilter];
     if (!rows.length) {
-      if (this.rosterKey !== 'empty') {
-        this.rosterKey = 'empty';
-        list.innerHTML = '<div class="roster-empty">No creatures yet — dig to the Portal and claim it.</div>';
+      const message = this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
+        this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
+      if (this.rosterKey !== message) {
+        this.rosterKey = message;
+        list.innerHTML = `<div class="roster-empty">${message}</div>`;
       }
       return;
     }
@@ -1358,10 +1388,10 @@ export class HUD {
       list.innerHTML = rows
         .map(
           (r) =>
-            `<button type="button" class="roster-row" role="listitem" data-id="${r.id}">` +
+            `<button type="button" class="roster-row" data-id="${r.id}">` +
             `<span class="r-ic">${icon(r.worker ? 'dig' : 'minions')}</span>` +
             `<span class="r-main"><span class="r-name"></span><span class="r-job"></span></span>` +
-            `<span class="r-bars"><span class="meter hp"><i></i></span><span class="meter mood"><i></i></span></span>` +
+            `<span class="r-bars"><span class="r-life"></span><span class="meter hp"><i></i></span><span class="meter mood"><i></i></span></span>` +
             `</button>`
         )
         .join('');
@@ -1374,7 +1404,10 @@ export class HUD {
       el.classList.toggle('hurt', r.hp < r.maxHp * 0.4);
       el.classList.toggle('sel', !!r.selected);
       setText(el.querySelector<HTMLElement>('.r-name'), r.name);
-      setText(el.querySelector<HTMLElement>('.r-job'), r.job);
+      const moodLabel = r.worker ? '' : ' · Mood ' + Math.floor(r.mood);
+      setText(el.querySelector<HTMLElement>('.r-job'), r.job + moodLabel);
+      setText(el.querySelector<HTMLElement>('.r-life'), Math.ceil(r.hp) + ' / ' + Math.ceil(r.maxHp) + ' HP');
+      el.querySelector<HTMLElement>('.meter.mood')!.hidden = !!r.worker;
       setWidth(el.querySelector<HTMLElement>('.meter.hp i'), (r.hp / Math.max(1, r.maxHp)) * 100);
       const mood = el.querySelector<HTMLElement>('.meter.mood i');
       setWidth(mood, r.worker ? 0 : r.mood);
@@ -1383,16 +1416,22 @@ export class HUD {
   }
 
   /** "Who will come" — which Portal creatures have arrived, are ready, or still want something. */
-  setAttraction(rows: AttractRow[]): void {
+  setAttraction(rows: AttractRow[], used: number, cap: number): void {
     const list = this.attractList;
     if (!list) return;
-    const key = JSON.stringify(rows);
+    const key = JSON.stringify([rows, used, cap]);
     if (key === this.attractKey) return;
     this.attractKey = key;
-    list.innerHTML = ATTRACTION.map((a) => {
+    const headline = !cap ? 'Claim a Portal to recruit' : used >= cap ? 'Portal full' : 'Portal capacity';
+    const rank = (key: string) => {
+      const row = rows.find(r => r.key === key);
+      return row?.arrived ? 2 : row?.ready ? 0 : 1;
+    };
+    list.innerHTML = `<div class="portal-count">${headline}<b>${cap ? used + ' / ' + cap : ''}</b></div>` +
+      [...ATTRACTION].sort((a,b) => rank(a.key) - rank(b.key)).map((a) => {
       const r = rows.find((x) => x.key === a.key);
       const state = r?.arrived ? 'here' : r?.ready ? 'ready' : 'wants';
-      const status = r?.arrived ? `${r.here} in the keep` : r?.ready ? 'On its way' : 'Wants more';
+      const status = r?.arrived ? `${r.here} in the keep` : r?.ready ? (used >= cap ? 'Full' : 'Eligible') : 'Needs';
       return (
         `<div class="attract ${state}"><span class="r-ic">${icon(r?.arrived ? 'minions' : r?.ready ? 'portal' : 'lock')}</span>` +
         `<span class="r-main"><span class="r-name">${esc(a.name)} <small>${esc(a.role)}</small></span>` +

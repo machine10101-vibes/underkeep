@@ -1232,3 +1232,81 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
   #touch-hint { display: none; }
   #build-body { grid-template-columns: repeat(4, minmax(0,1fr)); }
 }
+
+/* Keep management */
+#roster-filters {
+  display: flex; gap: 4px; padding: 8px 8px 0; flex: none;
+}
+#roster-filters button, #studio-jump {
+  font: 600 12px/1.2 system-ui, sans-serif; color: #c5d4e7; background: #131d2d;
+  border: 1px solid #39495c; border-radius: 5px; min-height: 36px; padding: 4px 8px;
+}
+#roster-filters button { flex: auto; }
+#roster-filters b { color: #ffda92; margin-left: 3px; font-variant-numeric: tabular-nums; }
+#roster-filters button[aria-pressed=true] {
+  background: linear-gradient(110deg, #103831, #204653); border-color: #71d9c6; color: #effffb;
+}
+#roster-filters button:hover, #studio-jump:hover { border-color: #ffd68f; }
+#studio-jump { margin-left: 10px; padding: 6px 12px; color: #ffe5b1; }
+#studio-hint { max-width: 235px; text-align: right; }
+#roster-list .roster-row { grid-template-columns: 27px minmax(0,1fr) 112px; min-height: 51px; }
+#roster-list .hurt { border-left: 3px solid #fa8274; background: linear-gradient(95deg, #702d323d, #31222d); }
+#roster-list .ko { opacity: 1; border-color: #ef7966; }
+.r-life { font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; color: #99ebc8; text-align: right; }
+.hurt .r-life { color: #ffaca0; }
+.r-job { color: #bacbe1; }
+.portal-count { display: flex; justify-content: space-between; padding: 8px; font-size: 13px; color: #ffda92; }
+.attract { min-height: fit-content; }
+.attract-state { letter-spacing: .04em; }
+.attract.ready { border-left: 3px solid #cfabff; }
+.attract.wants, .attract.here { opacity: 1; }
+.attract.wants .attract-state { color: #f7c081; }
+#inspector {
+  width: min(296px, calc(100vw - 12px - var(--safe-l) - var(--safe-r)));
+  max-height: calc(100dvh - 148px - var(--safe-t) - var(--safe-b));
+  overflow-y: auto; touch-action: pan-y; scrollbar-width: thin;
+}
+#insp-close { width: 34px; height: 34px; }
+#insp-facts { gap: 0; }
+#insp-facts .fact { padding: 5px 2px; border-bottom: 1px solid #8798bb26; font-size: 12px; gap: 6px; }
+#insp-facts .fact b { text-align: right; color: #ffe4b9; }
+#insp-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+#insp-actions:empty { display: none; }
+#insp-actions button {
+  flex-direction: row; justify-content: center; gap: 6px; border-radius: 5px; min-height: 40px;
+  background: linear-gradient(150deg,#203444,#162433); color: #e5ecf6; font-size: 12px;
+}
+#insp-actions button .ic { flex-shrink: 0; color: #8be4d7; }
+#insp-actions [data-insp=sell] { background: #38252c; color: #ffcaba; }
+#insp-actions [data-insp=sell] .ic { color: currentColor; }
+#insp-actions button:only-child { grid-column: 1/-1; }
+#insp-actions button:disabled { opacity: .65; }
+@media(max-width: 700px) {
+  #roster-filters button { padding: 4px 2px; font-size: 11px; min-height: 39px; }
+  #roster-filters b { margin-left: 1px; }
+  #roster-list .roster-row { grid-template-columns: 20px minmax(0,1fr) 90px; }
+  #roster-sheet .sheet-head { gap: 4px; padding: 5px 6px; }
+  #roster-sheet .tab { padding: 8px 6px; }
+  #studio-jump { margin-left: 0; padding: 4px; }
+  #studio-model-name { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #studio-top .studio-brand { flex: 1; }
+  #studio-top { flex-wrap: nowrap; gap: 6px; }
+  #inspector { bottom: calc(70px + var(--safe-b)); right: calc(6px + var(--safe-r)); }
+  #insp-actions button { min-height: 44px; }
+}
+@media(max-height: 480px) {
+  #roster-sheet { max-height: calc(100dvh - 118px - var(--safe-b) - var(--safe-t)); }
+  #inspector { max-height: calc(100dvh - 119px - var(--safe-b) - var(--safe-t)); }
+}
+@media (min-width: 901px) {
+  #inspector { bottom: calc(88px + var(--safe-b)); }
+}
+@media (max-width: 490px) {
+  #hud:has(#inspector:not(.hidden)) :is(#minimap-wrap, #mission, #hover-info) { display: none; }
+  #inspector { max-height: calc(100dvh - 188px - var(--safe-t) - var(--safe-b)); }
+}
+#inspector .insp-head { position: sticky; top: 0; z-index: 1; }
+#roster-sheet { bottom: calc(74px + var(--safe-b)); }
+@media (min-width: 901px) {
+  #roster-sheet { bottom: calc(88px + var(--safe-b)); }
+}

@@ -316,6 +316,14 @@ export class ModelStudio {
   }
 
   private buildList(): void {
+    const jump = document.querySelector<HTMLSelectElement>('#studio-jump')!;
+    for (const group of new Set(CATALOG.map(e => e.group))) {
+      jump.add(new Option(group, group));
+    }
+    jump.onchange = () => {
+      const first = CATALOG.find(e => e.group === jump.value);
+      if (first) this.select(first.id);
+    };
     this.listEl.innerHTML = '';
     let lastGroup = '';
     for (const entry of CATALOG) {
@@ -346,10 +354,10 @@ export class ModelStudio {
       (ev.currentTarget as HTMLButtonElement).classList.toggle('on', this.autoSpin);
     });
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLSelectElement && e.key !== 'Escape') return;
       if (this.openFlag && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && this.entry) {
         const i = CATALOG.indexOf(this.entry) + (e.key === 'ArrowRight' ? 1 : -1);
         this.select(CATALOG[(i + CATALOG.length) % CATALOG.length].id);
-        this.listEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         e.preventDefault();
         return;
       }
@@ -469,6 +477,8 @@ export class ModelStudio {
     this.listEl.querySelectorAll('.studio-item').forEach((btn) => {
       btn.classList.toggle('on', (btn as HTMLElement).dataset.id === id);
     });
+    document.querySelector<HTMLSelectElement>('#studio-jump')!.value = entry.group;
+    this.listEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     this.buildPoseBar();
     this.fitCurrent();
   }

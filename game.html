@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/art/heart.svg" />
-    <meta name="underkeep-build" content="pass45" />
+    <meta name="underkeep-build" content="pass46" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -117,6 +117,12 @@
             </div>
             <button type="button" class="sheet-close" data-close="roster" aria-label="Close"></button>
           </div>
+          <div id="roster-filters" role="group" aria-label="Filter creatures">
+            <button type="button" data-filter="all" aria-pressed="true">All <b></b></button>
+            <button type="button" data-filter="guard" aria-pressed="false">Minions <b></b></button>
+            <button type="button" data-filter="dig" aria-pressed="false">Workers <b></b></button>
+            <button type="button" data-filter="hurt" aria-pressed="false">Wounded <b></b></button>
+          </div>
           <div id="roster-list" class="roster-list" role="list"></div>
           <div id="attract-list" class="attract-list" hidden></div>
         </section>
@@ -161,6 +167,7 @@
             <span class="studio-kicker">Inspect</span>
             <span id="studio-model-name">Scrabbler</span>
           </div>
+          <select id="studio-jump" aria-label="Jump to collection"></select>
           <span id="studio-hint">Drag to orbit · Scroll to zoom · ← → Browse · Esc to close</span>
           <button type="button" id="studio-close" aria-label="Close studio">✕</button>
         </div>

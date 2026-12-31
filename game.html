@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/art/heart.svg" />
-    <meta name="underkeep-build" content="pass49" />
+    <meta name="underkeep-build" content="pass50" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -104,7 +104,15 @@
             <div id="build-groups" role="group" aria-label="Building category"></div>
             <button id="safe-build" type="button" aria-pressed="false">Safe buys</button>
           </div>
-          <div id="build-budget"></div>
+          <div id="build-estimate">
+            <div class="estimate-controls" role="group" aria-label="Price estimate only. Does not place tiles.">
+              <button type="button" id="estimate-less" aria-label="Estimate fewer tiles">−</button>
+              <output id="estimate-qty">Price ×1</output>
+              <button type="button" id="estimate-more" aria-label="Estimate more tiles">+</button>
+            </div>
+            <button type="button" id="estimate-sort" aria-pressed="false">Cheapest first</button>
+            <div id="build-budget"></div>
+          </div>
           <div id="build-body"></div>
           <p id="build-empty" hidden>No safe buys here. Try All or turn off Safe buys.</p>
         </section>
@@ -212,7 +220,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 49</span></h2>
+          <h2>Paused <span class="release">Pass 50</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

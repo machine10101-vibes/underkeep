@@ -165,22 +165,22 @@ export const BUILD_TOOLS: ToolDef[] = [
   {
     id: 'door', name: 'Door', icon: 'door', key: 'O', group: 'defence', cost: DOOR_COST,
     desc: 'Bars a corridor. Your creatures pass; heroes must batter it down.',
-    tip: 'Click a door to latch it open or shut. Right-click to brace it for up to 45 gold. Inspect to add a ward.',
+    tip: 'Click a door to latch it open or shut. Right-click to brace it for up to 45 gold. Inspect to ward it or fully refit it with a door kit.',
   },
   {
     id: 'sentry', name: 'Sentry', icon: 'sentry', key: 'F', group: 'defence', cost: SENTRY_COST,
     desc: 'A one-shot bolt trap. The first hero to step on its tile takes a heavy hit, then it is spent.',
-    tip: 'Research adds 3 damage per rank. Inspect to load shrapnel with a spare Sentry kit.',
+    tip: 'Research adds 3 damage per rank. Inspect to fire within 3 tiles or load stunning shrapnel with a spare kit.',
   },
   {
     id: 'spike', name: 'Spikes', icon: 'spike', key: '⇧K', group: 'defence', cost: SPIKE_COST,
     desc: 'A floor plate that stabs any hero who steps on it, then re-arms a few seconds later.',
-    tip: 'Each research rank cuts reset time by 0.2s. Inspect to add a snare.',
+    tip: 'Each research rank cuts reset time by 0.2s. Inspect to snare a group or instantly reset the plate.',
   },
   {
     id: 'rally', name: 'Rally flag', icon: 'rally', key: 'Y', group: 'defence', cost: RALLY_COST,
     desc: 'Fighters gather and hold at the banner.',
-    tip: 'Only one banner flies. Click it again to strike it.',
+    tip: 'Inspect to sound the horn and clear slow and stun nearby. Only one flag flies.',
   },
   {
     id: 'bridgeWood', name: 'Wood bridge', icon: 'bridgeWood', key: 'B', group: 'defence', cost: BRIDGE_WOOD_COST,

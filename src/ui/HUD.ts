@@ -284,6 +284,8 @@ export class HUD {
   private rosterKey = '';
   private attractKey = '';
   private buildKey = '';
+  private estimateCount = 1;
+  private cheapestFirst = false;
   private spellStates = new Map<SpellId, SpellState>();
   private spellEls = new Map<SpellId, HTMLButtonElement[]>();
   private toolEls: HTMLButtonElement[] = [];
@@ -391,7 +393,7 @@ export class HUD {
           `<span class="card-ic">${icon(t.icon)}</span>` +
           `<span class="card-name">${esc(t.name)}</span>` +
           `<span class="price gold" data-price="${t.id}">${t.cost ?? ''}</span>` +
-          `<span class="card-kit" data-kit="${t.id}" hidden></span>` +
+          '<span class="estimate-line"></span>' +
           (t.key ? `<kbd>${esc(t.key)}</kbd>` : '') +
           `</button>`;
       }
@@ -410,6 +412,17 @@ export class HUD {
         body.scrollTop = 0;
       };
     });
+    const estimate = (delta: number) => {
+      this.estimateCount = Math.min(9, Math.max(1, this.estimateCount + delta));
+      this.setBuildState(this.buildState);
+    };
+    byId('estimate-less')!.onclick = () => estimate(-1);
+    byId('estimate-more')!.onclick = () => estimate(1);
+    byId('estimate-sort')!.onclick = () => {
+      this.cheapestFirst = !this.cheapestFirst;
+      this.setBuildState(this.buildState);
+      body.scrollTop = 0;
+    };
     safe.onclick = () => {
       safe.setAttribute('aria-pressed', String(safe.getAttribute('aria-pressed') !== 'true'));
       this.filterBuild();
@@ -691,7 +704,7 @@ export class HUD {
       const price = this.buildState.prices[id] ?? d.cost;
       const kit = id === 'door' ? this.buildState.kits.door : id === 'sentry' ? this.buildState.kits.sentry : id === 'spike' ? this.buildState.kits.spike : 0;
       let cost = price != null ? `${price} gold${d.per ? ` per ${d.per}` : ''}` : undefined;
-      if (kit > 0) cost = `Free — ${kit} kit${kit === 1 ? '' : 's'} in stock`;
+      if (kit > 0) cost = `${kit} kit${kit === 1 ? '' : 's'} first, then ${price}g each`;
       const short = price != null && kit <= 0 && this.buildState.gold < price;
       return {
         title: d.name,
@@ -1048,11 +1061,16 @@ export class HUD {
   /** Gold on hand, live prices and kit stock — greys out what cannot be afforded. */
   setBuildState(st: BuildState): void {
     this.buildState = st;
-    const key = `${Math.floor(st.gold)}|${st.wages}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
+    const key = `${this.estimateCount}|${this.cheapestFirst}|${Math.floor(st.gold)}|${st.wages}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
     if (key === this.buildKey) return;
     this.buildKey = key;
     const budget = Math.floor(st.gold) - st.wages;
-    setText(byId('build-budget'), `Payday ${st.wages}g · ${budget < 0 ? -budget + 'g short' : budget + 'g left after wages'} · Kits spend first`);
+    const count = this.estimateCount;
+    setText(byId('estimate-qty'), `Price ×${count}`);
+    (byId('estimate-less') as HTMLButtonElement).disabled = count === 1;
+    (byId('estimate-more') as HTMLButtonElement).disabled = count === 9;
+    byId('estimate-sort')!.setAttribute('aria-pressed', String(this.cheapestFirst));
+    setText(byId('build-budget'), `Payday ${st.wages}g · ${budget < 0 ? -budget + 'g short' : budget + 'g left after wages'}`);
     byId('build-budget')?.classList.toggle('deficit', budget < 0);
     for (const t of BUILD_TOOLS) {
       const price = st.prices[t.id] ?? t.cost ?? 0;
@@ -1060,16 +1078,25 @@ export class HUD {
       const short = kit <= 0 && st.gold < price;
       document.querySelectorAll<HTMLElement>(`.card[data-tool="${t.id}"]`).forEach((card) => {
         card.classList.toggle('short', short);
-        card.dataset.safe = String(kit > 0 || budget >= price);
+        // Only one rally flag can stand. Other cards quote a run at the current unit price.
+        const units = t.id === 'rally' ? 1 : count;
+        const used = Math.min(kit, units);
+        const cost = price * (units - used);
+        const balance = budget - cost;
+        const detail = card.querySelector<HTMLElement>('.estimate-line')!;
+        const plan = used === units ? `${used} kit${used === 1 ? '' : 's'}` : used ? `${used} kit${used === 1 ? '' : 's'} + ${units-used} × ${price}g`
+          : t.id === 'rally' ? 'One flag' : `${units} × ${price}g`;
+        const outcome = cost === 0 ? 'Free' : cost > Math.floor(st.gold) ? `Need ${cost - Math.floor(st.gold)}g`
+          : balance < 0 ? `Pay short ${-balance}g` : `${balance}g left`;
+        setText(detail, plan + ' · ' + outcome);
+        card.classList.toggle('risk', balance < 0 && cost > 0);
+        card.dataset.safe = String(cost === 0 || balance >= 0);
+        card.style.order = this.cheapestFirst ? String(cost) : '';
+        card.setAttribute('aria-label', `${t.name}. Estimate for ${units}, ${cost} gold. ${plan}. ${outcome}. Estimate only.`);
         const p = card.querySelector<HTMLElement>('[data-price]');
         if (p) {
-          setText(p, String(price));
-          p.classList.toggle('free', kit > 0);
-        }
-        const k = card.querySelector<HTMLElement>('[data-kit]');
-        if (k) {
-          k.hidden = kit <= 0;
-          setText(k, kit > 0 ? `kit ×${kit}` : '');
+          setText(p, String(cost));
+          p.classList.toggle('free', cost === 0);
         }
       });
     }

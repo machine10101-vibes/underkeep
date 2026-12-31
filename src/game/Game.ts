@@ -319,6 +319,8 @@ export class Game {
   private rebuildCooldown = 0;
   private pendingStructuralRebuild = false;
   /** Research progress 0–100 per rank; unlocks spell potency. */
+  private studySeconds = 0;
+  private wagersClosed = false;
   private researchProgress = 0;
   private researchRank = 0;
   private graveRiteAcc = 0;
@@ -607,6 +609,8 @@ export class Game {
       window.clearTimeout(this.contextRecoveryTimer);
       this.contextRecoveryTimer = null;
     }
+    this.studySeconds = 0;
+    this.wagersClosed = false;
     this.researchProgress = 0;
     this.researchRank = 0;
     this.healUnlocked = false;
@@ -831,6 +835,8 @@ export class Game {
         })),
       attracted: { ...this.attracted },
       researchProgress: this.researchProgress,
+      studySeconds: this.studySeconds,
+      wagersClosed: this.wagersClosed,
       researchRank: this.researchRank,
       healUnlocked: this.healUnlocked,
       heroWaveSpawned: this.heroWaveSpawned,
@@ -900,7 +906,7 @@ export class Game {
 
     this.gold = data.gold;
     this.mana = data.mana;
-    this.hatcheryFood = savedSeconds(data.hatcheryFood);
+    this.hatcheryFood = Math.min(this.foodCapacity(), savedSeconds(data.hatcheryFood));
     this.foodRegenAcc = savedSeconds(data.foodRegenAcc) % 2.5;
     this.attracted = {
       skitterwing: !!data.attracted?.skitterwing,
@@ -910,7 +916,9 @@ export class Game {
       forgebrute: !!(data.attracted as { forgebrute?: boolean } | undefined)?.forgebrute,
       ironhide: !!(data.attracted as { ironhide?: boolean } | undefined)?.ironhide,
     };
-    this.researchProgress = (data as SaveData & { researchProgress?: number }).researchProgress ?? 0;
+    this.studySeconds = Math.min(20, savedSeconds(data.studySeconds));
+    this.wagersClosed = data.wagersClosed === true;
+    this.researchProgress = Math.min(100, savedSeconds(data.researchProgress));
     this.researchRank = Math.min(RESEARCH_CAP, finiteSaveCount(data.researchRank));
     this.healUnlocked = !!(data as SaveData & { healUnlocked?: boolean }).healUnlocked;
     this.heroWaveSpawned = !!data.heroWaveSpawned;
@@ -2167,9 +2175,12 @@ export class Game {
       }
       if (room === RoomType.Treasury) facts.push(['Vault', `${Math.floor(this.gold)}/${this.vaultCap()}`]);
       if (room === RoomType.Lair) facts.push(['Beds taken', `${this.countOccupiedBeds()}/${tiles}`]);
-      if (room === RoomType.Hatchery) facts.push(['Food', String(Math.floor(this.hatcheryFood))]);
+      if (room === RoomType.Hatchery) facts.push(['Food', `${Math.floor(this.hatcheryFood)}/${this.foodCapacity(tiles)}`]);
+      if (room === RoomType.Lair) note = 'Sleeping minions heal 18 HP/s below half health, then 12 HP/s. Size bonuses apply.';
       if (room === RoomType.Training || room === RoomType.CombatPit) {
-        note = 'Drop a minion here to train for one level. Combat interrupts training.';
+        note = room === RoomType.Training
+          ? 'Drop two trainees on adjacent tiles for 20% faster training. Combat interrupts drills.'
+          : 'Drop a minion here to train for one level. Combat interrupts training.';
         facts.push(['Training', room === RoomType.Training ? 'Levels 1–4' : 'Levels 4–10'], ['Cost', TRAINING_GOLD_PER_SEC + 'g per second']);
       }
       if (room === RoomType.Workshop) {
@@ -2180,6 +2191,10 @@ export class Game {
         note = 'Change priority for all Workshops. Full stock is skipped. Only Forgebrutes can craft spikes.';
       }
       if (room === RoomType.Library) {
+        if (this.researchRank < RESEARCH_CAP) {
+          facts.push(['Next rank', Math.floor(this.researchProgress) + '%']);
+          if (this.studySeconds > 0) facts.push(['Scholarship', '+50% · ' + Math.ceil(this.studySeconds) + 's']);
+        }
         facts.push([
           'Research',
           `rank ${this.researchRank}${this.researchRank >= RESEARCH_CAP ? ' · grave rite' : this.researchRank >= 3 ? ' · spells −20%' : ''}`,
@@ -2197,13 +2212,13 @@ export class Game {
         ).length;
         if (breaking > 0) facts.push(['Breaking', String(breaking)]);
       }
-      if (room === RoomType.Casino) facts.push(['Stake', `${WAGER_STAKE}g`]);
+      if (room === RoomType.Casino) facts.push(['Stake', `${WAGER_STAKE}g`], ['All tables', this.wagersClosed ? 'Closed' : 'Open']);
       if (room === RoomType.Graveyard) {
         facts.push(['Corpses', String(this.corpses.length)]);
         facts.push(['Leeches', tiles >= GRAVEYARD_LEECH_TILES ? 'drinks heroes' : `${GRAVEYARD_LEECH_TILES - tiles} more tiles`]);
       }
       if (room === RoomType.Temple) {
-        facts.push(['Praying', String(this.templePrayCount)]);
+        facts.push(['Heart', Math.ceil(this.heartHp) + '/' + HEART_MAX_HP], ['Praying', String(this.templePrayCount)]);
         facts.push(['Mana vault', `+${tiles * TEMPLE_MANA_PER_TILE}`]);
         if (this.templeWardActive()) facts.push(['Heart ward', 'active']);
       }
@@ -2311,6 +2326,11 @@ export class Game {
       }
     }
     if (tile.rally) actions.push({ id: 'lower', label: 'Lower flag', icon: 'rally' });
+    const order = this.roomOrder(x, y);
+    if (order) {
+      actions.push(order.action);
+      d.note = order.note;
+    }
     if (d.sellable) actions.push({ id: 'sell', label: 'Sell', icon: 'sell' });
     this.hud.showInspector({
       kind: d.title,
@@ -2342,11 +2362,108 @@ export class Game {
     }
   }
 
+  /** Recompute the quote on click. Room ownership, targets and available funds can change mid-tap. */
+  private roomOrder(x: number, y: number): { action: InspectorAction; note: string; run: () => string } | undefined {
+    const tile = this.grid.get(x,y);
+    if (!tile?.explored || tile.kind !== TileKind.Claimed || this.gameOver) return;
+    const icon = ROOM_ICONS[tile.room];
+    switch (tile.room) {
+      case RoomType.Hatchery: {
+        const hungry = this.creatures.filter(c => c.alive && !c.isWorker && !c.isHero && !c.isPrisoner &&
+          !c.knockedOut && !c.held && c.hunger >= 35).sort((a,b) => b.hunger - a.hunger);
+        const guests = hungry.slice(0, Math.min(3, Math.floor(this.hatcheryFood / 2)));
+        const cost = guests.length * 2;
+        return {
+          action: { id: 'banquet', icon, label: cost ? 'Feast · ' + cost + ' food' : hungry.length ? 'Need 2 food' : 'All fed', disabled: !cost },
+          note: 'Feed up to three of the hungriest minions. Each meal costs 2 food for −35 hunger and +8 mood.',
+          run: () => {
+            this.hatcheryFood -= cost;
+            for (const guest of guests) {
+              guest.hunger -= 35;
+              this.safeMood(guest, guest.mood + 8);
+              this.renderer.spawnCareSparks(guest.wx, guest.wz, 'feast', true);
+            }
+            return 'Meals served · ' + guests.length;
+          }
+        };
+      }
+      case RoomType.Casino:
+        return {
+          action: { id: 'tables', icon, label: this.wagersClosed ? 'Open tables' : 'Close tables' },
+          note: 'Set gambling policy for every Wagerden. Closing the tables stops all new stakes.',
+          run: () => {
+            this.wagersClosed = !this.wagersClosed;
+            return this.wagersClosed ? 'All betting suspended.' : 'Wagerdens open.';
+          }
+        };
+      case RoomType.Library: {
+        const done = this.researchRank >= RESEARCH_CAP;
+        return {
+          action: { id: 'study', icon, label: done ? 'Complete' : this.studySeconds > 0 ? 'Studying' : 'Study · 30 mana',
+            disabled: done || this.studySeconds > 0 || this.mana < 30 },
+          note: done ? 'All research complete.' : 'Gravemages research 50% faster for 20 seconds. Assign a researcher first for the full benefit.',
+          run: () => {
+            this.mana -= 30;
+            this.studySeconds = 20;
+            return 'Study boosted for 20 seconds.';
+          }
+        };
+      }
+      case RoomType.Temple: {
+        const repair = Math.min(40, HEART_MAX_HP - this.heartHp);
+        const cost = Math.ceil(repair);
+        return {
+          action: { id: 'mend', icon, label: cost ? 'Mend · ' + cost + ' mana' : 'Full health',
+            disabled: !cost || this.heartHp <= 0 || this.mana < cost },
+          note: 'Restore up to 40 Heart HP at 1 mana per point. The cost falls as the Heart fills.',
+          run: () => {
+            this.heartHp += repair;
+            this.mana -= cost;
+            this.renderer.setHeartHealth(this.heartHp / HEART_MAX_HP);
+            return 'Dungeon Heart restored · +' + cost + ' HP';
+          }
+        };
+      }
+      case RoomType.Treasury: {
+        const amount = Math.min(25, Math.floor(this.maxMana() - this.mana));
+        const cost = 3 * amount;
+        const available = Math.floor(this.spareGold());
+        return {
+          action: { id: 'exchange', icon, label: amount > 0 ? '+' + amount + ' mana · ' + cost + 'g' : 'Mana full',
+            disabled: amount <= 0 || available < cost },
+          note: 'Buy up to 25 mana at 3 gold each. ' + available + 'g available' + (this.reserveWages ? ' after wages.' : '.'),
+          run: () => {
+            this.gold -= cost;
+            this.mana += amount;
+            return 'Treasury exchange · +' + amount + ' mana';
+          }
+        };
+      }
+    }
+  }
+
   private inspectorAction(id: string): void {
     try {
       const c = this.held ?? this.selected ?? this.inspectedHero;
       const t = this.inspectedTile;
       switch (id) {
+        case 'banquet':
+        case 'tables':
+        case 'study':
+        case 'mend':
+        case 'exchange': {
+          if (!t) break;
+          const plan = this.roomOrder(t.x, t.y);
+          if (!plan || plan.action.id !== id || plan.action.disabled) break;
+          this.hud.sayNow(plan.run());
+          this.audio.play('click');
+          this.refreshInspector();
+          this.syncSlowHud();
+          this.syncMissionHud();
+          this.syncSpellHud();
+          this.saveNow();
+          break;
+        }
         case 'priority':
         case 'seal':
         case 'shrapnel':
@@ -2504,6 +2621,7 @@ export class Game {
     this.hud.setBuildState({
       gold: this.gold,
       prices,
+      wages: this.paydayDueNow(),
       kits: { door: this.doorKits, sentry: this.sentryKits, spike: this.spikeKits },
     });
 
@@ -4141,7 +4259,9 @@ export class Game {
     if (tile.room === RoomType.Lair) {
       for (const c of this.creatures) if (c.bedKey === `${x},${y}`) this.releaseBed(c);
     }
+    const soldHatchery = tile.room === RoomType.Hatchery;
     tile.room = RoomType.None;
+    if (soldHatchery) this.regenHatcheryFood(0);
     settle(refund);
   }
 
@@ -7434,6 +7554,7 @@ export class Game {
         try { this.assignJobs(sim); } catch (e) { console.warn('[underkeep] assignJobs', e); }
         try { this.updateMoods(sim); } catch (e) { console.warn('[underkeep] moods', e); }
         try { this.updateCreatures(sim); } catch (e) { console.warn('[underkeep] creatures', e); }
+        this.studySeconds = Math.max(0, this.studySeconds - sim);
         try { this.updateFearAura(); } catch (e) { console.warn('[underkeep] fear', e); }
         if (this.ashreaverCd > 0) this.ashreaverCd = Math.max(0, this.ashreaverCd - sim);
         try { this.updatePortal(sim); } catch (e) { console.warn('[underkeep] portal', e); }
@@ -7964,19 +8085,25 @@ export class Game {
     this.mana = Math.max(0, Math.min(this.maxMana(), m + rate * dt));
   }
 
+  private foodCapacity(tiles = this.grid.countRoom(RoomType.Hatchery),
+    connected = this.grid.largestContiguousRoom(RoomType.Hatchery)): number {
+    return 4 * tiles + 2 * connected;
+  }
+
   private regenHatcheryFood(dt: number): void {
     const hatchTiles = this.grid.countRoom(RoomType.Hatchery);
     if (hatchTiles <= 0) {
       this.hatcheryFood = 0;
       return;
     }
-    const sizeBonus = roomSizeEfficiencyBonus(this.grid.largestContiguousRoom(RoomType.Hatchery));
-    // ~1 food / 2.5s per hatchery tile, faster with contiguous size; cap = 4 * tiles
+    const connected = this.grid.largestContiguousRoom(RoomType.Hatchery);
+    const sizeBonus = roomSizeEfficiencyBonus(connected);
+    const cap = this.foodCapacity(hatchTiles, connected);
+    this.hatcheryFood = Math.min(this.hatcheryFood, cap);
     this.foodRegenAcc += dt * (1 + sizeBonus);
     const interval = 2.5;
     while (this.foodRegenAcc >= interval) {
       this.foodRegenAcc -= interval;
-      const cap = hatchTiles * 4;
       if (this.hatcheryFood < cap) {
         this.hatcheryFood = Math.min(cap, this.hatcheryFood + hatchTiles);
       }
@@ -8685,7 +8812,7 @@ export class Game {
         }
       }
       if (c.job === JobType.Idle || (c.job === JobType.Wander && c.path.length === 0)) {
-        if (!this.isSulking(c) && this.spareGold() >= WAGER_STAKE && this.vaultRoom() >= WAGER_STAKE && this.grid.countRoom(RoomType.Casino) > 0 && c.mood < 82 && Math.random() < 0.35) {
+        if (!this.wagersClosed && !this.isSulking(c) && this.spareGold() >= WAGER_STAKE && this.vaultRoom() >= WAGER_STAKE && this.grid.countRoom(RoomType.Casino) > 0 && c.mood < 82 && Math.random() < 0.35) {
           const den = this.findRoomTile(RoomType.Casino, c.x, c.y, c);
           if (den) {
             c.job = JobType.Gamble;
@@ -9694,7 +9821,7 @@ export class Game {
   /** One Wagerden spin. The stake leaves the purse before the dice land. */
   private spinWager(c: Creature): void {
     const mood = Number.isFinite(c.mood) ? c.mood : 72;
-    if (this.reserveWages && this.spareGold() < WAGER_STAKE) {
+    if (this.wagersClosed || (this.reserveWages && this.spareGold() < WAGER_STAKE)) {
       c.job = JobType.Idle;
       c.jobTarget = null;
       return;
@@ -9747,6 +9874,7 @@ export class Game {
     if (room !== undefined) {
       const target = c.jobTarget;
       const valid = target && this.grid.get(target.x, target.y)?.room === room &&
+        (c.job !== JobType.Gamble || !this.wagersClosed) &&
         (c.job !== JobType.Train || c.level < 10) &&
         (c.job !== JobType.Research || this.researchRank < RESEARCH_CAP) &&
         (c.job !== JobType.Sleep || this.bedOwners.get(`${target.x},${target.y}`) === c.id);
@@ -9797,7 +9925,10 @@ export class Game {
       c.sleepNeed = Math.max(0, c.sleepNeed - 40 * dt * (1 + lairBonus * 0.5));
       // Rest heals + visible regen cue (room-size efficiency)
       const before = c.hp;
-      if (c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + 12 * dt * (1 + lairBonus));
+      // Critical care runs at 18 HP/s only for the portion below half health.
+      const recovery = dt * (1 + lairBonus);
+      const urgent = Math.min(recovery, Math.max(0, c.maxHp / 2 - c.hp) / 18);
+      if (c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + 12 * recovery + 6 * urgent);
       if (c.hp > before) {
         c.restHealAcc += dt;
         if (Math.random() < dt * 4.5) {
@@ -9847,13 +9978,14 @@ export class Game {
       }
       // Gravemage (and library researchers) unlock/improve spells over time
       const libBonus = roomSizeEfficiencyBonus(this.grid.largestContiguousRoom(RoomType.Library));
-      this.researchProgress = Math.min(100, this.researchProgress + 12 * dt * (1 + libBonus));
+      this.researchProgress += 12 * dt * (1 + libBonus) * (this.studySeconds > 0 ? 1.5 : 1);
       if (Math.random() < dt * 0.35) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.9, c.wz), 0x8866ff, 0.35);
       }
       if (this.researchProgress >= 100) {
-        this.researchProgress = 0;
         this.researchRank = Math.min(RESEARCH_CAP, this.researchRank + 1);
+        this.researchProgress = this.researchRank === RESEARCH_CAP ? 0 : this.researchProgress - 100;
+        if (this.researchRank === RESEARCH_CAP) this.studySeconds = 0;
         if (this.researchRank >= 1 && !this.healUnlocked) {
           this.healUnlocked = true;
           this.hud.sayNow(MENTOR_LINES.researchHeal);
@@ -9896,7 +10028,10 @@ export class Game {
             !o.isHero && o.level >= 4 && o.level < 10 &&
             o.job === JobType.Train && this.atWorkRoom(o)
         );
-      const rate = sparring ? PIT_SPAR_MULT : 1;
+      const paired = !onPit && this.atWorkRoom(c) && this.creatures.some(o =>
+        o !== c && o.alive && !o.isHero && !o.isPrisoner && o.level < 4 &&
+        o.job === JobType.Train && this.atWorkRoom(o) && Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1);
+      const rate = sparring ? PIT_SPAR_MULT : paired ? 1.2 : 1;
       const threshold = onPit ? 12 : 8;
       const paidTime = Math.min(dt, Math.max(0, threshold - c.trainingProgress) / rate);
       const trainCost = TRAINING_GOLD_PER_SEC * paidTime;
@@ -11073,8 +11208,9 @@ export class Game {
     if (c.ransomPaid >= cap) return;
     c.ransomAcc += dt;
     if (c.ransomAcc < 1) return;
-    c.ransomAcc = 0;
-    const want = Math.min(PRISON_RANSOM_PER_SEC, cap - c.ransomPaid);
+    const ticks = Math.floor(c.ransomAcc);
+    c.ransomAcc -= ticks;
+    const want = Math.min(ticks * PRISON_RANSOM_PER_SEC, cap - c.ransomPaid);
     const got = this.addGold(want);
     if (got <= 0) {
       this.mentioneOnce('ransomFull', MENTOR_LINES.ransomFull);

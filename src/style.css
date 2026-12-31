@@ -1310,3 +1310,42 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
 @media (min-width: 901px) {
   #roster-sheet { bottom: calc(88px + var(--safe-b)); }
 }
+
+/* Keep the controls visible while the room list scrolls on short screens. */
+.release { font: 700 12px system-ui; letter-spacing: .06em; color: #8be4d7; vertical-align: middle; }
+#build-planner, #build-groups { display: flex; gap: 5px; }
+#build-planner { padding: 9px 12px 0; justify-content: space-between; }
+#build-planner button {
+  padding: 5px 14px; min-height: 36px; border-radius: 6px; font-weight: 600;
+  font-size: 13px; background: #1c2a3b; color: #d5e1ec; border: 1px solid #465466;
+}
+#build-planner button[aria-pressed=true] { background: #205456; color: #cbfff0; border-color: #71ccb7; }
+#build-planner #safe-build { border-color: #b79964; color: #ffde98; }
+#build-planner #safe-build[aria-pressed=true] { color: #24190a; background: #ffdc92; }
+#build-budget { font-size: 12px; padding: 7px 12px 1px; color: #a1dccf; }
+#build-budget.deficit { color: #ff9e91; }
+#build-empty { padding: 14px; font-size: 13px; }
+#build-body.focused { grid-template-columns: 1fr; }
+#build-body.focused .build-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px; }
+#build-body.focused .card { min-height: 46px; }
+#insp-facts meter { flex: 1; min-width: 30px; height: 12px; max-width: 125px; }
+#insp-facts meter::-webkit-meter-bar { background: #09121d; border: 0; }
+#insp-facts meter::-webkit-meter-optimum-value { background: linear-gradient(90deg,#338981,#95f8d3); }
+#insp-actions [data-insp]:is([data-insp=study],[data-insp=banquet],[data-insp=exchange],[data-insp=mend],[data-insp=tables]) {
+  grid-column: 1/-1; grid-row: 1; color: #cbfff0; background: linear-gradient(100deg,#194044,#1b5350); border-color: #559c90;
+}
+@media(max-width: 720px) {
+  #build-planner, #build-groups { gap: 3px; }
+  #build-planner { padding: 6px 5px 0; flex-wrap: wrap; }
+  #build-groups { flex: 1; }
+  #build-planner button { font-size: clamp(10px,2.95vw,12px); padding: 4px; flex: 1 0 auto; white-space: nowrap; }
+  #build-budget { padding-left: 7px; font-size: 11px; }
+  #build-kits { font-size: 10px; }
+  #build-body.focused .build-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media(max-height: 500px) {
+  #build-sheet { max-height: calc(100dvh - 125px - var(--safe-t) - var(--safe-b)); }
+  #build-sheet .sheet-head { padding-block: 3px; }
+  #build-planner { padding-top: 4px; }
+  #build-budget { padding-top: 4px; }
+}

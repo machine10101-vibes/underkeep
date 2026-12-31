@@ -104,6 +104,7 @@ export interface SpellState {
 }
 
 export interface BuildState {
+  wages: number;
   gold: number;
   prices: Partial<Record<ToolMode, number>>;
   kits: { door: number; sentry: number; spike: number };
@@ -281,7 +282,7 @@ export class HUD {
   private spellStates = new Map<SpellId, SpellState>();
   private spellEls = new Map<SpellId, HTMLButtonElement[]>();
   private toolEls: HTMLButtonElement[] = [];
-  private buildState: BuildState = { gold: 0, prices: {}, kits: { door: 0, sentry: 0, spike: 0 } };
+  private buildState: BuildState = { wages: 0, gold: 0, prices: {}, kits: { door: 0, sentry: 0, spike: 0 } };
   private stats = {
     gold: 0, goldCap: 1000, mana: 0, maxMana: 100, heartHp: 500, heartMax: 500,
     paydayIn: 0, paydayDue: 0, workers: 0, minions: 0, portalCap: 0, workerCost: 150,
@@ -378,7 +379,7 @@ export class HUD {
     if (!body) return;
     let html = '';
     for (const g of BUILD_GROUPS) {
-      html += `<div class="build-group"><h3>${esc(g.name)}</h3><div class="build-cards">`;
+      html += `<div class="build-group" data-build-group="${g.id}"><h3>${esc(g.name)}</h3><div class="build-cards">`;
       for (const t of BUILD_TOOLS.filter((x) => x.group === g.id)) {
         html +=
           `<button type="button" class="card tool room-tool" data-tool="${t.id}" data-tip="tool:${t.id}">` +
@@ -392,6 +393,40 @@ export class HUD {
       html += '</div></div>';
     }
     body.innerHTML = html;
+    const filters = byId('build-groups')!;
+    const safe = byId('safe-build')!;
+    filters.innerHTML = [{ id: 'all', name: 'All' }, ...BUILD_GROUPS].map(g =>
+      `<button type="button" data-group-filter="${g.id}" aria-pressed="${g.id === 'all'}">${esc(g.name)}</button>`
+    ).join('');
+    filters.querySelectorAll('button').forEach(button => {
+      button.onclick = () => {
+        filters.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+        this.filterBuild();
+        body.scrollTop = 0;
+      };
+    });
+    safe.onclick = () => {
+      safe.setAttribute('aria-pressed', String(safe.getAttribute('aria-pressed') !== 'true'));
+      this.filterBuild();
+      body.scrollTop = 0;
+    };
+  }
+
+  private filterBuild(): void {
+    const body = byId('build-body')!;
+    const group = document.querySelector<HTMLElement>('[data-group-filter][aria-pressed=true]')?.dataset.groupFilter ?? 'all';
+    const safe = byId('safe-build')?.getAttribute('aria-pressed') === 'true';
+    body.classList.toggle('focused', group !== 'all');
+    let visible = 0;
+    body.querySelectorAll<HTMLElement>('[data-build-group]').forEach(section => {
+      const matched = group === 'all' || section.dataset.buildGroup === group;
+      section.querySelectorAll<HTMLElement>('.card').forEach(card => {
+        card.hidden = safe && card.dataset.safe !== 'true';
+      });
+      section.hidden = !matched || !section.querySelector('.card:not([hidden])');
+      if (!section.hidden) visible++;
+    });
+    byId('build-empty')!.hidden = visible > 0;
   }
 
   private spellButton(id: SpellId): string {
@@ -987,15 +1022,19 @@ export class HUD {
   /** Gold on hand, live prices and kit stock — greys out what cannot be afforded. */
   setBuildState(st: BuildState): void {
     this.buildState = st;
-    const key = `${Math.floor(st.gold / 5)}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
+    const key = `${Math.floor(st.gold)}|${st.wages}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
     if (key === this.buildKey) return;
     this.buildKey = key;
+    const budget = Math.floor(st.gold) - st.wages;
+    setText(byId('build-budget'), `Payday ${st.wages}g · ${budget < 0 ? -budget + 'g short' : budget + 'g left after wages'} · Kits spend first`);
+    byId('build-budget')?.classList.toggle('deficit', budget < 0);
     for (const t of BUILD_TOOLS) {
       const price = st.prices[t.id] ?? t.cost ?? 0;
       const kit = t.id === 'door' ? st.kits.door : t.id === 'sentry' ? st.kits.sentry : t.id === 'spike' ? st.kits.spike : 0;
       const short = kit <= 0 && st.gold < price;
       document.querySelectorAll<HTMLElement>(`.card[data-tool="${t.id}"]`).forEach((card) => {
         card.classList.toggle('short', short);
+        card.dataset.safe = String(kit > 0 || budget >= price);
         const p = card.querySelector<HTMLElement>('[data-price]');
         if (p) {
           setText(p, String(price));
@@ -1008,6 +1047,7 @@ export class HUD {
         }
       });
     }
+    this.filterBuild();
     const total = st.kits.door + st.kits.sentry + st.kits.spike;
     setText(
       byId('build-kits'),
@@ -1322,7 +1362,12 @@ export class HUD {
         const fEl = byId('insp-facts');
         if (fEl) {
           fEl.innerHTML =
-            facts.map(([k, v]) => `<div class="fact"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
+            facts.map(([k, v]) => {
+              const units = /^(\d+)(?:\/(\d+)|%)$/.exec(v);
+              const meter = units && data.tone === 'room'
+                ? `<meter aria-label="${esc(k)}" min="0" value="${units[1]}" max="${units[2] || '100'}"></meter>` : '';
+              return `<div class="fact"><span>${esc(k)}</span>${meter}<b>${esc(v)}</b></div>`;
+            }).join('') +
             (data.note ? `<p class="insp-note">${esc(data.note)}</p>` : '');
         }
       }

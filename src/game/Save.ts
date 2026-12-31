@@ -106,6 +106,8 @@ export interface SaveData {
     ironhide?: boolean;
   };
   researchProgress?: number;
+  studySeconds?: number;
+  wagersClosed?: boolean;
   researchRank?: number;
   healUnlocked?: boolean;
   heroWaveSpawned: boolean;

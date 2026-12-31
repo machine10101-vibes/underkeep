@@ -2777,6 +2777,25 @@ export function bridgeGeo(stone: boolean): PropGeo {
         for (const sx of [-0.8, 0.8]) p.sph(0.014, sx + p.r(-0.01, 0.01), TOP, -1 + (i + 0.5) * d, C.ironD, { b: METAL, seg: 5, tseg: 3, sy: 0.6 });
       }
       for (const sx of [-1, 1]) {
+        // Tie both rails to the same catenary so they meet the post lashings.
+        const x = sx * 0.93;
+        const sag = (z: number) => TOP + 0.19 + 0.2 * z * z;
+        for (const dy of [0, 0.125]) {
+          const rope: V[] = [];
+          for (let i = -4; i <= 4; i++) {
+            const z = i * 0.225;
+            rope.push([x, sag(z) + dy, z]);
+          }
+          p.tube(rope, dy ? 0.023 : 0.014, dy ? C.rope : C.woodL, { seg: 5 });
+        }
+        for (const z of [-0.45, 0, 0.45]) {
+          p.cyl(0.012, 0.016, 0.16, x, sag(z) + 0.06, z, C.rope, { seg: 5 });
+          p.sph(0.03, x, sag(z) + 0.125, z, C.woodD, { seg: 5, tseg: 3 });
+        }
+        // Stagger lights on opposite sides at the ends of each span.
+        p.lathe([0.055,0, 0.093,0.045, 0.07,0.065, 0.07,0.175, 0.1,0.185, 0,0.265],
+          x, TOP + 0.5, sx * 0.9, C.ironD, { seg: 6, b: METAL });
+        p.cyl(0.076,0.076,0.105,x,TOP + 0.62,sx * 0.9,0xffa23a,{ seg: 6, b: GLOW, g: 1.9 });
         // kerb beam and corner posts with rope lashings
         p.box(0.09, 0.07, 1.7, sx * 0.94, TOP + 0.03, 0, C.woodD, { bev: 0.015 });
         for (const sz of [-1, 1]) {
@@ -2795,6 +2814,15 @@ export function bridgeGeo(stone: boolean): PropGeo {
           p.box(x1 - x0 - 0.014, 0.08, 2.0 / n - 0.014, (x0 + x1) / 2, TOP - 0.04 - p.r(0.008), -1 + (k + 0.5) * (2.0 / n), p.pick([C.stone, 0x5e5c64, C.stoneL, C.stoneD] as const), { bev: 0.016, j: 0.08 });
         }
       for (const sx of [-1, 1]) {
+        const x = sx * 0.91;
+        p.box(0.13,0.085,1.68,x,TOP + 0.365,0,0x364055,{ bev: 0.014 });
+        p.box(0.05,0.012,1.65,x,TOP + 0.41,0,C.goldD,{ b: METAL });
+        for (const z of [-0.52,0,0.52]) {
+          p.lathe([0.106,0,0.106,0.12,0.062,0.18,0.066,0.28,0.103,0.34],
+            x,TOP,z,C.stoneL,{ seg: 4, a0: PI / 4 });
+          p.cyl(0.076,0.078,0.045,x,TOP + 0.22,z,0x2abca9,{ seg: 4, b: GLOW, g: 1.1 });
+        }
+        p.box(0.033,0.01,2,sx * 0.67,TOP,0,C.gold,{ b: METAL });
         // kerb stones and capped bollards
         for (let k = 0; k < 3; k++) p.box(0.13, 0.12, 0.5, sx * 0.93, TOP + 0.02, (k - 1) * 0.52, p.pick([C.stone, C.stoneD] as const), { bev: 0.025, j: 0.08 });
         for (const sz of [-1, 1]) {
@@ -2802,6 +2830,14 @@ export function bridgeGeo(stone: boolean): PropGeo {
           p.torus(0.1, 0.012, sx * 0.9, TOP + 0.3, sz * 0.9, C.ironD, { b: METAL, rx: PI / 2, seg: 4, tseg: 3, rz: PI / 4 });
         }
       }
+    }
+    if (stone) {
+      p.cyl(0.39,0.415,0.032,0,TOP,0,0x152c3e,{ seg: 8 });
+      p.torus(0.35,0.018,0,TOP + 0.02,0,C.gold,{ b: METAL, rx: PI / 2, seg: 8, tseg: 4 });
+      for (let i = 0; i < 4; i++) p.at(0, TOP + 0.021, 0, i * PI / 2, () => {
+        p.cyl(0.001,0.067,0.22,0,0,0.16,C.gold,{ b: METAL, seg: 4, rx: PI / 2 });
+      });
+      p.cyl(0.082,0.136,0.045,0,TOP + 0.052,0,0x36cab5,{ b: GLOW, g: 1.25, seg: 4 });
     }
     for (const side of [-1, 1]) for (const z of [-0.9, 0.9]) {
       if (stone) {
@@ -2826,11 +2862,25 @@ export function torchSconceGeo(): PropGeo {
     // wall plate with rivets
     p.extrude([-0.07, -0.2, 0.07, -0.2, 0.09, 0.1, 0, 0.2, -0.09, 0.1], 0.02, 0, 0, 0.01, C.ironD, { b: METAL });
     for (const [x, y] of [[0, 0.13], [-0.045, -0.15], [0.045, -0.15]]) p.sph(0.014, x, y, 0.024, C.steel, { b: METAL, seg: 5, tseg: 3 });
+    // Twin copper wings and a pendant set into the wall plate.
+    for (const side of [-1,1]) {
+      const x = 0.125 * side;
+      p.tube([[0,-0.19,0.04],[x,-0.08,0.04],[x * 1.22,0.1,0.04],[0,0.245,0.04]],
+        0.019,C.goldD,{ b: METAL, seg: 5 });
+      for (let k = 0; k < 3; k++) p.cyl(0.002,0.038,0.22,x * (1 + k * 0.33),0.17 - k * 0.05,0.045,
+        k % 2 ? C.gold : 0x9f5124,{ b: METAL, seg: 4, rz: -side * 0.42 });
+    }
+    p.lathe([0,-0.36,0.046,-0.25,0,-0.18],0,0,0.045,0xeb4719,{ b: GLOW, g: 1.35, seg: 5 });
     // scrolled bracket arm
     p.tube([[0, -0.12, 0.02], [0, -0.16, 0.14], [0, -0.1, 0.24], [0, 0.0, 0.265]], 0.016, C.iron, { b: METAL, seg: 5 });
     p.tube([[0, 0.06, 0.02], [0, 0.05, 0.14], [0, 0.03, 0.22]], 0.013, C.iron, { b: METAL, seg: 5 });
     // shaft leans out to the socket
     const fy = TORCH_FLAME_Y, fz = TORCH_FLAME_Z;
+    for (let i = 0; i < 6; i++) p.at(0,fy,fz,i * PI / 3,() => {
+      p.tube([[0,-0.15,0.02],[0,-0.055,0.09],[0,0.02,0.095],[0,0.09,0.12]],
+        t => 0.017 * (1 - t * t),C.gold,{ b: METAL, seg: 4 });
+    });
+    p.torus(0.094,0.011,0,fy - 0.044,fz,C.goldD,{ b: METAL, rx: PI / 2, seg: 8, tseg: 4 });
     // A steady flame core remains visible between sparks on lower settings.
     p.tube([[0, fy - 0.01, fz], [0.014, fy + 0.09, fz], [-0.019, fy + 0.19, fz], [0.01, fy + 0.31, fz]],
       t => 0.077 * Math.pow(1 - t, 0.74), 0xff8d26, { b: GLOW, g: 3.1, seg: 7 });
@@ -3065,14 +3115,19 @@ export function gemClusterGeo(tileX: number, tileY: number): PropGeo {
   const v = hash2(tileX, tileY) % 4;
   return once('gemCluster' + v, 108 + v, (p) => {
     p.aoOn = false;
-    for (let i = 0; i < 9; i++) {
-      const h = p.r(0.18, 0.55);
-      const x = p.r(-0.7, 0.7);
-      const z = p.r(-0.7, 0.7);
-      const col = p.pick([0x58d8ff, 0x7a8cff, 0x40f0d0] as const);
-      const rz = p.r(-0.45, 0.45);
-      const rx = p.r(-0.45, 0.45);
-      p.cyl(0.001, p.r(0.06, 0.12), h, x, h * 0.42, z, col, { b: GLOW, seg: 5, rz, rx });
+    // Faceted geode. Keep the saturated shafts distinct from emissive tips.
+    for (let i = 0; i < 11; i++) {
+      const a = 2.4 * i + v, d = i ? 0.23 + i * 0.044 : 0;
+      const x = d * Math.cos(a), z = d * Math.sin(a);
+      const r = i ? p.r(0.105,0.175) : 0.225;
+      const h = i ? p.r(0.35,0.78) - d * 0.2 : 0.96;
+      const violet = i % 3 === 1;
+      p.cyl(r,r * 1.58,0.27,x,0.01,z,0x232244,{ seg: 5, j: 0.23, rz: -x * 0.5 });
+      const tilt = { seg: 5, rz: -x * 0.82, rx: z * 0.82 };
+      p.lathe([r * 0.78,0,r,h * 0.68,r * 0.77,h * 0.8,0,h],
+        x,0.025,z,violet ? 0x9341d6 : 0x0ab8c8,{ ...tilt, b: METAL, j: 0.19 });
+      p.lathe([r * 0.8,h * 0.79,0,h * 1.01],x,0.025,z,violet ? 0xd88aff : 0x72f5ff,
+        { ...tilt, b: GLOW, g: 1.18 });
     }
   });
 }
@@ -3115,6 +3170,20 @@ export function outcropGeo(x: number, y: number, ore: boolean): PropGeo {
   const v = hash2(x, y) % 12;
   return once((ore ? 'ore' : 'shale') + v, v + 415, (p) => {
     p.aoOn = false;
+    // The thin illuminated edges follow the cut faces of the shale.
+    if (ore) for (let i = 0; i < 6; i++) {
+      const angle = i * 2.4 + v;
+      const d = 0.14 + i * 0.11;
+      p.at(d * Math.cos(angle),0,d * Math.sin(angle),angle,() => {
+        const h = p.r(0.23,0.58), r = p.r(0.16,0.27);
+        p.lathe([r * 1.5,-0.12,r,h * 0.65,r * 0.66,h,0,h],0,0,0,0x58423a,
+          { seg: 5, j: 0.28 });
+        p.tube([[0.05,0,r * 1.4],[0,h * 0.65,r],[-0.03,h,r * 0.67],[0,h + 0.01,-r * 0.54]],
+          0.032,0xffb02d,{ b: GLOW, g: 1.08, seg: 4 });
+        p.lathe([r,0,r * 0.84,h * 0.29,r * 0.55,h * 0.32,0,h * 0.36],
+          r * 0.29,h * 0.71,0,0xffbd39,{ b: METAL, seg: 5, j: 0.23, rz: -0.26 });
+      });
+    }
     for (let i = 0; i < (ore ? 9 : 5); i++) {
       const dx = p.r(-0.7, 0.7), dz = Math.sin(dx * 4 + v) * 0.29 + p.r(-0.25, 0.25);
       const r = p.r(0.09, ore ? 0.25 : 0.39);

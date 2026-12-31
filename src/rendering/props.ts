@@ -2540,6 +2540,28 @@ export function doorFrameGeo(): PropGeo {
       const key = i === 2;
       p.slab(2.0 / n - 0.012, 0.3 + (key ? 0.0 : -0.02), D + (key ? 0.08 : 0), -1 + (i + 0.5) * (2.0 / n), H + 0.2, 0, key ? C.stoneL : p.pick([C.stone, C.stoneD] as const), { bev: 0.03, j: 0.08 });
     }
+    // Copper jambs with paired watch lights. All trim stays on the stationary frame.
+    for (const face of [-1, 1]) p.at(0, 0, face * 0.32, face > 0 ? 0 : PI, () => {
+      for (const side of [-1, 1]) {
+        const x = side * (hw + jw / 2);
+        p.box(0.19, H, 0.08, x, H/2, 0, 0x263446, { b: METAL, bev: 0.014 });
+        for (const edge of [-1, 1]) p.box(0.022, H, 0.035, x+edge*0.084, H/2, 0.048, C.goldD, { b: METAL });
+        for (const y of [0.13, 0.53, 1.37, 1.77]) {
+          p.box(0.28, 0.12, 0.14, x, y, 0.01, C.bronze, { b: METAL, bev: 0.025 });
+          p.box(0.064, 0.064, 0.035, x, y, 0.084, C.gold, { b: METAL, rz: PI/4 });
+        }
+        p.lathe([0,0.59,0.114,0.78,0.085,0.84,0.085,1.12,0.13,1.17,0,1.29],
+          x, 0, 0.085, C.goldD, { b: METAL, seg: 6 });
+        p.cyl(0.072, 0.072, 0.29, x, 0.976, 0.12, 0x2be7d2, { b: GLOW, g: 1.65, seg: 6 });
+        for (const y of [0.9, 1.04]) p.cyl(0.083, 0.083, 0.023, x, y, 0.12, C.ironD, { b: METAL, seg: 6 });
+        // Stepped crest frames the central keystone.
+        for (let i=0; i<3; i++) {
+          const len=0.74-i*0.14;
+          p.box(len,0.065,0.076,side*(0.19+len/2),H+0.26+i*0.084,0.014,
+            i===1 ? C.ironD : C.goldD, { b:METAL, bev:0.012 });
+        }
+      }
+    });
     // keystone sigil (both faces)
     for (const sz of [-1, 1]) p.at(0, H + 0.35, sz * (D / 2 + 0.045), sz > 0 ? 0 : PI, () => glyph(p, 0, 0, 0, 1, 0.8, 0xff5a20, 1.3));
     // threshold
@@ -2684,6 +2706,21 @@ export function sentryHeadGeo(): PropGeo {
         for (const z of [-0.11,0,0.11]) p.box(0.027,0.11,0.041,side*0.018,0,z,0xff8729,{b:GLOW,rx:-0.4,g:1.8});
       });
     }
+    // A pair of tension drums, steel cheek plates and an elevated ring sight turn with the stock.
+    for (const side of [-1, 1]) {
+      const x = side * 0.305;
+      p.box(0.26,0.086,0.38,side*0.21,0.14,-0.058,C.ironD,{b:METAL,bev:0.018});
+      p.cyl(0.117,0.126,0.24,x,0.29,-0.09,0x223044,{b:METAL,seg:10});
+      for (const y of [0.205,0.287,0.37]) p.cyl(0.128,0.128,0.032,x,y,-0.09,C.bronze,{b:METAL,seg:10});
+      p.cyl(0.085,0.09,0.044,x,0.414,-0.09,0xff7730,{b:GLOW,g:1.5,seg:8});
+      p.box(0.087,0.026,0.087,x,0.445,-0.09,C.ironD,{b:METAL,ry:PI/4});
+      p.tube([[x,0.146,-0.05],[side*0.37,0.145,0.2],[side*0.56,0.218,0.32]],
+        0.029,C.bronze,{b:METAL,seg:5});
+      p.tube([[side*0.11,0.18,-0.25],[side*0.12,0.36,-0.25],[side*0.074,0.44,-0.25]],
+        0.023,C.steel,{b:METAL,seg:5});
+    }
+    p.torus(0.095,0.022,0,0.503,-0.25,C.gold,{b:METAL,seg:16,tseg:4});
+    p.torus(0.071,0.009,0,0.503,-0.25,0xff7924,{b:GLOW,g:1.7,seg:14,tseg:3});
     // loaded bolt
     p.cyl(0.014, 0.014, 0.8, 0, 0.29, 0.1, C.woodL, { rx: PI / 2, seg: 5 });
     p.cyl(0, 0.072, 0.27, 0, 0.29, 0.635, C.steel, { b: METAL, rx: PI / 2, seg: 4, sx: 1.4 });
@@ -2717,6 +2754,19 @@ export function rallyFlagGeo(): PropGeo {
     p.cyl(0, 0.04, 0.26, 0, H + 0.3, 0, C.steel, { b: METAL, seg: 4, sz: 0.35 });
     skull(p, 0, H - 0.02, 0.0, 0, 1.5);
     for (const sx of [-1, 1]) p.tube([[sx * 0.09, H + 0.1, 0], [sx * 0.2, H + 0.14, 0], [sx * 0.24, H + 0.28, 0.02]], (t) => 0.028 * (1 - t * 0.9), C.bone, { seg: 5 });
+    // The standard carries a gilded winged crest and two hanging signal lamps.
+    for (const side of [-1, 1]) {
+      for (let i=0; i<4; i++) {
+        p.extrude([0,0,side*0.084,-0.04,side*(0.44-0.05*i),0.095,side*(0.54-0.06*i),0.22,
+          side*0.19,0.09],0.032,side*0.097,H-0.036-i*0.061,-0.041,
+          i%2 ? C.bronze : C.gold,{b:METAL});
+      }
+      const x=side*0.734;
+      p.tube([[side*0.58,H-0.27,-0.064],[x,H-0.27,-0.064],[x,H-0.5,-0.064]],0.018,C.gold,{b:METAL,seg:5});
+      p.lathe([0,-0.22,0.095,-0.09,0.08,0.087,0,0.17],x,H-0.65,-0.064,0xff5725,{b:GLOW,g:1.6,seg:5});
+      for (const y of [H-0.75,H-0.56]) p.cyl(0.105,0.097,0.043,x,y,-0.064,C.bronze,{b:METAL,seg:6});
+      for (const dx of [-0.05,0.05]) p.box(0.018,0.18,0.02,x+dx,H-0.65,0.008,C.ironD,{b:METAL});
+    }
     // Secondary swallowtails hang behind the main standard, clear of the pole.
     p.cyl(0.025,0.025,1.36,0,H-0.27,-0.065,C.bronze,{b:METAL,rz:PI/2});
     for (const side of [-1,1]) {
@@ -3021,6 +3071,17 @@ export function spikeTrapGeo(): PropGeo {
       p.lathe([0.053,0,0.039,h*0.54,0.061,h*0.51,0,h],x,0.096,z,0xc7d6e8,{b:METAL,seg:5});
       p.cyl(0.043,0.056,0.044,x,0.155,z,0xff5c21,{b:GLOW,g:1.7,seg:7});
     };
+    // Four hooked spring jaws on transverse axles, clear of the central spike array.
+    for (let i=0; i<4; i++) p.at(0,0,0,i*PI/2,() => {
+      p.cyl(0.076,0.076,0.41,0,0.172,0.686,C.ironD,{b:METAL,rz:PI/2,seg:8});
+      for (const side of [-1,1]) {
+        p.cyl(0.073,0.073,0.034,0.202*side,0.172,0.686,C.gold,{b:METAL,rz:PI/2,seg:8});
+        p.cyl(0.039,0.039,0.038,0.212*side,0.172,0.686,0xff5924,{b:GLOW,g:1.45,rz:PI/2,seg:6});
+        p.tube([[side*0.106,0.18,0.69],[side*0.106,0.3,0.745],[side*0.088,0.46,0.69],[side*0.08,0.52,0.55]],
+          t=>0.078*(1-t)+0.004,C.steel,{b:METAL,seg:4});
+      }
+      p.box(0.106,0.073,0.094,0,0.263,0.704,0xff7526,{b:GLOW,g:1.6,rx:-0.28});
+    });
     spike(0, 0, 0.63);
     for (let i = 0; i < 5; i++) spike(Math.cos((i / 5) * TAU) * 0.22, Math.sin((i / 5) * TAU) * 0.22, p.r(0.32, 0.4));
     for (let i = 0; i < 9; i++) spike(Math.cos((i / 9) * TAU + 0.3) * 0.4, Math.sin((i / 9) * TAU + 0.3) * 0.4, p.r(0.24, 0.32));
@@ -3085,6 +3146,26 @@ export function heroGateGeo(): PropGeo {
       for (const y of [0.694,1.284]) {
         p.box(0.155,0.155,0.062,side*0.72,y,0.158,C.bronze,{b:METAL,rz:PI/4});
         p.box(0.086,0.086,0.04,side*0.72,y,0.197,0x49dcff,{b:GLOW,g:1.8,rz:PI/4});
+      }
+    }
+    // An orrery at the threshold. Broken arcs repeat the blue of the suspended crystal.
+    p.ring(0.41,0.57,0,0.095,0,0x1a2a4b,{b:METAL,seg:40});
+    for (const r of [0.39,0.59]) p.torus(r,0.017,0,0.103,0,C.gold,{b:METAL,rx:PI/2,seg:32,tseg:4});
+    for (let i=0; i<12; i++) {
+      const a=i*TAU/12;
+      p.ring(0.474,0.515,0,0.101,0,0x4bdaff,{b:GLOW,g:1.7,seg:36},a-0.19,a+0.19);
+      p.box(0.07,0.035,0.07,0.493*Math.sin(a),0.108,0.493*Math.cos(a),C.gold,{b:METAL,ry:a+PI/4});
+    }
+    for (const side of [-1,1]) {
+      const x=side*0.72;
+      for (const face of [-1,1]) {
+        p.cyl(0.09,0.12,0.23,x,0.345,face*0.25,C.goldD,{b:METAL,seg:6});
+        p.lathe([0,-0.17,0.087,0,0,0.28],x,0.54,face*0.25,0x68dcff,{b:GLOW,g:1.38,seg:5});
+      }
+      for (let i=0; i<3; i++) {
+        const h=0.55-i*0.129;
+        p.cyl(0,0.09,h,side*(0.65+0.126*i),1.84+h/2,0,0x83dfff,{b:GLOW,g:1.33,rz:-side*(0.18+0.21*i),seg:5});
+        p.cyl(0.106,0.12,0.12,side*(0.65+0.126*i),1.855,0,C.bronze,{b:METAL,seg:6});
       }
     }
     // shimmering motes standing in for the portal veil

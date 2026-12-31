@@ -6,6 +6,16 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 46** adds five defensive orders. Use the Hand with no creature selected, then tap a fixture to inspect it.
+
+- **Dungeon Heart** can close vacant doors across the keep.
+- **Ward** costs 25 mana and blocks one bash against a closed door. The attacker is stunned for 1.5 seconds.
+- **Shrapnel** costs one Sentry kit and deals 24 damage to other raiders on the trigger tile and its four direct neighbors.
+- **Snare** costs 15 mana. The next spike hit slows its target by 45% for four seconds.
+- **Change priority** cycles Workshop production through doors, sentries, unlocked spikes and automatic rotation. Full stock is skipped. Only Forgebrutes craft spike kits.
+
+Armed defenses and production settings persist with the dungeon. Partial braces cost less, research improves sentry damage and spike reset time, and Heal clears slows and stuns. Filter the roster by role or wounds, check Portal capacity, and use the Studio collection selector to inspect the new doors, trap models, rally flag and Hero Gate.
+
 **Pass 45** adds a lightweight landing page, a three-step guide, a swipeable in-game gallery and desktop and touch controls. Play now changes to Continue when a valid dungeon is saved in this browser. Use **Save & return home** from the pause menu to leave safely. Both pages share the sound preference. Existing QA, Studio and quality query links still launch the game directly.
 
 The landing page uses an original illustration based on the Gravemage and Dungeon Heart models and screenshots from the game. The bundled Cinzel font is distributed under the [SIL Open Font License](public/art/OFL.txt).

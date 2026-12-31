@@ -2580,6 +2580,26 @@ export function doorLeafGeo(): PropGeo {
       p.torus(0.045, 0.01, W - 0.13, 0.97, sz * (T / 2 + 0.02), C.steel, { b: METAL, seg: 8, tseg: 3 });
       p.sph(0.016, W - 0.13, 1.03, sz * (T / 2 + 0.016), C.steel, { b: METAL, seg: 5, tseg: 3 });
     }
+    // The two Gothic lancets move with each leaf, including on the corridor face.
+    for (const face of [-1, 1]) {
+      for (const y of [0.63, 1.27]) {
+        const z = face * 0.054;
+        p.extrude([-0.21,-0.14,0,-0.25,0.21,-0.14,0.21,0.1,0,0.27,-0.21,0.1],
+          0.025, 0.335, y, z, 0x242735, { b: METAL });
+        for (const side of [-1, 1]) {
+          const x = 0.335 + side * 0.19;
+          p.tube([[0.335,y-0.224,z*1.29],[x,y-0.128,z*1.29],[x,y+0.09,z*1.29],[0.335,y+0.24,z*1.29]],
+            0.014, 0xe7ad58, { b: METAL, seg: 5 });
+          p.box(0.045,0.045,0.022,0.335+side*0.128,y,z*1.32,C.goldD,{ b:METAL,rz:PI/4 });
+        }
+        p.extrude([0,-0.17,0.088,0,0,0.18,-0.088,0],0.024,0.335,y,face*0.076,C.bronze,{ b: METAL });
+        p.sph(0.053,0.335,y,face*0.094,0x36decb,{ sy:2.1,sz:0.5,b:GLOW,g:1.32,seg:5,tseg:3 });
+      }
+      for (const y of [0.17,1.74]) {
+        p.box(0.6,0.045,0.027,0.35,y,0.046*face,C.goldD,{b:METAL,bev:0.007});
+        for (const x of [0.09,0.35,0.61]) p.box(0.084,0.084,0.026,x,y,0.065*face,C.ironD,{b:METAL,rz:PI/4});
+      }
+    }
     // Notched iron strapping and bronze escutcheon around the ring pull.
     for (const side of [-1, 1]) {
       for (const y of [0.32, 0.95, 1.58]) {
@@ -2606,6 +2626,12 @@ export function sentryBaseGeo(): PropGeo {
     }
     p.torus(0.345, 0.022, 0, 0.71, 0, C.ironD, { b: METAL, rx: PI / 2, seg: 16, tseg: 4 });
     p.torus(0.335, 0.02, 0, 0.46, 0, C.ironD, { b: METAL, rx: PI / 2, seg: 16, tseg: 4 });
+    // Copper heat sinks break up the old stone drum.
+    for (let i = 0; i < 8; i++) p.at(0, 0, 0, i * PI / 4, () => {
+      p.box(0.17,0.36,0.064,0,0.51,0.31,0x30303b,{b:METAL,rx:-0.14,bev:0.018});
+      p.box(0.115,0.21,0.025,0,0.51,0.35,0xff751d,{b:GLOW,g:1.25,rx:-0.14});
+      for (let j = 0; j < 3; j++) p.box(0.15,0.018,0.03,0,0.45+j*0.057,0.368-j*0.008,C.bronze,{b:METAL,bev:0});
+    });
     // traverse ring gear + pivot column
     p.at(0, 0.78, 0, 0, () => gear(p, 0.3, 16, C.iron, 0.06), 1, PI / 2);
     p.cyl(0.1, 0.13, 0.2, 0, 0.86, 0, C.ironD, { b: METAL, seg: 8 });
@@ -2643,9 +2669,25 @@ export function sentryHeadGeo(): PropGeo {
       p.box(0.02, 0.26, 0.4, sx * 0.19, 0.3, 0.32, C.ironD, { b: METAL, bev: 0.006, ry: sx * -0.3 });
       p.box(0.024, 0.04, 0.42, sx * 0.19, 0.42, 0.32, C.iron, { b: METAL, bev: 0.006, ry: sx * -0.3 });
     }
+    // Laminated bow limbs, brass cam wheels and paired sight rails.
+    for (const side of [-1,1]) {
+      for (const y of [0.17,0.28]) {
+        p.tube([[side*0.07,y,0.49],[side*0.32,y,0.44],[side*0.59,y,0.29],[side*0.72,y,0.02]],
+          t => 0.046-0.025*t, y < 0.2 ? C.ironD : C.goldD, {b:METAL,seg:6});
+      }
+      p.torus(0.091,0.023,side*0.72,0.246,0.02,C.bronze,{b:METAL,rx:PI/2,seg:14});
+      p.cyl(0.042,0.05,0.18,side*0.72,0.235,0.02,C.steel,{b:METAL,seg:6});
+      p.sph(0.032,side*0.72,0.32,0.02,0xff8929,{b:GLOW,g:1.9});
+      p.tube([[side*0.055,0.27,-0.47],[side*0.055,0.27,0.52]],0.013,C.gold,{b:METAL});
+      p.at(side*0.19,0.3,0.32,-side*0.3,() => {
+        p.box(0.041,0.045,0.43,0,0.12,0,C.goldD,{b:METAL,bev:0.007});
+        for (const z of [-0.11,0,0.11]) p.box(0.027,0.11,0.041,side*0.018,0,z,0xff8729,{b:GLOW,rx:-0.4,g:1.8});
+      });
+    }
     // loaded bolt
     p.cyl(0.014, 0.014, 0.8, 0, 0.29, 0.1, C.woodL, { rx: PI / 2, seg: 5 });
-    p.cyl(0, 0.032, 0.16, 0, 0.29, 0.58, C.steel, { b: METAL, rx: PI / 2, seg: 4, sx: 0.5 });
+    p.cyl(0, 0.072, 0.27, 0, 0.29, 0.635, C.steel, { b: METAL, rx: PI / 2, seg: 4, sx: 1.4 });
+    p.cyl(0.028,0.05,0.065,0,0.29,0.49,0xff6a18,{b:GLOW,g:1.8,rx:PI/2});
     for (const rz of [0, PI / 2]) p.box(0.07, 0.004, 0.12, 0, 0.29, -0.25, 0xa02828, { rz, bev: 0 });
     // winch + trigger block
     p.cyl(0.045, 0.045, 0.26, 0, 0.2, -0.5, C.ironD, { b: METAL, rz: PI / 2, seg: 7 });
@@ -2675,6 +2717,21 @@ export function rallyFlagGeo(): PropGeo {
     p.cyl(0, 0.04, 0.26, 0, H + 0.3, 0, C.steel, { b: METAL, seg: 4, sz: 0.35 });
     skull(p, 0, H - 0.02, 0.0, 0, 1.5);
     for (const sx of [-1, 1]) p.tube([[sx * 0.09, H + 0.1, 0], [sx * 0.2, H + 0.14, 0], [sx * 0.24, H + 0.28, 0.02]], (t) => 0.028 * (1 - t * 0.9), C.bone, { seg: 5 });
+    // Secondary swallowtails hang behind the main standard, clear of the pole.
+    p.cyl(0.025,0.025,1.36,0,H-0.27,-0.065,C.bronze,{b:METAL,rz:PI/2});
+    for (const side of [-1,1]) {
+      const x = 0.522*side;
+      p.cloth(0.242,1.73,12,22,x,H-0.28,-0.064,0x213451,{
+        dag:0.14,teeth:1,wave:(u,v)=>0.042*Math.sin(5*v+3*u+side)*v,
+        colFn:(u,v)=>u<0.1||u>0.9||v<0.04||v>0.93 ? 0xf4bf58 :
+          Math.abs(u-0.5)+Math.abs(v-0.31)*4<0.34 ? 0xe9b662 : undefined,
+      });
+      chain(p,[0,H-0.04,0],[side*0.656,H-0.27,-0.06],0.19,C.goldD,0.058);
+      p.sph(0.052,side*0.66,H-0.27,-0.065,C.gold,{b:METAL,seg:7});
+      p.cyl(0,0.06,0.23,side*0.66,H-0.15,-0.065,C.steel,{b:METAL,seg:4});
+    }
+    p.lathe([0.27,0.11,0.25,0.17,0.14,0.23,0.1,0.4,0.05,0.44],0,0,0,C.bronze,{b:METAL,seg:8});
+    for (const y of [0.27,0.38,0.49,0.6]) p.torus(y>0.4 ? 0.04 : 0.105,0.015,0,y,0,C.gold,{rx:PI/2,b:METAL});
     // banner
     p.at(0, 0, 0.045, 0, () => {
       p.cyl(0.018, 0.018, 0.84, 0, H - 0.22, 0, C.woodD, { rz: PI / 2, seg: 6 });
@@ -2897,12 +2954,24 @@ export function spikeTrapGeo(): PropGeo {
       p.sph(0.028, Math.cos(a) * 0.59, 0.07, Math.sin(a) * 0.59, C.steel, { b: METAL, seg: 6, tseg: 3 });
     }
     p.ring(0.472, 0.49, 0, 0.074, 0, 0xff4627, { b: GLOW, g: 1.45, seg: 32 });
+    // Split armour shoes leave the red channels visible between the teeth.
+    for (let i = 0; i < 8; i++) {
+      const a = i * PI / 4;
+      p.ring(0.615,0.77,0,0.045,0,0xff4b19,{b:GLOW,g:1.8,seg:48},a-0.32,a+0.32);
+      p.at(0,0,0,a,() => {
+        p.box(0.4,0.072,0.15,0,0.055,0.681,0x603c28,{b:METAL,bev:0.023});
+        p.box(0.31,0.043,0.122,0,0.102,0.681,0xba7a35,{b:METAL,bev:0.012});
+        p.box(0.085,0.029,0.085,0,0.133,0.681,C.ironD,{b:METAL,ry:PI/4});
+        for (const x of [-0.112,0.112]) p.cyl(0.021,0.024,0.023,x,0.125,0.681,C.steel,{b:METAL,seg:6});
+      });
+    }
     const spike = (x: number, z: number, h: number) => {
       p.torus(0.065, 0.011, x, 0.1, z, 0xbd7c42, { b: METAL, seg: 8, tseg: 3, rx: PI / 2 });
       p.cyl(0.062, 0.07, 0.03, x, 0.085, z, 0x14100e, { seg: 8 });
-      p.cyl(0.001, 0.048, h, x, 0.08 + h / 2, z, C.steel, { b: METAL, seg: 5 });
+      p.lathe([0.053,0,0.039,h*0.54,0.061,h*0.51,0,h],x,0.096,z,0xc7d6e8,{b:METAL,seg:5});
+      p.cyl(0.043,0.056,0.044,x,0.155,z,0xff5c21,{b:GLOW,g:1.7,seg:7});
     };
-    spike(0, 0, 0.46);
+    spike(0, 0, 0.63);
     for (let i = 0; i < 5; i++) spike(Math.cos((i / 5) * TAU) * 0.22, Math.sin((i / 5) * TAU) * 0.22, p.r(0.32, 0.4));
     for (let i = 0; i < 9; i++) spike(Math.cos((i / 9) * TAU + 0.3) * 0.4, Math.sin((i / 9) * TAU + 0.3) * 0.4, p.r(0.24, 0.32));
     p.ring(0.305, 0.318, 0, 0.073, 0, C.goldD, { b: METAL, seg: 32 });
@@ -2938,9 +3007,39 @@ export function heroGateGeo(): PropGeo {
         2.51 - 0.022 * i, 0.12, 0xeab667, { b: METAL, seg: 5, rz: -side * (0.29 + 0.22 * i) });
     }
     p.torus(0.155, 0.021, 0, 2.42, 0.203, 0xffd069, { b: METAL, seg: 24, tseg: 5 });
+    // Elliptical filaments wind into a suspended crystal. Keep the view through the gate open.
+    for (let j = 0; j < 3; j++) {
+      const ribbon: V[] = [];
+      for (let k = 0; k <= 40; k++) {
+        const t = k/40, a = j*TAU/3 + t*TAU*1.16, r = 1-0.91*t;
+        ribbon.push([0.52*r*Math.cos(a),1.08+0.94*r*Math.sin(a),0.085*Math.sin(2*a)+0.026*j]);
+      }
+      p.tube(ribbon,t=>0.004+0.014*Math.sin(PI*t),j===1 ? 0x438eff : 0x56d9ff,{b:GLOW,g:1.52,seg:4});
+    }
+    p.lathe([0,-0.33,0.143,0,0,0.33],0,1.08,0.02,0x316bd2,{b:METAL,seg:5});
+    for (let i=0;i<5;i++) {
+      const a = i*TAU/5;
+      p.tube([[0,0.75,0.02],[0.143*Math.cos(a),1.08,0.02+0.143*Math.sin(a)],[0,1.41,0.02]],
+        0.007,0x59ccff,{b:GLOW,g:1.4,seg:4});
+    }
+    p.torus(0.239,0.014,0,1.08,0.04,C.gold,{b:METAL,seg:24,sy:1.62});
+    for (const side of [-1,1]) {
+      for (const face of [-1,1]) {
+        const arc: V[] = [];
+        for (let j=0;j<=12;j++) {
+          const a=j*PI/24;
+          arc.push([side*0.855*Math.cos(a),1.8+0.708*Math.sin(a),face*0.16]);
+        }
+        p.tube(arc,0.03,C.goldD,{b:METAL,seg:6});
+      }
+      for (const y of [0.694,1.284]) {
+        p.box(0.155,0.155,0.062,side*0.72,y,0.158,C.bronze,{b:METAL,rz:PI/4});
+        p.box(0.086,0.086,0.04,side*0.72,y,0.197,0x49dcff,{b:GLOW,g:1.8,rz:PI/4});
+      }
+    }
     // shimmering motes standing in for the portal veil
-    for (let i = 0; i < 46; i++) {
-      p.sph(p.r(0.014, 0.034), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
+    for (let i = 0; i < 36; i++) {
+      p.sph(p.r(0.009, 0.024), p.r(-0.5, 0.5), p.r(0.16, 2.0), p.r(-0.04, 0.04), 0xb8ccff, { b: GLOW, seg: 5, tseg: 3 });
     }
     for (const side of [-1, 1]) {
       for (let j = 0; j < 10; j++) {

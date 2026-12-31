@@ -95,7 +95,7 @@ export interface SaveData {
   mana: number;
   hatcheryFood?: number;
   foodRegenAcc?: number;
-  defenses?: Array<Vec2 & { hp?: number; closeIn?: number; spikeIn?: number }>;
+  defenses?: Array<Vec2 & { hp?: number; closeIn?: number; spikeIn?: number; ward?: boolean; charged?: boolean }>;
   creatures: SavedCreature[];
   attracted: {
     skitterwing: boolean;
@@ -116,6 +116,9 @@ export interface SaveData {
   wageAcc: number;
   reserveWages?: boolean;
   spellRally?: boolean;
+  kitPriority?: 'door' | 'sentry' | 'spike' | 'auto';
+  workerTurn?: number;
+  smithTurn?: number;
   mentored: string[];
   gameOver: boolean;
   won: boolean;

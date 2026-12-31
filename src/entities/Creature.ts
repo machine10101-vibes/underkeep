@@ -50,6 +50,9 @@ export class Creature {
   speedBuff = 0;
   /** Only the Haste spell accelerates production. Other movement buffs stay separate. */
   hasteFor = 0;
+  skillCooldown = 0;
+  warCryFor = 0;
+  bulwarkFor = 0;
   hunger = 0;
   sleepNeed = 0;
   /** 0–100. Affects work efficiency; very low → leave threat. */

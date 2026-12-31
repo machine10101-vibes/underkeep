@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/art/heart.svg" />
-    <meta name="underkeep-build" content="pass48" />
+    <meta name="underkeep-build" content="pass49" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -110,7 +110,7 @@
         </section>
 
         <section id="spells-sheet" class="sheet" hidden aria-label="Spells">
-          <div class="sheet-head"><span>Spells</span><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
+          <div class="sheet-head"><span>Spells</span><span id="mana-budget" class="sheet-sub"></span><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
           <div id="spells-body" class="dock"></div>
         </section>
 
@@ -127,7 +127,15 @@
             <button type="button" data-filter="all" aria-pressed="true">All <b></b></button>
             <button type="button" data-filter="guard" aria-pressed="false">Minions <b></b></button>
             <button type="button" data-filter="dig" aria-pressed="false">Workers <b></b></button>
+            <button type="button" data-filter="skills" aria-pressed="false">Skills <b></b></button>
             <button type="button" data-filter="hurt" aria-pressed="false">Wounded <b></b></button>
+          </div>
+          <div id="roster-order" role="group" aria-label="Sort creatures">
+            <span>Order</span>
+            <button type="button" data-order="normal" aria-pressed="true">Default</button>
+            <button type="button" data-order="health" aria-pressed="false">Low HP</button>
+            <button type="button" data-order="level" aria-pressed="false">High level</button>
+            <button type="button" data-order="mood" aria-pressed="false">Low mood</button>
           </div>
           <div id="roster-list" class="roster-list" role="list"></div>
           <div id="attract-list" class="attract-list" hidden></div>
@@ -204,7 +212,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 48</span></h2>
+          <h2>Paused <span class="release">Pass 49</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

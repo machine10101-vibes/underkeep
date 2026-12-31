@@ -82,6 +82,9 @@ export interface InspectorData {
 }
 
 export interface RosterRow {
+  level: number;
+  skill?: string;
+  skillTime: number;
   id: number;
   name: string;
   job: string;
@@ -94,6 +97,8 @@ export interface RosterRow {
 }
 
 export interface SpellState {
+  missing?: number;
+  hint?: string;
   cost: number;
   affordable: boolean;
   /** Why the spell cannot be cast at all right now (shown in the tooltip). */
@@ -439,7 +444,7 @@ export class HUD {
       `<span class="sbtn-lock">${icon('lock')}</span>` +
       `<span class="price mana" data-spell-cost="${d.id}"></span>` +
       `<kbd>${esc(d.key)}</kbd>` +
-      `<span class="sbtn-name">${esc(d.name)}</span>` +
+      `<span class="sbtn-name">${esc(d.name)}</span><span class="spell-hint"></span>` +
       `</button>`
     );
   }
@@ -480,6 +485,14 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
+    byId('roster-order')?.addEventListener('click', e => {
+      const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-order]');
+      if (!choice) return;
+      this.rosterOrder = choice.dataset.order || 'normal';
+      byId('roster-order')?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === choice)));
+      this.onRosterOpen?.();
+      if (this.rosterList) this.rosterList.scrollTop = 0;
+    });
     byId('roster-filters')?.addEventListener('click', e => {
       const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-filter]');
       if (!choice) return;
@@ -503,8 +516,10 @@ export class HUD {
       const spell = t.closest<HTMLElement>('.spell[data-spell]');
       if (spell) {
         const id = spell.dataset.spell as SpellId;
+        const st = this.spellStates.get(id);
+        const blocked = st && (!st.affordable || st.locked || st.cooldown);
         this.onSpell?.(id);
-        if (id !== 'createWorker') this.closeSheet('spells');
+        if (id !== 'createWorker' && !blocked) this.closeSheet('spells');
         return;
       }
       const toggle = t.closest<HTMLElement>('[data-sheet]');
@@ -697,7 +712,7 @@ export class HUD {
       let warn: string | undefined;
       if (st?.locked) warn = st.locked;
       else if (st?.cooldownText) warn = st.cooldownText;
-      else if (st && !st.affordable) warn = `Not enough ${unit}.`;
+      else if (st && !st.affordable) warn = st.missing ? `Need ${st.missing} more ${unit}.` : `Not enough ${unit}.`;
       return {
         title: d.name,
         key: d.key,
@@ -888,6 +903,7 @@ export class HUD {
       b.classList.toggle('active', b.dataset.tab === tab);
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     });
+    byId('roster-order')?.toggleAttribute('hidden', tab !== 'roster');
     byId('roster-filters')?.toggleAttribute('hidden', tab !== 'roster');
     if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
     if (this.attractList) this.attractList.hidden = tab !== 'portal';
@@ -984,6 +1000,10 @@ export class HUD {
     btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
   }
 
+  setManaBudget(mana: number, discount: boolean): void {
+    setText(byId('mana-budget'), mana + ' mana' + (discount ? ' · 20% off' : ''));
+  }
+
   setSpellArmed(spell: SpellId, armed: boolean): void {
     for (const b of this.spellEls.get(spell) ?? []) b.classList.toggle('armed', armed);
   }
@@ -1002,7 +1022,8 @@ export class HUD {
     const step = (v: number | undefined) => Math.round(Math.max(0, Math.min(1, v ?? 0)) * 60);
     if (
       prev &&
-      prev.cost === st.cost &&
+      prev.cost === st.cost && prev.hint === st.hint && prev.missing === st.missing &&
+      prev.cooldownText === st.cooldownText &&
       prev.affordable === st.affordable &&
       (prev.locked ?? null) === (st.locked ?? null) &&
       step(prev.cooldown) === step(cd)
@@ -1015,6 +1036,11 @@ export class HUD {
       b.classList.toggle('cooling', cd > 0);
       b.style.setProperty('--cd', `${(cd * 360).toFixed(0)}deg`);
       setText(b.querySelector<HTMLElement>('[data-spell-cost]'), String(st.cost));
+      if (spell !== 'createWorker') {
+        const hint = st.cooldownText || (st.locked ? st.hint : !st.affordable ? 'Need ' + st.missing + ' more' : st.hint) || 'Pick target';
+        setText(b.querySelector<HTMLElement>('.spell-hint'), hint);
+        b.setAttribute('aria-label', spellDef(spell)?.name + ', ' + st.cost + ' mana, ' + hint);
+      }
     }
     if (spell === 'createWorker') this.setWorkerCost(st.cost);
   }
@@ -1400,6 +1426,7 @@ export class HUD {
   /* -------------------------------------------------------------- roster */
 
   private rosterFilter = 'all';
+  private rosterOrder = 'normal';
 
   updateRoster(all: RosterRow[]): void {
     const list = this.rosterList;
@@ -1408,6 +1435,7 @@ export class HUD {
       all,
       guard: all.filter(r => !r.worker),
       dig: all.filter(r => r.worker),
+      skills: all.filter(r => r.skill),
       hurt: all.filter(r => r.knockedOut || r.hp < r.maxHp)
         .sort((a,b) => Number(!!b.knockedOut) - Number(!!a.knockedOut) || a.hp/a.maxHp - b.hp/b.maxHp),
     };
@@ -1417,8 +1445,12 @@ export class HUD {
       setText(b.querySelector('b'), String(groups[key].length));
     });
     const rows = groups[this.rosterFilter];
+    if (this.rosterOrder === 'level') rows.sort((a,b) => b.level-a.level);
+    if (this.rosterOrder === 'health') rows.sort((a,b) => a.hp/a.maxHp-b.hp/b.maxHp);
+    if (this.rosterOrder === 'mood') rows.sort((a,b) => Number(a.worker)-Number(b.worker) || a.mood-b.mood);
     if (!rows.length) {
-      const message = this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
+      const message = this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
+        this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
         this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
       if (this.rosterKey !== message) {
         this.rosterKey = message;
@@ -1435,7 +1467,7 @@ export class HUD {
           (r) =>
             `<button type="button" class="roster-row" data-id="${r.id}">` +
             `<span class="r-ic">${icon(r.worker ? 'dig' : 'minions')}</span>` +
-            `<span class="r-main"><span class="r-name"></span><span class="r-job"></span></span>` +
+            `<span class="r-main"><span class="r-name"></span><span class="r-job"></span><span class="r-skill"></span></span>` +
             `<span class="r-bars"><span class="r-life"></span><span class="meter hp"><i></i></span><span class="meter mood"><i></i></span></span>` +
             `</button>`
         )
@@ -1449,6 +1481,7 @@ export class HUD {
       el.classList.toggle('hurt', r.hp < r.maxHp * 0.4);
       el.classList.toggle('sel', !!r.selected);
       setText(el.querySelector<HTMLElement>('.r-name'), r.name);
+      setText(el.querySelector<HTMLElement>('.r-skill'), r.skill ? r.skill + (r.skillTime ? ' · ' + r.skillTime + 's' : '') : '');
       const moodLabel = r.worker ? '' : ' · Mood ' + Math.floor(r.mood);
       setText(el.querySelector<HTMLElement>('.r-job'), r.job + moodLabel);
       setText(el.querySelector<HTMLElement>('.r-life'), Math.ceil(r.hp) + ' / ' + Math.ceil(r.maxHp) + ' HP');

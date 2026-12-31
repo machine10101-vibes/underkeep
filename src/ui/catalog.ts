@@ -212,21 +212,21 @@ export interface SpellDef {
 export const SPELLS: SpellDef[] = [
   {
     id: 'speed', name: 'Haste', icon: 'speed', key: 'E',
-    desc: 'Six seconds of faster movement and 50% faster digging, claiming, fortifying, crafting and research.',
+    desc: 'Clear slows. Six seconds of faster movement and 50% faster digging, claiming, fortifying, crafting and research.',
   },
   {
     id: 'lightning', name: 'Lightning', icon: 'lightning', key: 'R',
-    desc: 'Strikes the inspected invader, or the closest one to the Heart.',
+    desc: 'Strikes the inspected invader or the nearest to the Heart. Arcs for half damage to one more raider within 2.5 tiles.',
     tip: 'Research makes it hit harder.',
   },
   {
     id: 'heal', name: 'Heal', icon: 'heal', key: 'T',
-    desc: 'Mends wounds, revives fallen allies and clears slows and stuns.',
+    desc: 'Revives allies and clears slows and stuns. Restores 12 extra HP if downed or below 25% health.',
     tip: 'Sealed until Gravemages research it in a Library.',
   },
   {
     id: 'sight', name: 'Sight', icon: 'sight', key: 'I', targeted: true,
-    desc: 'Peel back fog. A fully explored area costs no mana.',
+    desc: 'Reveal a 9×9 area, or 11×11 at research rank 2. Explored areas cost nothing.',
   },
   {
     id: 'callToArms', name: 'Call to Arms', icon: 'callToArms', key: 'Z', targeted: true,
@@ -242,7 +242,7 @@ export const SPELLS: SpellDef[] = [
   },
   {
     id: 'summon', name: 'Ashreaver', icon: 'summon', key: '⇧Z',
-    desc: 'Call a horned terror that slows heroes with fear.',
+    desc: 'Call a horned terror to a free, connected claimed tile. Its aura slows heroes.',
     tip: 'Needs Library research or a Temple. One at a time.',
   },
 ];

@@ -8,6 +8,7 @@ import type { CameraAction, HoverInfo, InspectorAction, MinimapDot, SpellState }
 import { BUILD_TOOLS, toolDef } from '../ui/catalog';
 import { ModelStudio } from '../ui/ModelStudio';
 import { Grid } from './Grid';
+import { SKILLS } from './skills';
 import {
   BRIDGE_STONE_COST,
   BRIDGE_WOOD_COST,
@@ -248,6 +249,7 @@ export class Game {
   private audio = new KeeperAudio();
   /** Temple prayer contributes to mana (active praying count). */
   private templePrayCount = 0;
+  private templeSummonReady = false;
   private boxSelecting = false;
   private boxStartClient: { x: number; y: number } | null = null;
   private boxMoved = false;
@@ -809,6 +811,9 @@ export class Game {
           bloodedFor: c.bloodedFor,
           speedBuff: c.speedBuff,
           hasteFor: c.hasteFor,
+          skillCooldown: c.skillCooldown || undefined,
+          warCryFor: c.warCryFor || undefined,
+          bulwarkFor: c.bulwarkFor || undefined,
           slapWorkBuff: c.slapWorkBuff,
           slowTimer: c.slowTimer,
           stunTimer: c.stunTimer,
@@ -1021,6 +1026,9 @@ export class Game {
       c.knockedOut = !!sc.knockedOut;
       c.isPrisoner = !!sc.isPrisoner;
       c.convertProgress = sc.convertProgress ?? 0;
+      c.skillCooldown = Math.min(SKILLS[c.kind]?.cooldown ?? 0, savedSeconds(sc.skillCooldown));
+      c.warCryFor = Math.min(8, savedSeconds(sc.warCryFor));
+      c.bulwarkFor = Math.min(6, savedSeconds(sc.bulwarkFor));
       c.ransomPaid = sc.ransomPaid ?? 0;
       c.confessed = !!sc.confessed;
       c.sulkFor = sc.sulkFor ?? 0;
@@ -2442,11 +2450,97 @@ export class Game {
     }
   }
 
+  private skillBlocked(c: Creature): string {
+    const skill = SKILLS[c.kind];
+    if (!skill || !c.alive || c.isHero || c.isPrisoner || this.gameOver) return 'Unavailable';
+    if (c.knockedOut || c.held || c.stunTimer > 0) return 'Unable to act';
+    if (c.skillCooldown > 0) return 'Recovering';
+    if (this.mana < skill.mana) return 'Need more mana';
+    if (c.kind === CreatureKind.Gravemage) {
+      if (c.hp <= 12) return 'Need 13 HP';
+      if (this.maxMana() - this.mana < 18) return 'Need 18 free mana';
+    }
+    return '';
+  }
+
+  private withinSight(a: Creature, b: Creature, range: number): boolean {
+    return b.alive && !b.held && !b.knockedOut && !b.isPrisoner &&
+      Math.hypot(a.x - b.x, a.y - b.y) <= range && this.grid.hasLineOfSight(a.x,a.y,b.x,b.y);
+  }
+
+  private useSkill(c: Creature): void {
+    const skill = SKILLS[c.kind];
+    if (!skill || this.skillBlocked(c) || this.hud.isOverlayOpen()) return;
+    let message: string;
+    switch (c.kind) {
+      case CreatureKind.Scrabbler: {
+        let found: Vec2 | undefined;
+        let best = Infinity;
+        for (let dx = -7; dx <= 7; dx++) for (let dy = -7; dy <= 7; dy++) {
+          const distance = dx*dx + dy*dy;
+          if (distance > 49 || distance >= best) continue;
+          const t = this.grid.get(c.x+dx, c.y+dy);
+          if (!t || t.explored || t.fortified || (t.kind !== TileKind.Gold && t.kind !== TileKind.Gem)) continue;
+          found = t;
+          best = distance;
+        }
+        if (!found) return this.deny('No hidden seam within 7 tiles. Move your Scrabbler closer.');
+        this.grid.revealAround(found.x,found.y,1);
+        this.fogDirty = true;
+        this.focusTile(found.x,found.y);
+        const w = this.grid.tileToWorld(found.x,found.y);
+        this.renderer.spawnFx(new THREE.Vector3(w.x,2,w.z),0xffce59,1.2);
+        message = 'Seam discovered at ' + found.x + ', ' + found.y + '.';
+        break;
+      }
+      case CreatureKind.Gravemage:
+        c.hp -= 12;
+        this.mana += 18;
+        this.floatWorld(c.wx,c.wz,'+18 mana','#a7d8ff');
+        message = 'Soul draw · 12 HP converted to 18 mana.';
+        break;
+      case CreatureKind.Emberling: {
+        const enemies = this.creatures.filter(o => o.isHero && this.withinSight(c,o,2.5));
+        if (!enemies.length) return this.deny('Flare needs a visible enemy within 2.5 tiles.');
+        for (const o of enemies) {
+          this.renderer.spawnFx(new THREE.Vector3(o.wx,0.7,o.wz),0xff7134,0.75);
+          this.applyDamage(o,24);
+        }
+        message = 'Flare · raiders burned ' + enemies.length;
+        break;
+      }
+      case CreatureKind.Rattlekin:
+      case CreatureKind.Ironhide: {
+        const guard = c.kind === CreatureKind.Ironhide;
+        const allies = this.creatures.filter(o => !o.isHero && this.withinSight(c,o,3));
+        for (const o of allies) {
+          if (guard) o.bulwarkFor = 6;
+          else o.warCryFor = 8;
+          this.renderer.spawnFx(new THREE.Vector3(o.wx,0.7,o.wz),guard ? 0x61d8ff : 0xffb845,0.52);
+        }
+        message = skill.name + ' · allies affected ' + allies.length;
+        break;
+      }
+      default: return;
+    }
+    this.mana -= skill.mana;
+    c.skillCooldown = skill.cooldown;
+    c.pulseTint('feast',1.2);
+    this.audio.play('spell');
+    this.hud.sayNow(message);
+    this.refreshInspector();
+    this.syncSpellHud();
+    this.saveNow();
+  }
+
   private inspectorAction(id: string): void {
     try {
       const c = this.held ?? this.selected ?? this.inspectedHero;
       const t = this.inspectedTile;
       switch (id) {
+        case 'skill':
+          if (c && c === this.selected) this.useSkill(c);
+          break;
         case 'banquet':
         case 'tables':
         case 'study':
@@ -2546,25 +2640,40 @@ export class Game {
   /** Price, lock, cooldown and armed glow for every spell button. */
   private syncSpellHud(): void {
     const mana = this.mana;
+    this.hud.setManaBudget(Math.floor(mana), this.researchRank >= 3);
     const put = (id: SpellId, base: number, extra?: Partial<SpellState>) => {
       const cost = this.manaPrice(base);
-      this.hud.setSpellState(id, { cost, affordable: mana >= cost, ...extra });
+      this.hud.setSpellState(id, { cost, affordable: mana >= cost, missing: Math.max(0, Math.ceil(cost - mana)), ...extra });
     };
     const wc = this.workerCost();
     this.hud.setSpellState('createWorker', { cost: wc, affordable: this.gold >= wc });
-    put('speed', SPEED_COST);
-    put('lightning', LIGHTNING_COST);
-    put('heal', 30, this.healUnlocked ? undefined : { locked: 'Sealed. Staff a Library with Gravemages to research it.' });
+    let allies = 0, injured = 0, raiders = 0, reaver = false;
+    for (const c of this.creatures) {
+      if (!c.alive) continue;
+      if (c.kind === CreatureKind.Ashreaver) reaver = true;
+      if (c.isPrisoner || c.held) continue;
+      if (c.isHero) {
+        if (!c.knockedOut) raiders++;
+      } else {
+        if (!c.knockedOut && (c.hasteFor < HASTE_DURATION - 0.5 || c.slowTimer > 0)) allies++;
+        if (this.needsHealing(c)) injured++;
+      }
+    }
+    put('speed', SPEED_COST, { hint: allies ? 'Hasten ' + allies : 'No targets' });
+    put('lightning', LIGHTNING_COST, { hint: raiders ? raiders + (raiders === 1 ? ' raider' : ' raiders') : 'No raiders' });
+    put('heal', 30, this.healUnlocked ? { hint: injured ? 'Mend ' + injured : 'All healthy' } :
+      { locked: 'Staff a Library with Gravemages to unlock Heal.', hint: 'Library I' });
     put('sight', SIGHT_COST, this.sightArmed ? { affordable: true } : undefined);
     put('callToArms', CALL_TO_ARMS_COST, this.callArmed ? { affordable: true } : undefined);
     put('possess', POSSESS_COST, this.possessed || this.possessArmed ? { affordable: true } : undefined);
     put('caveIn', CAVEIN_COST, this.caveInArmed ? { affordable: true } : undefined);
     const cd = this.ashreaverCd;
-    put(
-      'summon',
-      SUMMON_COST,
-      cd > 0 ? { cooldown: cd / SUMMON_COOLDOWN, cooldownText: `The Ashreaver rests — ${Math.ceil(cd)}s.` } : undefined
-    );
+    put('summon', SUMMON_COST, cd > 0
+      ? { cooldown: cd / SUMMON_COOLDOWN, cooldownText: Math.ceil(cd) + 's rest' }
+      : reaver ? { locked: 'Only one Ashreaver can serve at a time.', hint: 'In service' }
+      : this.researchRank < 1 && !this.templeSummonReady
+        ? { locked: 'Research rank 1 or build three Temple tiles.', hint: 'Rank I or temple' }
+        : { hint: 'Summon' });
     this.hud.setSpellArmed('sight', this.sightArmed || this.revealArmed);
     this.hud.setSpellArmed('callToArms', this.callArmed);
     this.hud.setSpellArmed('caveIn', this.caveInArmed);
@@ -2574,6 +2683,7 @@ export class Game {
   /** Mission checklist, build prices and the "who will come" list — a few times a second is plenty. */
   private syncSlowHud(): void {
     const g = this.grid;
+    this.templeSummonReady = g.countRoom(RoomType.Temple) >= 3;
     const lair = g.countRoom(RoomType.Lair);
     const hatch = g.countRoom(RoomType.Hatchery);
     const training = g.countRoom(RoomType.Training);
@@ -2833,7 +2943,7 @@ export class Game {
       info.hint = 'Sight of Evil — click to peel back the dark';
       verdict = 'spell';
       ring = true;
-      this.renderer.setRangeRing(w.x, w.z, 4.4 * TILE_SIZE, 0x88ddff, true);
+      this.renderer.setRangeRing(w.x, w.z, ((this.sightArmed ? this.sightRadius() : 4) + 0.4) * TILE_SIZE, 0x88ddff, true);
     } else if (this.callArmed) {
       info.hint = claimedLand ? 'Call to Arms — click to plant the banner' : 'Call to Arms needs claimed land';
       verdict = claimedLand ? 'spell' : 'bad';
@@ -3321,6 +3431,8 @@ export class Game {
       if (c.slowTimer > 0) facts.push(['Slowed', Math.ceil(c.slowTimer) + 's']);
       if (c.stunTimer > 0) facts.push(['Stunned', Math.ceil(c.stunTimer) + 's']);
       if (c.hasteFor > 0) facts.push(['Haste', Math.ceil(c.hasteFor) + 's']);
+      if (c.warCryFor > 0) facts.push(['War cry', '+25% · ' + Math.ceil(c.warCryFor) + 's']);
+      if (c.bulwarkFor > 0) facts.push(['Bulwark', '−40% · ' + Math.ceil(c.bulwarkFor) + 's']);
       if (c.isWorker && c.goldCarried > 0) facts.push(['Hauling', Math.floor(c.goldCarried) + 'g']);
       if (c.isHero && c.goldCarried > 0) facts.push(['Carrying', `${Math.floor(c.goldCarried)}g`]);
       if (c.isChampion && c.ward > 0) facts.push(['Ward', `${Math.ceil(c.ward)}`]);
@@ -3330,6 +3442,15 @@ export class Game {
       const actions: InspectorAction[] = [{ id: 'focus', label: 'Find', icon: 'focus' }];
       let note = '';
       if (!c.isHero) {
+        const skill = SKILLS[c.kind];
+        if (skill && !c.held && !c.knockedOut) {
+          const blocked = this.skillBlocked(c);
+          const cost = skill.mana ? skill.mana + ' mana' : '12 HP';
+          facts.push(['Skill', c.skillCooldown > 0 ? Math.ceil(c.skillCooldown) + 's remaining' : skill.cooldown + 's cooldown']);
+          note = skill.description;
+          actions.push({id:'skill', label: skill.name + ' · ' + (blocked || cost),
+            icon: skill.icon, disabled: !!blocked, title: skill.description});
+        }
         if (c.held) actions.push({ id: 'drop', label: 'Drop', icon: 'hand' });
         else actions.push({ id: 'pick', label: 'Pick up', icon: 'hand' });
         actions.push({ id: 'slap', label: 'Slap', icon: 'slap' });
@@ -4265,12 +4386,14 @@ export class Game {
     settle(refund);
   }
 
+  private sightRadius(): number { return this.researchRank >= 2 ? 5 : 4; }
+
   private castSightAt(x: number, y: number): void {
     if (this.mana < this.manaPrice(SIGHT_COST)) {
       this.deny('Not enough mana for Sight of Evil.');
       return;
     }
-    if (!this.grid.inBounds(x, y) || !this.grid.revealAround(x, y, 4)) {
+    if (!this.grid.inBounds(x, y) || !this.grid.revealAround(x, y, this.sightRadius())) {
       this.deny(MENTOR_LINES.revealEmpty);
       return;
     }
@@ -4284,6 +4407,7 @@ export class Game {
     this.renderer.spawnFx(new THREE.Vector3(w.x, 1.4, w.z), 0x88ddff, 1.1);
     this.renderer.spawnFx(new THREE.Vector3(w.x, 0.4, w.z), 0x4060c0, 0.7);
     this.hud.sayNow(MENTOR_LINES.sightCast);
+    this.saveNow();
   }
 
   private isMusterFighter(c: Creature): boolean {
@@ -4409,6 +4533,10 @@ export class Game {
     this.focusTile(x, y);
   }
 
+  private needsHealing(c: Creature): boolean {
+    return c.hp < c.maxHp || c.knockedOut || c.stunTimer > 0 || c.slowTimer > 0;
+  }
+
   private castSpell(spell: SpellId): void {
     if (this.gameOver || this.hud.isOverlayOpen()) return;
     if (spell === 'caveIn' && (this.sightArmed || this.callArmed || this.possessArmed)) {
@@ -4466,18 +4594,20 @@ export class Game {
         this.deny(`Speed needs ${this.manaPrice(SPEED_COST)} mana.`);
         return;
       }
-      const recipients = this.creatures.filter(c => c.alive && !c.isHero && !c.knockedOut && !c.isPrisoner);
-      if (!recipients.length || recipients.every(c => c.hasteFor >= HASTE_DURATION - 0.5)) {
+      const recipients = this.creatures.filter(c => c.alive && !c.held && !c.isHero && !c.knockedOut && !c.isPrisoner);
+      if (!recipients.length || recipients.every(c => c.hasteFor >= HASTE_DURATION - 0.5 && c.slowTimer <= 0)) {
         this.deny(recipients.length ? 'Haste is already fresh.' : 'No creatures can use Haste.');
         return;
       }
       this.mana -= this.manaPrice(SPEED_COST);
       for (const c of recipients) {
         c.speedBuff = Math.max(c.speedBuff, HASTE_DURATION);
+        c.slowTimer = 0;
         c.hasteFor = HASTE_DURATION;
       }
       this.audio.play('spell');
       this.hud.say(MENTOR_LINES.speed);
+      this.saveNow();
       return;
     }
     if (spell === 'lightning') {
@@ -4486,7 +4616,7 @@ export class Game {
         return;
       }
       const heroes = this.creatures.filter(
-        (c) => c.alive && c.isHero && !c.knockedOut && !c.isPrisoner
+        (c) => c.alive && c.isHero && !c.held && !c.knockedOut && !c.isPrisoner
       );
       if (!heroes.length) {
         this.deny('No heroes in the halls.');
@@ -4510,8 +4640,16 @@ export class Game {
       this.renderer.spawnLightning(from, new THREE.Vector3(target.wx, 1, target.wz));
       this.renderer.addShake(0.48);
       this.audio.play('lightning');
-      this.applyDamage(target, 45 + this.researchRank * 12);
-      this.hud.say(MENTOR_LINES.lightning);
+      const damage = 45 + this.researchRank * 12;
+      const next = heroes.filter(o => o !== target && this.withinSight(target,o,2.5))
+        .sort((a,b) => Math.hypot(a.x-target.x,a.y-target.y) - Math.hypot(b.x-target.x,b.y-target.y))[0];
+      this.applyDamage(target,damage);
+      if (next) {
+        this.renderer.spawnLightning(new THREE.Vector3(target.wx,1,target.wz),new THREE.Vector3(next.wx,1,next.wz));
+        this.applyDamage(next,Math.floor(damage/2));
+      }
+      this.hud.say(next ? 'Lightning arced to a second raider.' : MENTOR_LINES.lightning);
+      this.saveNow();
       return;
     }
     if (spell === 'heal') {
@@ -4524,8 +4662,7 @@ export class Game {
         this.deny(`Heal needs ${cost} mana.`);
         return;
       }
-      const wounded = this.creatures.filter(c => c.alive && !c.isHero && !c.isPrisoner && !c.held &&
-        (c.hp < c.maxHp || c.knockedOut || c.stunTimer > 0 || c.slowTimer > 0));
+      const wounded = this.creatures.filter(c => c.alive && !c.isHero && !c.isPrisoner && !c.held && this.needsHealing(c));
       if (!wounded.length) {
         this.hud.say('No wounds to mend — for now.');
         return;
@@ -4535,7 +4672,8 @@ export class Game {
       for (const c of wounded) {
         if (c.slowTimer > 0 || c.stunTimer > 0) cleansed++;
         c.slowTimer = c.stunTimer = 0;
-        c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8);
+        const emergency = c.knockedOut || c.hp < c.maxHp * 0.25;
+        c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8 + (emergency ? 12 : 0));
         if (c.knockedOut) {
           this.releaseBed(c);
           c.knockedOut = false;
@@ -5827,6 +5965,9 @@ export class Game {
           return {
             id: c.id,
             name: `${kindNames[c.kind] ?? c.kind} Lv${c.level}`,
+            level: c.level,
+            skill: SKILLS[c.kind]?.name,
+            skillTime: Math.ceil(c.skillCooldown),
             job,
             hp: c.hp,
             maxHp: c.maxHp,
@@ -7628,6 +7769,9 @@ export class Game {
       this.templePrayCount = 0;
       for (const c of this.creatures) {
         if (!c.alive) continue;
+        if (c.skillCooldown > 0) c.skillCooldown = Math.max(0, c.skillCooldown - sim);
+        if (c.warCryFor > 0) c.warCryFor = Math.max(0, c.warCryFor - sim);
+        if (c.bulwarkFor > 0) c.bulwarkFor = Math.max(0, c.bulwarkFor - sim);
         if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - sim);
         if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - sim);
         if (c.job === JobType.Pray && !c.isHero && this.atWorkRoom(c)) this.templePrayCount++;
@@ -10527,7 +10671,8 @@ export class Game {
   /** Damage plus hit flash, floating number, and downed-state resolution. */
   private applyDamage(target: Creature, raw: number): void {
     if (!target.alive || target.hp <= 0) return;
-    let dmg = Math.max(1, Math.round(raw));
+    const reduction = !target.isHero && target.bulwarkFor > 0 ? 0.6 : 1;
+    let dmg = Math.max(1, Math.round(raw * reduction));
     if (target.isChampion && target.ward > 0) {
       const absorbed = Math.min(target.ward, dmg);
       target.ward = Math.max(0, target.ward - absorbed);
@@ -10787,32 +10932,18 @@ export class Game {
       this.deny(`Calling the Ashreaver costs ${this.manaPrice(SUMMON_COST)} mana.`);
       return;
     }
-    const hx = this.grid.heartPos.x;
-    const hy = this.grid.heartPos.y;
-    let sx = hx;
-    let sy = hy;
-    for (let r = 1; r < 6 && sx === hx && sy === hy; r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (this.grid.isWalkable(hx + dx, hy + dy)) {
-            sx = hx + dx;
-            sy = hy + dy;
-            r = 99;
-            break;
-          }
-        }
-      }
+    // Breadth-first search keeps the spawn on safe, connected territory.
+    const heart = this.grid.heartPos;
+    const occupied = new Set(this.creatures.filter(c => c.alive && !c.held).map(c => c.y * this.grid.width + c.x));
+    let floor: Vec2 | undefined;
+    for (const t of this.grid.reachableTiles(heart.x, heart.y, {})) {
+      if (t.kind !== TileKind.Claimed || t.room === RoomType.Portal || t.door !== DoorState.None ||
+          t.trap !== TrapType.None || occupied.has(t.y * this.grid.width + t.x)) continue;
+      floor = t;
+      break;
     }
-    if (!this.grid.isWalkable(sx, sy) && !(sx === hx && sy === hy && this.grid.get(sx, sy)?.kind === TileKind.Heart)) {
-      // Heart tile itself is not a great spawn; allow nearest claimed if walkable search failed
-      const claimed = this.grid.tiles.find((t) => t.kind === TileKind.Claimed);
-      if (!claimed) {
-        this.hud.sayNow('No floor for the Ashreaver to stand on.');
-        return;
-      }
-      sx = claimed.x;
-      sy = claimed.y;
-    }
+    if (!floor) return this.deny('Clear a connected claimed tile for the Ashreaver.');
+    const {x: sx, y: sy} = floor;
     this.mana -= this.manaPrice(SUMMON_COST);
     this.ashreaverCd = SUMMON_COOLDOWN;
     const c = this.spawnCreature(CreatureKind.Ashreaver, sx, sy);
@@ -10913,6 +11044,7 @@ export class Game {
     c.faceToward(target.wx, target.wz);
     const bloodMul = !c.isHero && c.bloodedFor > 0 ? PIT_BLOOD_MULT : 1;
     let dmg = c.damage * (0.95 + Math.random() * 0.25) * levelBonus * prayerMul * taliMul * bloodMul;
+    if (!c.isHero && c.warCryFor > 0) dmg *= 1.25;
     if (c.kind === CreatureKind.Skitterwing) dmg *= 0.72;
     if (c.kind === CreatureKind.Ashreaver) dmg *= 1.05;
     const rival = this.rivalKind(c.kind);

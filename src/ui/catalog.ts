@@ -101,7 +101,7 @@ export const BUILD_TOOLS: ToolDef[] = [
     id: 'workshop', name: 'Workshop', icon: 'workshop', key: 'U', group: 'keep', room: RoomType.Workshop, area: true,
     cost: ROOM_COST[RoomType.Workshop], per: 'tile',
     desc: 'Crafts free door and trap kits.',
-    tip: 'Four tiles tempt a Forgebrute. Nine tiles, or research, unlock spike kits.',
+    tip: 'Inspect to set kit priority. Four tiles tempt a Forgebrute. Nine tiles, or research, unlock spike kits.',
   },
   {
     id: 'casino', name: 'Wagerden', icon: 'casino', group: 'keep', room: RoomType.Casino, area: true,
@@ -165,17 +165,17 @@ export const BUILD_TOOLS: ToolDef[] = [
   {
     id: 'door', name: 'Door', icon: 'door', key: 'O', group: 'defence', cost: DOOR_COST,
     desc: 'Bars a corridor. Your creatures pass; heroes must batter it down.',
-    tip: 'Click a door to latch it open or shut. Right-click to brace it for 45 gold.',
+    tip: 'Click a door to latch it open or shut. Right-click to brace it for up to 45 gold. Inspect to add a ward.',
   },
   {
     id: 'sentry', name: 'Sentry', icon: 'sentry', key: 'F', group: 'defence', cost: SENTRY_COST,
     desc: 'A one-shot bolt trap. The first hero to step on its tile takes a heavy hit, then it is spent.',
-    tip: 'Free with a Workshop kit. Lay it in a corridor they must walk.',
+    tip: 'Research adds 3 damage per rank. Inspect to load shrapnel with a spare Sentry kit.',
   },
   {
     id: 'spike', name: 'Spikes', icon: 'spike', key: '⇧K', group: 'defence', cost: SPIKE_COST,
     desc: 'A floor plate that stabs any hero who steps on it, then re-arms a few seconds later.',
-    tip: 'Free with a Workshop spike kit.',
+    tip: 'Each research rank cuts reset time by 0.2s. Inspect to add a snare.',
   },
   {
     id: 'rally', name: 'Rally flag', icon: 'rally', key: 'Y', group: 'defence', cost: RALLY_COST,
@@ -221,7 +221,7 @@ export const SPELLS: SpellDef[] = [
   },
   {
     id: 'heal', name: 'Heal', icon: 'heal', key: 'T',
-    desc: 'Mends every wounded minion and wakes the knocked-out.',
+    desc: 'Mends wounds, revives fallen allies and clears slows and stuns.',
     tip: 'Sealed until Gravemages research it in a Library.',
   },
   {

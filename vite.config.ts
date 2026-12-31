@@ -9,6 +9,7 @@ export default defineConfig({
     port: 5173,
   },
   build: {
+    rollupOptions: { input: ["index.html", "game.html"] },
     target: 'es2022',
     outDir: 'dist',
   },

@@ -1,0 +1,121 @@
+// Run in the production build after the original tests. Use actual inspector actions.
+() => {
+  const g = window.__underkeep, grid = g.grid, {x,y} = grid.heartPos;
+  const results = [];
+  function check(ok, name) {
+    if (!ok) throw Error(name);
+    results.push(name);
+  }
+  const cell = (i,j=0) => grid.get(x+i,y+j);
+  const spawn = (kind,i,j=0) => g.spawnCreature(kind,x+i,y+j);
+  const click = selector => {
+    const el = document.querySelector(selector);
+    if (!el || el.disabled) throw Error('Unavailable ' + selector);
+    el.click();
+  };
+  const inspect = (i,j=0) => { g.clearSelection(); g.inspectTileAt(x+i,y+j); };
+  const order = id => click('[data-insp=' + id + ']');
+  g.hud.closeModal();
+  g.hud.closePanels();
+  g.hud.hideOverlay();
+  g.gameOver = false;
+  for (const c of g.creatures) c.alive = false;
+  for (let i=-5;i<=5;i++) for (let j=-4;j<=4;j++) {
+    if (i || j) Object.assign(cell(i,j),{kind:4,room:0,door:0,trap:0,rally:false,explored:true});
+  }
+  Object.assign(g,{gold:400,mana:100,doorKits:5,sentryKits:0,spikeKits:0,
+    researchRank:4,workerTurn:0,smithTurn:0,kitPriority:'auto',healUnlocked:true});
+  g.doorHp.clear();
+  g.spikeReady.clear();
+  cell(2).room=8;
+  check(g.finishCraft(true)==='sentry' && g.finishCraft(true)==='spike','rotate past full kits');
+  check(g.finishCraft(false)==='sentry','independent worker cycle');
+  inspect(2);
+  order('priority');
+  order('priority');
+  check(g.kitPriority==='sentry' && g.finishCraft(true)==='sentry','smith priority');
+  order('priority');
+  check(g.finishCraft(true)==='spike' && g.finishCraft(false)==='sentry','smith-only kits');
+  cell(1).door=1;
+  cell(1).trap=2;
+  cell(-2).trap=1;
+  cell(-1).door=2;
+  cell(3).door=2;
+  spawn('scrabbler',3);
+  inspect(0);
+  order('seal');
+  check(cell(-1).door===1 && cell(3).door===2,'seal skips occupied door');
+  inspect(1);
+  order('brace');
+  order('brace');
+  check(g.gold===340 && g.doorIntegrity(x+1,y)===220,'partial brace charged 15g');
+  order('ward');
+  order('snare');
+  g.inspectorAction('ward');
+  g.inspectorAction('snare');
+  check(g.mana===60 && g.wards.size===1 && g.chargedTraps.size===1,'one charge each on shared tile');
+  inspect(-2);
+  const kits=g.sentryKits;
+  order('shrapnel');
+  g.inspectorAction('shrapnel');
+  check(g.sentryKits===kits-1,'shrapnel costs one kit');
+  const save=JSON.parse(localStorage.getItem('underkeep-save-v1'));
+  g.applySave(save);
+  check(g.wards.size===1 && g.chargedTraps.size===2 && g.kitPriority==='spike' &&
+    g.smithTurn===save.smithTurn && g.workerTurn===save.workerTurn,'restore armed traps, wards and rotation');
+  const hero=spawn('hero_knight',2);
+  hero.attackCooldown=0;
+  g.bashAdjacentDoor(hero);
+  check(!g.wards.size && hero.stunTimer===1.5 && g.doorIntegrity(x+1,y)===220,'ward blocks one bash');
+  hero.stunTimer=0;
+  g.bashAdjacentDoor(hero);
+  check(g.doorIntegrity(x+1,y)<220,'subsequent bash lands');
+  const runner=spawn('hero_knight',1);
+  const hp=runner.hp;
+  g.triggerTrapsForHero(runner);
+  g.triggerTrapsForHero(runner);
+  check(runner.hp===hp-30 && runner.slowTimer===4,'snare and spike lockout');
+  runner.slowTimer=0;
+  g.time+=2.61;
+  g.triggerTrapsForHero(runner);
+  check(runner.hp===hp-60 && runner.slowTimer===0,'research reset without repeat snare');
+  const victim=spawn('hero_knight',-2), adjacent=spawn('hero_knight',-3);
+  const ally=spawn('rattlekin',-2,1), diagonal=spawn('hero_knight',-3,1);
+  const old=[victim,adjacent,ally,diagonal].map(c=>c.hp);
+  g.triggerTrapsForHero(victim);
+  check(victim.hp===old[0]-50 && adjacent.hp===old[1]-24,'researched bolt and fragments');
+  check(ally.hp===old[2] && diagonal.hp===old[3] && !cell(-2).trap && !g.chargedTraps.size,'safe splash and spent charges');
+  ally.slowTimer=2;
+  ally.stunTimer=1;
+  g.castSpell('heal');
+  const mana=g.mana;
+  check(!ally.slowTimer && !ally.stunTimer && mana<60,'heal clears debuffs at full health');
+  g.castSpell('heal');
+  check(g.mana===mana,'no cost for repeat heal');
+  inspect(1);
+  g.mana=0;
+  g.inspectorAction('ward');
+  check(!g.wards.size,'unaffordable ward rejected');
+  g.mana=100;
+  g.inspectorAction('ward');
+  g.inspectorAction('snare');
+  order('sell');
+  check(!g.wards.size && g.chargedTraps.size===1,'selling door preserves independent plate');
+  order('sell');
+  check(!g.chargedTraps.size && !g.spikeReady.size,'selling clears trap state');
+  ally.hp=1;
+  g.hud.openRoster();
+  click('[data-filter=hurt]');
+  check(document.querySelectorAll('.roster-row').length===1 &&
+    document.querySelector('.r-life').textContent.includes('1 / '),'wounded roster and health');
+  click('[data-tab=portal]');
+  check(document.querySelector('#roster-filters').hidden && !!document.querySelector('.portal-count'),'portal tab capacity');
+  g.hud.closePanels();
+  g.openStudio();
+  const jump=document.querySelector('#studio-jump');
+  jump.value='Items';
+  jump.dispatchEvent(new Event('change'));
+  check(g.studio.entry.id==='door-closed','jump to item collection');
+  g.studio.close();
+  return results;
+}

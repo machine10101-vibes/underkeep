@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 DIST = Path(__file__).resolve().parents[1] / "dist"
-URL = "http://localhost/underkeep/?q=low"
+URL = "http://localhost/underkeep/game.html?q=low"
 
 
 def serve(route):
@@ -238,6 +238,7 @@ with sync_playwright() as pw:
     results.append("landscape save access")
     cases = Path(__file__).with_name("verify-raid-economy.js").read_text()
     results += page.evaluate(cases)
+    results += page.evaluate(Path(__file__).with_name("verify-watch.js").read_text())
     assert not errors, errors
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

@@ -99,6 +99,11 @@ const DOOR_HP = 100;
 const DOOR_BRACE_COST = 45;
 const DOOR_BRACE_HEAL = 90;
 const DOOR_HP_CAP = 220;
+const WARD_MANA = 25;
+const SNARE_MANA = 15;
+const FRAGMENT_DAMAGE = 24;
+const KIT_ORDER = ['door', 'sentry', 'spike'] as const;
+type Kit = typeof KIT_ORDER[number];
 
 /** Tool hotkeys. Guard is Shift+G and Spikes Shift+K — plain G and K belong to Cave-In and Torture. */
 const TOOL_KEYS: Record<string, ToolMode> = {
@@ -206,7 +211,12 @@ export class Game {
   private spikeKits = 0;
   private goldEver = 600;
   private minimapAcc = 0;
-  private nextKitIsDoor = true;
+  private kitPriority: Kit | 'auto' = 'auto';
+  private workerTurn = 0;
+  private smithTurn = 0;
+  // A door and a trap can occupy the same square and discharge independently.
+  private wards = new Set<string>();
+  private chargedTraps = new Set<string>();
   /** Pass 7.3 — corpses awaiting Graveyard raise. */
   private corpses: Array<{ x: number; y: number; timer: number; fromHero: boolean }> = [];
   /** Pass 7.4 — roster UI refresh accumulator. */
@@ -578,7 +588,10 @@ export class Game {
     this.spikeKits = 0;
     this.goldEver = 600;
     this.minimapAcc = 0;
-    this.nextKitIsDoor = true;
+    this.workerTurn = this.smithTurn = 0;
+    this.kitPriority = 'auto';
+    this.wards.clear();
+    this.chargedTraps.clear();
     this.gameOver = false;
     this.won = false;
     this.mentored = new Set();
@@ -756,11 +769,13 @@ export class Game {
       hatcheryFood: this.hatcheryFood,
       foodRegenAcc: this.foodRegenAcc,
       defenses: this.grid.tiles
-        .filter(t => t.door !== DoorState.None || t.trap === TrapType.Spike)
+        .filter(t => t.door !== DoorState.None || t.trap !== TrapType.None)
         .map(({ x, y }) => {
           const key = this.doorKey(x, y);
           return {
             x, y, hp: this.doorHp.get(key),
+            ward: this.wards.has(key) || undefined,
+            charged: this.chargedTraps.has(key) || undefined,
             closeIn: this.swungDoors.has(key) ? Math.max(0, (this.doorShutAt.get(key) ?? 0) - this.time) : undefined,
             spikeIn: Math.max(0, (this.spikeReady.get(key) ?? 0) - this.time) || undefined,
           };
@@ -826,6 +841,7 @@ export class Game {
       wageAcc: this.wageAcc,
       reserveWages: this.reserveWages,
       spellRally: this.spellRally,
+      kitPriority: this.kitPriority, workerTurn: this.workerTurn, smithTurn: this.smithTurn,
       raidDelay: this.raidDelay || undefined,
       mentored: [...this.mentored],
       gameOver: this.gameOver,
@@ -895,7 +911,7 @@ export class Game {
       ironhide: !!(data.attracted as { ironhide?: boolean } | undefined)?.ironhide,
     };
     this.researchProgress = (data as SaveData & { researchProgress?: number }).researchProgress ?? 0;
-    this.researchRank = (data as SaveData & { researchRank?: number }).researchRank ?? 0;
+    this.researchRank = Math.min(RESEARCH_CAP, finiteSaveCount(data.researchRank));
     this.healUnlocked = !!(data as SaveData & { healUnlocked?: boolean }).healUnlocked;
     this.heroWaveSpawned = !!data.heroWaveSpawned;
     this.heroWaveTimer = data.heroWaveTimer ?? FIRST_WAVE_GRACE;
@@ -927,11 +943,18 @@ export class Game {
     this.doorShutAt.clear();
     this.doorHp.clear();
     this.spikeReady.clear();
+    this.workerTurn = finiteSaveCount(data.workerTurn) % 2;
+    this.smithTurn = finiteSaveCount(data.smithTurn) % 3;
+    this.kitPriority = KIT_ORDER.find(k => k === data.kitPriority) ?? 'auto';
+    this.wards.clear();
+    this.chargedTraps.clear();
     for (const d of Array.isArray(data.defenses) ? data.defenses : []) {
       if (!d || !Number.isInteger(d.x) || !Number.isInteger(d.y)) continue;
       const t = this.grid.get(d.x, d.y);
       if (!t) continue;
       const key = this.doorKey(d.x, d.y);
+      if (t.door !== DoorState.None && d.ward === true) this.wards.add(key);
+      if (t.trap !== TrapType.None && d.charged === true) this.chargedTraps.add(key);
       const integrity = savedSeconds(d.hp);
       if (t.door !== DoorState.None && integrity) this.doorHp.set(key, Math.min(DOOR_HP_CAP, integrity));
       if (t.door === DoorState.Open && Number.isFinite(d.closeIn)) {
@@ -2108,7 +2131,8 @@ export class Game {
         title = 'Dungeon Heart';
         facts.push(['Health', `${Math.ceil(this.heartHp)}/${HEART_MAX_HP}`]);
         if (this.templeWardActive()) facts.push(['Ward', 'Temple prayer']);
-        note = 'If it stops, the Underkeep is lost.';
+        facts.push(['Open doors', String(this.openDoors().length)]);
+        note = 'Seal vacant doors across the keep. Occupied doorways stay open.';
         icon = 'heart';
         break;
       case TileKind.Dirt:
@@ -2148,7 +2172,13 @@ export class Game {
         note = 'Drop a minion here to train for one level. Combat interrupts training.';
         facts.push(['Training', room === RoomType.Training ? 'Levels 1–4' : 'Levels 4–10'], ['Cost', TRAINING_GOLD_PER_SEC + 'g per second']);
       }
-      if (room === RoomType.Workshop) facts.push(['Kits', `door ${this.doorKits} · sentry ${this.sentryKits} · spike ${this.spikeKits}`]);
+      if (room === RoomType.Workshop) {
+        facts.push(['Kits', `door ${this.doorKits} · sentry ${this.sentryKits} · spike ${this.spikeKits}`],
+          ['Priority', this.kitPriority === 'auto' ? 'Rotate' : this.kitPriority],
+          ['Next worker kit', this.nextCraft(false) ?? 'Full'],
+          ['Next smith kit', this.nextCraft(true) ?? 'Full']);
+        note = 'Change priority for all Workshops. Full stock is skipped. Only Forgebrutes can craft spikes.';
+      }
       if (room === RoomType.Library) {
         facts.push([
           'Research',
@@ -2191,20 +2221,35 @@ export class Game {
           : 'Claim every Portal tile and creatures will start to arrive.';
       }
     }
+    const key = this.doorKey(x, y);
+    if (tile.door !== DoorState.None) {
+      if (!room) { title = 'Reinforced door'; icon = 'door'; }
+      facts.push(['Integrity', this.doorIntegrity(x,y) + ' / ' + DOOR_HP_CAP]);
+      if (this.wards.has(key)) facts.push(['Ward', 'Armed · one bash']);
+      if (!room) note = 'A ward blocks the next bash and stuns the attacker for 1.5s.';
+    }
     if (tile.door === DoorState.Closed) {
-      facts.push(['Door', `closed · ${Math.round(this.doorIntegrity(x, y))} integrity`]);
+      facts.push(['Door', 'Closed']);
       sellable = true;
     }
     if (tile.door === DoorState.Open) {
-      facts.push(['Door', (this.swungDoors.has(this.doorKey(x, y)) ? 'closing' : 'latched') + ' · ' + this.doorIntegrity(x, y) + ' integrity']);
+      facts.push(['Door', this.swungDoors.has(key) ? 'Closing' : 'Latched open']);
       sellable = true;
     }
     if (tile.trap === TrapType.Sentry) {
-      facts.push(['Trap', 'Sentry — one shot']);
+      if (!room && !tile.door) { title = 'Sentry'; icon = 'sentry'; }
+      facts.push(['Sentry', this.boltDamage() + ' damage · one shot']);
+      if (this.chargedTraps.has(key)) facts.push(['Shrapnel', 'Armed']);
+      note = 'Spend a Sentry kit to hit other raiders on this tile and the four adjoining tiles for ' + FRAGMENT_DAMAGE + ' damage.';
       sellable = true;
     }
     if (tile.trap === TrapType.Spike) {
-      const remaining = (this.spikeReady.get(this.doorKey(x, y)) ?? 0) - this.time;
+      if (!room && !tile.door) { title = 'Spike plate'; icon = 'spike'; }
+      facts.push(['Strike', (18 + this.researchRank * 3) + ' damage'],
+        ['Reset', this.spikeDelay().toFixed(1) + 's']);
+      if (this.chargedTraps.has(key)) facts.push(['Snare', 'Armed']);
+      note = 'A snare slows the next raider by 45% for 4s. The plate keeps working.';
+      const remaining = (this.spikeReady.get(key) ?? 0) - this.time;
       facts.push(['Spikes', remaining > 0 ? 'Rearming · ' + Math.ceil(remaining) + 's' : 'Ready']);
       sellable = true;
     }
@@ -2236,11 +2281,27 @@ export class Game {
       if (tile.door === DoorState.Closed) {
         actions.push({
           id: 'brace',
-          label: `Brace ${DOOR_BRACE_COST}g`,
+          label: this.braceCost(x,y) ? `Brace ${this.braceCost(x,y)}g` : 'Fully braced',
           icon: 'fortify',
-          disabled: this.gold < DOOR_BRACE_COST || this.doorIntegrity(x, y) >= DOOR_HP_CAP,
+          disabled: this.gold < this.braceCost(x,y) || this.doorIntegrity(x, y) >= DOOR_HP_CAP,
         });
       }
+    }
+    const key = this.doorKey(x,y);
+    if (tile.door === DoorState.Closed && !this.wards.has(key)) {
+      actions.push({ id: 'ward', label: `Ward ${WARD_MANA} mana`, icon: 'guard', disabled: this.mana < WARD_MANA });
+    }
+    if (tile.trap === TrapType.Sentry && !this.chargedTraps.has(key)) {
+      actions.push({ id: 'shrapnel', label: 'Shrapnel · 1 kit', icon: 'sentry', disabled: !this.sentryKits, title: 'Spend one Sentry kit' });
+    }
+    if (tile.trap === TrapType.Spike && !this.chargedTraps.has(key)) {
+      actions.push({ id: 'snare', label: `Snare ${SNARE_MANA} mana`, icon: 'spike', disabled: this.mana < SNARE_MANA });
+    }
+    if (tile.kind === TileKind.Heart) {
+      actions.push({ id: 'seal', label: 'Seal doors', icon: 'door', disabled: !this.openDoors().length });
+    }
+    if (tile.room === RoomType.Workshop && tile.kind === TileKind.Claimed) {
+      actions.push({ id: 'priority', label: 'Change priority', icon: 'workshop' });
     }
     if (tile.kind === TileKind.HeroGate && !this.gameOver) {
       if (this.heroWaveSpawned) actions.push({ id: 'invader', label: 'Find raider', icon: 'hero' });
@@ -2286,6 +2347,13 @@ export class Game {
       const c = this.held ?? this.selected ?? this.inspectedHero;
       const t = this.inspectedTile;
       switch (id) {
+        case 'priority':
+        case 'seal':
+        case 'shrapnel':
+        case 'snare':
+        case 'ward':
+          if (t) this.defenseOrder(id, t);
+          break;
         case 'lower':
           if (t && this.grid.get(t.x,t.y)?.rally) this.lowerBanner();
           break;
@@ -2333,6 +2401,7 @@ export class Game {
             this.hud.say(tile.door === DoorState.Open ? MENTOR_LINES.doorOpen : MENTOR_LINES.doorClosed);
             this.audio.play('click');
             this.saveNow();
+            this.refreshInspector();
           }
           break;
         }
@@ -2450,7 +2519,7 @@ export class Game {
       row('gravemage', CreatureKind.Gravemage, library >= 2 && lair >= 2),
       row('forgebrute', CreatureKind.Forgebrute, workshop >= 4 && lair >= 3),
       row('ironhide', CreatureKind.Ironhide, lair >= 4 && hatch >= 4 && (training >= 2 || pit >= 1)),
-    ]);
+    ], this.attractedCount(), this.portalCap());
 
     // A full vault wastes every load the Scrabblers bring home
     if (this.gold >= this.vaultCap() - 0.5 && this.time - this.vaultAlertAt > 60 && !this.gameOver && this.time > 5) {
@@ -2747,7 +2816,9 @@ export class Game {
       verdict = can ? 'ok' : 'bad';
     } else if (this.tool === 'door') {
       if (tile.door !== DoorState.None) {
-        info.hint = `Click to ${tile.door === DoorState.Closed ? 'open' : 'close'} · right-click to brace (${DOOR_BRACE_COST}g)`;
+        const cost = this.braceCost(tp.x, tp.y);
+        info.hint = tile.door === DoorState.Open ? 'Click to close' :
+          'Click to open · ' + (cost ? `right-click to brace (${cost}g)` : 'fully braced');
         verdict = 'ok';
       } else {
         const can = this.grid.canPlaceDoor(tp.x, tp.y);
@@ -3129,6 +3200,8 @@ export class Game {
         const wage = CREATURE_STATS[c.kind]?.goldWage ?? 0;
         facts.push(['Wage', wage > 0 ? `${wage}g a payday` : 'None']);
       }
+      if (c.slowTimer > 0) facts.push(['Slowed', Math.ceil(c.slowTimer) + 's']);
+      if (c.stunTimer > 0) facts.push(['Stunned', Math.ceil(c.stunTimer) + 's']);
       if (c.hasteFor > 0) facts.push(['Haste', Math.ceil(c.hasteFor) + 's']);
       if (c.isWorker && c.goldCarried > 0) facts.push(['Hauling', Math.floor(c.goldCarried) + 'g']);
       if (c.isHero && c.goldCarried > 0) facts.push(['Carrying', `${Math.floor(c.goldCarried)}g`]);
@@ -3690,31 +3763,29 @@ export class Game {
     return includeSpikes && this.spikesUnlocked() && this.spikeKits < KIT_CAP;
   }
 
-  private craftOrdinal = 0;
-
-  /** Door, then sentry, then a spike plate when the smith is allowed to make one. */
-  private finishCraft(smith: boolean): 'door' | 'sentry' | 'spike' | null {
-    const choices: Array<'door' | 'sentry' | 'spike'> = ['door', 'sentry'];
-    if (smith && this.spikesUnlocked()) choices.push('spike');
-    for (let i = 0; i < choices.length; i++) {
-      const kind = choices[(this.craftOrdinal + i) % choices.length];
-      if (kind === 'door' && this.doorKits < KIT_CAP) {
-        this.doorKits++;
-        this.craftOrdinal++;
-        return 'door';
-      }
-      if (kind === 'sentry' && this.sentryKits < KIT_CAP) {
-        this.sentryKits++;
-        this.craftOrdinal++;
-        return 'sentry';
-      }
-      if (kind === 'spike' && this.spikeKits < KIT_CAP) {
-        this.spikeKits++;
-        this.craftOrdinal++;
-        return 'spike';
-      }
+  /** Each trade rotates independently, starting just after its last completed kit. */
+  private nextCraft(smith: boolean): Kit | null {
+    const n = smith && this.spikesUnlocked() ? 3 : 2;
+    const stock = {door: this.doorKits, sentry: this.sentryKits, spike: this.spikeKits};
+    const priority = this.kitPriority;
+    if (priority !== 'auto' && KIT_ORDER.indexOf(priority) < n && stock[priority] < KIT_CAP) return priority;
+    const turn = smith ? this.smithTurn : this.workerTurn;
+    for (let i = 0; i < n; i++) {
+      const kind = KIT_ORDER[(turn + i) % n];
+      if (stock[kind] < KIT_CAP) return kind;
     }
     return null;
+  }
+
+  private finishCraft(smith: boolean): Kit | null {
+    const kind = this.nextCraft(smith);
+    if (!kind) return null;
+    if (kind === 'door') this.doorKits++;
+    else if (kind === 'sentry') this.sentryKits++;
+    else this.spikeKits++;
+    if (smith) this.smithTurn = (KIT_ORDER.indexOf(kind) + 1) % 3;
+    else this.workerTurn = (KIT_ORDER.indexOf(kind) + 1) % 2;
+    return kind;
   }
 
   /** A planted foot. Heroes in front of the shell lose a step. */
@@ -4044,8 +4115,7 @@ export class Game {
     };
     if (tile.door !== DoorState.None) {
       tile.door = DoorState.None;
-      this.doorHp.delete(`${x},${y}`);
-      this.forgetSwung(x, y);
+      this.dropDoor(x, y);
       settle(Math.floor(DOOR_COST * 0.5));
       return;
     }
@@ -4053,7 +4123,7 @@ export class Game {
       // Spike plates are cheaper than a sentry — refund half of what this trap cost
       const base = tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST;
       tile.trap = TrapType.None;
-      this.spikeReady.delete(`${x},${y}`);
+      this.clearTrap(x,y);
       settle(Math.floor(base * 0.5));
       return;
     }
@@ -4334,18 +4404,17 @@ export class Game {
         this.deny(`Heal needs ${cost} mana.`);
         return;
       }
-      const wounded = this.creatures.some(
-        (c) => c.alive && !c.isHero && !c.isPrisoner && !c.held && (c.hp < c.maxHp || c.knockedOut)
-      );
-      if (!wounded) {
+      const wounded = this.creatures.filter(c => c.alive && !c.isHero && !c.isPrisoner && !c.held &&
+        (c.hp < c.maxHp || c.knockedOut || c.stunTimer > 0 || c.slowTimer > 0));
+      if (!wounded.length) {
         this.hud.say('No wounds to mend — for now.');
         return;
       }
       this.mana -= cost;
-      let healed = 0;
-      for (const c of this.creatures) {
-        if (!c.alive || c.isHero || c.isPrisoner || c.held) continue;
-        if (c.hp >= c.maxHp && !c.knockedOut) continue;
+      let cleansed = 0;
+      for (const c of wounded) {
+        if (c.slowTimer > 0 || c.stunTimer > 0) cleansed++;
+        c.slowTimer = c.stunTimer = 0;
         c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8);
         if (c.knockedOut) {
           this.releaseBed(c);
@@ -4356,10 +4425,11 @@ export class Game {
         }
         c.pulseTint('heal', 1.1);
         this.renderer.spawnCareSparks(c.wx, c.wz, 'heal', false);
-        healed++;
       }
-      if (healed) this.audio.play('spell');
-      this.hud.say(healed ? MENTOR_LINES.heal : 'No wounds to mend — for now.');
+      this.audio.play('spell');
+      this.hud.sayNow(cleansed ? `Heal reached ${wounded.length}. Cleared slows and stuns on ${cleansed}.` : MENTOR_LINES.heal);
+      this.refreshInspector();
+      this.saveNow();
       return;
     }
     if (spell === 'caveIn') {
@@ -9087,6 +9157,82 @@ export class Game {
     if (changed) this.requestStructuralRebuild();
   }
 
+  private openDoors() {
+    return this.grid.tiles.filter(t => t.explored && t.door === DoorState.Open);
+  }
+
+  private braceCost(x: number, y: number): number {
+    const missing = DOOR_HP_CAP - this.doorIntegrity(x, y);
+    return Math.ceil(DOOR_BRACE_COST * Math.min(1, missing / DOOR_BRACE_HEAL));
+  }
+
+  private clearTrap(x: number, y: number): void {
+    const key = this.doorKey(x, y);
+    this.chargedTraps.delete(key);
+    this.spikeReady.delete(key);
+  }
+
+  private boltDamage(): number { return 38 + 3 * this.researchRank; }
+  private spikeDelay(): number { return 3.4 - 0.2 * this.researchRank; }
+
+  /** Check the live tile and resources again in case they changed since pointerdown. */
+  private defenseOrder(id: string, {x, y}: Vec2): void {
+    const tile = this.grid.get(x, y);
+    if (!tile?.explored || this.gameOver) return;
+    const key = this.doorKey(x, y);
+    let result: string;
+    switch (id) {
+      case 'priority': {
+        if (tile.room !== RoomType.Workshop || tile.kind !== TileKind.Claimed) return;
+        const choices: Array<Kit | 'auto'> = ['auto', 'door', 'sentry'];
+        if (this.spikesUnlocked()) choices.push('spike');
+        this.kitPriority = choices[(choices.indexOf(this.kitPriority) + 1) % choices.length];
+        result = this.kitPriority === 'auto' ? 'Workshops rotate kits.' : 'Workshops favor ' + this.kitPriority + ' kits.';
+        break;
+      }
+      case 'seal': {
+        if (tile.kind !== TileKind.Heart) return;
+        const doors = this.openDoors();
+        let sealed = 0;
+        for (const door of doors) {
+          if (this.creatures.some(c => c.alive && !c.held &&
+            Math.round(c.x) === door.x && Math.round(c.y) === door.y)) continue;
+          door.door = DoorState.Closed;
+          this.forgetSwung(door.x, door.y);
+          sealed++;
+        }
+        if (sealed) this.requestStructuralRebuild();
+        result = `Sealed ${sealed} of ${doors.length} doors.` + (sealed < doors.length ? ' Occupied doors left open.' : '');
+        break;
+      }
+      case 'ward':
+        if (tile.door !== DoorState.Closed || this.wards.has(key) || this.mana < WARD_MANA) return;
+        this.mana -= WARD_MANA;
+        this.wards.add(key);
+        result = 'Ward armed. The next bash will stun the attacker.';
+        break;
+      case 'shrapnel':
+        if (tile.trap !== TrapType.Sentry || this.chargedTraps.has(key) || this.sentryKits < 1) return;
+        this.sentryKits--;
+        this.chargedTraps.add(key);
+        result = 'Shrapnel loaded. Nearby raiders will take ' + FRAGMENT_DAMAGE + ' damage.';
+        break;
+      case 'snare':
+        if (tile.trap !== TrapType.Spike || this.chargedTraps.has(key) || this.mana < SNARE_MANA) return;
+        this.mana -= SNARE_MANA;
+        this.chargedTraps.add(key);
+        result = 'Snare armed. The next raider will slow for 4 seconds.';
+        break;
+      default: return;
+    }
+    this.audio.play('click');
+    this.hud.sayNow(result);
+    this.refreshInspector();
+    this.syncMissionHud();
+    this.syncSpellHud();
+    this.saveNow();
+  }
+
   /** Sentry fires once. Spikes re-arm after a short cooldown. */
   private triggerTrapsForHero(c: Creature): void {
     const t = this.grid.get(c.x, c.y);
@@ -9100,16 +9246,30 @@ export class Game {
       );
       this.renderer.addShake(0.28);
       this.audio.play('trap');
+      const loaded = this.chargedTraps.has(this.doorKey(t.x, t.y));
       t.trap = TrapType.None;
+      this.clearTrap(t.x, t.y);
       this.requestStructuralRebuild();
       this.hud.say(MENTOR_LINES.sentryFire);
-      this.applyDamage(c, 38);
+      this.applyDamage(c, this.boltDamage());
+      if (loaded) {
+        for (const other of this.activeRaiders()) {
+          if (other === c || Math.abs(other.x - t.x) + Math.abs(other.y - t.y) > 1) continue;
+          this.renderer.spawnFx(new THREE.Vector3(other.wx, 0.8, other.wz), 0xff9036, 0.35);
+          this.applyDamage(other, FRAGMENT_DAMAGE);
+        }
+      }
       return;
     }
     if (t.trap === TrapType.Spike) {
       const key = `${t.x},${t.y}`;
       if ((this.spikeReady.get(key) ?? 0) > this.time) return;
-      this.spikeReady.set(key, this.time + 3.4);
+      this.spikeReady.set(key, this.time + this.spikeDelay());
+      if (this.chargedTraps.delete(key)) {
+        c.slowTimer = Math.max(c.slowTimer, 4);
+        this.floatWorld(c.wx, c.wz, 'SNARED', '#afeaff');
+        this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.35, c.wz), 0x62e1ff, 0.65);
+      }
       this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.45, c.wz), 0xffd0d0, 0.4);
       this.renderer.addShake(0.18);
       this.audio.play('trap');
@@ -9409,6 +9569,7 @@ export class Game {
             t.door = DoorState.None;
             this.dropDoor(t.x, t.y);
             t.trap = TrapType.None;
+            this.clearTrap(t.x,t.y);
             t.rally = false;
             t.room = RoomType.None;
             this.noteFogChange(this.grid.revealAround(t.x, t.y, 1));
@@ -9960,6 +10121,7 @@ export class Game {
   }
 
   private dropDoor(x: number, y: number): void {
+    this.wards.delete(this.doorKey(x, y));
     this.doorHp.delete(this.doorKey(x, y));
     this.forgetSwung(x, y);
   }
@@ -10066,6 +10228,15 @@ export class Game {
       return true;
     }
     const key = this.doorKey(door.x, door.y);
+    if (this.wards.delete(key)) {
+      h.setPath(null);
+      h.stunTimer = Math.max(h.stunTimer, 1.5);
+      const w = this.grid.tileToWorld(door.x,door.y);
+      this.floatWorld(w.x, w.z, 'BLOCK', '#80ebff');
+      this.renderer.spawnFx(new THREE.Vector3(w.x,1,w.z), 0x80ebff, 0.6);
+      this.audio.play('spell');
+      return true;
+    }
     const hp = this.doorHp.get(key) ?? DOOR_HP;
     const chip = Math.max(6, Math.round(h.damage * (h.kind === CreatureKind.HeroArcher ? 0.4 : 0.7)));
     const next = hp - chip;
@@ -10106,18 +10277,20 @@ export class Game {
       this.hud.sayNow(MENTOR_LINES.braceMax);
       return;
     }
-    if (this.gold < DOOR_BRACE_COST) {
-      this.deny(`Bracing a door costs ${DOOR_BRACE_COST} gold.`);
+    const price = this.braceCost(x,y);
+    if (this.gold < price) {
+      this.deny(`Bracing this door costs ${price} gold.`);
       return;
     }
-    this.gold -= DOOR_BRACE_COST;
+    this.gold -= price;
     const next = Math.min(DOOR_HP_CAP, hp + DOOR_BRACE_HEAL);
     this.doorHp.set(key, next);
     const w = this.grid.tileToWorld(x, y);
     this.floatWorld(w.x, w.z, `BRACE ${next}`, '#9fd4ff');
     this.audio.play('spell');
     this.mentioneOnce('doorBrace', MENTOR_LINES.doorBrace);
-    this.hud.sayNow(`Door braced — integrity ${next}.`);
+    this.hud.sayNow(`Door braced for ${price}g. Integrity ${next}.`);
+    this.refreshInspector();
     this.saveNow();
   }
 
@@ -10422,6 +10595,7 @@ export class Game {
     tile.door = DoorState.None;
     this.dropDoor(tx, ty);
     tile.trap = TrapType.None;
+    this.clearTrap(tile.x,tile.y);
     tile.explored = true;
     for (const n of this.grid.neighbors4(tx, ty)) n.explored = true;
     this.noteFogChange(this.grid.revealFromTerritory());

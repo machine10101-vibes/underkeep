@@ -8869,7 +8869,11 @@ export class Game {
           if (busy && closest > 2.5) continue;
           w.job = JobType.Fight;
           w.jobTarget = { x: threat.x, y: threat.y };
-          if (closest > 1.2) {
+          // Hold a live sentry instead of rushing past it. A raider who
+          // breaks through, or the bolt firing, releases the worker.
+          const hold = this.grid.get(w.x,w.y)?.trap === TrapType.Sentry &&
+            Math.hypot(w.x-hx,w.y-hy) < Math.hypot(threat.x-hx,threat.y-hy);
+          if (!hold && closest > 1.2) {
             this.aimPath(w, threat.x, threat.y);
           } else {
             w.setPath(null);

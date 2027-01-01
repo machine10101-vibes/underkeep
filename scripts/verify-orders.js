@@ -84,6 +84,18 @@ mode => {
     check(label+' retreat from outer threat',w.job,'flee');
   }
 
+  reset();
+  const sentryGuard=spawn('scrabbler',3), attacker=spawn('hero_knight',6);
+  tile(3).trap=1;
+  g.assignJobs(.05);
+  check('guard the armed sentry',sentryGuard.job,'fight');
+  check('hold the line before contact',sentryGuard.path.length,0);
+  attacker.x=21;
+  g.assignJobs(.05);
+  check('chase a breakthrough',sentryGuard.path.at(-1)?.x,21);
+  attacker.x=26;tile(3).trap=0;
+  g.assignJobs(.05);
+  check('pursue after sentry is spent',sentryGuard.path.at(-1)?.x,26);
   for(const kind of ['scrabbler','forgebrute']){
     reset();tile(1).room=8;
     const smith=order(spawn(kind,1),'craft',1,2.5);

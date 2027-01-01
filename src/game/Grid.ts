@@ -710,8 +710,9 @@ export class Grid {
    */
   canPlaceDoor(x: number, y: number): boolean {
     const t = this.get(x, y);
-    if (!t || t.kind !== TileKind.Claimed || t.room !== RoomType.None) return false;
-    if (t.door !== DoorState.None) return true; // allow re-click toggle
+    if (!t || t.kind !== TileKind.Claimed) return false;
+    if (t.door !== DoorState.None) return true; // Includes legacy room/door overlaps.
+    if (t.room !== RoomType.None) return false;
     if (t.trap !== TrapType.None || t.rally) return false;
     const solid = (dx: number, dy: number): boolean => {
       const n = this.get(x + dx, y + dy);

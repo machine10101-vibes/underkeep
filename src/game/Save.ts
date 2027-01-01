@@ -67,6 +67,7 @@ export interface SavedCreature {
   confessed?: boolean;
   /** Seconds left on a short-payday sulk. */
   sulkFor?: number;
+  missedPay?: boolean;
   /** Pass 8 — champion hero (Sir Brightbane) and scaled damage. */
   isChampion?: boolean;
   damage?: number;
@@ -188,6 +189,16 @@ export function validateSaveReason(
   if (!finiteNum(d.gold) || d.gold < 0) return 'bad-gold';
   if (!finiteNum(d.mana) || d.mana < 0) return 'bad-mana';
   if (!Array.isArray(d.creatures)) return 'bad-creatures';
+  // Older versions omit some fields. A supplied field must still be safe to use
+  // before this snapshot can replace the last good backup.
+  if (d.mentored !== undefined && (!Array.isArray(d.mentored) || d.mentored.some(v => typeof v !== 'string')))
+    return 'bad-mentor-history';
+  if (d.corpses !== undefined && (!Array.isArray(d.corpses) || d.corpses.some(c =>
+    !c || !finiteNum(c.x) || !finiteNum(c.y) || !finiteNum(c.timer)))) return 'bad-remains';
+  for (const key of ['heartHp','time','heroWaveTimer','portalCooldown','wageAcc','raidDelay','workerCostScale',
+    'wavesCleared','doorKits','sentryKits','spikeKits','ashreaverCd','goldEver'] as const) {
+    if (d[key] !== undefined && !finiteNum(d[key])) return 'bad-' + key;
+  }
 
   let hearts = 0;
   let diggable = 0;
@@ -211,6 +222,9 @@ export function validateSaveReason(
     if (!VALID_KINDS.has(c.kind as string)) return 'bad-creature-kind';
     if (!finiteNum(c.x) || !finiteNum(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
     if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.maxHp <= 0) return 'bad-creature-hp';
+    if (c.bedKey != null && typeof c.bedKey !== 'string') return 'bad-bed';
+    for (const stat of ['level','goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid'] as const)
+      if (c[stat] !== undefined && !finiteNum(c[stat])) return 'bad-creature-' + stat;
   }
 
   if (d.cam) {
@@ -242,7 +256,9 @@ export function hasSave(): boolean {
   }
 }
 
-export function loadSave(expectW?: number, expectH?: number): SaveData | null {
+export function loadSave(
+  expectW?: number, expectH?: number, restore?: (snapshot: SaveData) => boolean
+): SaveData | null {
   lastGood = null;
   for (const key of [SAVE_KEY, BACKUP_KEY]) {
     try {
@@ -250,6 +266,7 @@ export function loadSave(expectW?: number, expectH?: number): SaveData | null {
       if (!raw) continue;
       const data = JSON.parse(raw) as SaveData;
       if (!validateSave(data, expectW ?? data?.width, expectH ?? data?.height)) continue;
+      if (restore && !restore(data)) continue;
       lastGood = raw;
       return data;
     } catch (e) {

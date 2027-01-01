@@ -3,6 +3,8 @@ import type { CreatureRig, RigAction } from '../rendering/creatureRigs';
 import { Grid } from '../game/Grid';
 import {
   CREATURE_STATS,
+  isFlyer,
+  isHeatResistant,
   CreatureKind,
   JobType,
   TILE_SIZE,
@@ -60,6 +62,7 @@ export class Creature {
   leaveWarned = false;
   /** Seconds left on a short-payday sulk. 0 means they are working. */
   sulkFor = 0;
+  missedPay = false;
   /** Seconds left on the Combat Pit bloodied bonus. */
   bloodedFor = 0;
   /** Seconds a Thornwitch has worked this captive. */
@@ -596,6 +599,14 @@ export class Creature {
     let guard = 0;
     while (this.pathIndex < this.path.length && guard++ < 6) {
       const target = this.path[this.pathIndex]!;
+      // Revalidate every waypoint, even when a fast step traverses multiple tiles.
+      if ((target.x !== this.x || target.y !== this.y) &&
+          ((this.isHero && grid.blocksHero(target.x,target.y)) ||
+           !grid.isWalkable(target.x,target.y,{allowHazard:this.isHero || isFlyer(this.kind) || isHeatResistant(this.kind)}))) {
+        this.setPath(null);
+        this.moving = false;
+        return false;
+      }
       const w = grid.tileToWorld(target.x, target.y);
       const dx = w.x - this.wx;
       const dz = w.z - this.wz;

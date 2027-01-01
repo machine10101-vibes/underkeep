@@ -440,8 +440,7 @@ export class Game {
     try {
       restored = this.bootFromSaveOrFresh();
     } catch (err) {
-      console.error('[underkeep] boot failed — clearing save and starting Intro', err);
-      clearSave();
+      console.error('[underkeep] boot failed — starting Intro', err);
       this.resetRuntimeState();
       this.startFresh(true);
       restored = false;
@@ -676,34 +675,18 @@ export class Game {
   }
 
   private bootFromSaveOrFresh(): boolean {
-    const saved = loadSave(this.grid.width, this.grid.height);
+    const saved = loadSave(this.grid.width, this.grid.height, snapshot => {
+      try {
+        this.applySave(snapshot);
+        if (this.isPlayableOrEnded()) return true;
+      } catch (err) {
+        console.warn('[underkeep] checkpoint failed to restore', err);
+      }
+      // Discard only the partially reconstructed world, leaving both slots intact.
+      this.resetRuntimeState();
+      return false;
+    });
     if (!saved) {
-      this.startFresh(true);
-      return false;
-    }
-
-    const reason = validateSaveReason(saved, this.grid.width, this.grid.height);
-    if (reason) {
-      console.warn('[underkeep] invalid save on boot:', reason);
-      clearSave();
-      this.startFresh(true);
-      return false;
-    }
-
-    try {
-      this.applySave(saved);
-    } catch (err) {
-      console.error('[underkeep] applySave threw', err);
-      clearSave();
-      this.resetRuntimeState();
-      this.startFresh(true);
-      return false;
-    }
-
-    if (!this.isPlayableOrEnded()) {
-      console.warn('[underkeep] restored state not playable — falling back to Intro');
-      clearSave();
-      this.resetRuntimeState();
       this.startFresh(true);
       return false;
     }
@@ -860,6 +843,7 @@ export class Game {
           ransomPaid: c.ransomPaid || undefined,
           confessed: c.confessed || undefined,
           sulkFor: c.sulkFor > 0 ? c.sulkFor : undefined,
+          missedPay: c.missedPay || undefined,
           isChampion: c.isChampion || undefined,
           damage: c.damage,
           ward: c.isChampion ? c.ward : undefined,
@@ -1017,7 +1001,7 @@ export class Game {
       this.wavesCleared = 1;
       if (this.wavesCleared < WIN_WAVES) {
         this.heroWaveSpawned = false;
-        this.heroWaveTimer = 55;
+        this.heroWaveTimer = this.nextRaidDelay();
         this.heroWarn30 = false;
         this.heroWarn10 = false;
       }
@@ -1058,7 +1042,8 @@ export class Game {
       c.bulwarkFor = Math.min(6, savedSeconds(sc.bulwarkFor));
       c.ransomPaid = sc.ransomPaid ?? 0;
       c.confessed = !!sc.confessed;
-      c.sulkFor = sc.sulkFor ?? 0;
+      c.sulkFor = savedSeconds(sc.sulkFor);
+      c.missedPay = sc.missedPay === true || c.sulkFor > 0;
       const jobs = Object.values(JobType) as string[];
       if (sc.job && jobs.includes(sc.job)) c.job = sc.job as JobType;
       const jt = sc.jobTarget;
@@ -2694,9 +2679,8 @@ export class Game {
           .sort((a,b) => distance(a)-distance(b))[0];
         if (!target) return {cost,hint:'No raider nearby'};
         const drain = Math.min(target.hp,Math.max(0,26-(target.isChampion ? target.ward : 0)));
-        const gain = Math.min(c.maxHp-c.hp,drain);
         return {cost,hint:'Drain ' + Math.ceil(drain) + ' HP',run:() => {
-          this.applyDamage(target,26);
+          const gain = Math.min(c.maxHp-c.hp,this.applyDamage(target,26));
           c.hp += gain;
           this.renderer.spawnFx(new THREE.Vector3(target.wx,.85,target.wz),0xe32a68,.8);
           if (gain) this.renderer.spawnCareSparks(c.wx,c.wz,'heal',true);
@@ -2973,9 +2957,10 @@ export class Game {
     });
 
     const count = (k: CreatureKind) => this.creatures.reduce((n, c) => n + (c.alive && c.kind === k ? 1 : 0), 0);
+    const hasBed = this.attractedCount() < Math.max(1,lair);
     const row = (key: keyof Game['attracted'], kind: CreatureKind, ready: boolean) => {
       const here = count(kind);
-      return { key, here, arrived: here > 0, ready: portal && ready };
+      return { key, here, arrived: here > 0, ready: portal && ready, needsBed: portal && ready && !hasBed };
     };
     this.hud.setAttraction([
       row('skitterwing', CreatureKind.Skitterwing, true),
@@ -3950,7 +3935,7 @@ export class Game {
 
   private pickUp(c: Creature): void {
     try {
-      if (!c || !c.alive) return;
+      if (!c || !c.alive || this.held || c === this.possessed) return;
       // Only heroes allowed in Hand are knocked-out / prisoner captives
       if (c.isHero && !c.knockedOut && !c.isPrisoner) return;
       // Release bed if carried off
@@ -4279,7 +4264,7 @@ export class Game {
     const nx = target.wx + (dx / len) * 0.55;
     const nz = target.wz + (dz / len) * 0.55;
     const tp = this.grid.worldToTile(nx, nz);
-    if (this.grid.inBounds(tp.x, tp.y) && this.grid.isWalkable(tp.x, tp.y, { allowHazard: true })) {
+    if (this.grid.isWalkable(tp.x, tp.y, { allowHazard: true }) && !this.grid.blocksHero(tp.x,tp.y)) {
       target.wx = nx;
       target.wz = nz;
       target.x = tp.x;
@@ -4481,6 +4466,7 @@ export class Game {
 
   private checkMissionWin(): void {
     if (this.won || this.gameOver) return;
+    if (this.heartHp <= 0) return this.checkHeart();
     if (this.gold >= GOLD_WIN_THRESHOLD) {
       this.won = true;
       this.gameOver = true;
@@ -8277,15 +8263,21 @@ export class Game {
       this.gold -= due;
       this.hud.say(MENTOR_LINES.payday.replace('%g', String(due)));
       // Small mood bump for paid wages
-      for (const c of payees) this.safeMood(c, (Number.isFinite(c.mood) ? c.mood : 72) + 4);
+      for (const c of payees) {
+        c.missedPay = false;
+        c.sulkFor = 0;
+        this.safeMood(c, c.mood + 4);
+      }
     } else {
       const short = Math.ceil(due - this.gold);
       this.gold = 0;
-      const repeat = payees.some((c) => c.sulkFor > 0);
+      // A sulk ends after 40s, eight seconds before the next payday.
+      const repeat = payees.filter(c => c.missedPay);
       for (const c of payees) {
         this.safeMood(c, (Number.isFinite(c.mood) ? c.mood : 72) - 32);
         c.leaveWarned = true;
         c.sulkFor = PAYDAY_SULK_SEC;
+        c.missedPay = true;
       }
       const line = MENTOR_LINES.paydayFail.replace('%g', String(short)).replace('%d', String(due));
       this.hud.sayNow(line);
@@ -8295,8 +8287,8 @@ export class Game {
       const heart = this.grid.tileToWorld(this.grid.heartPos.x, this.grid.heartPos.y);
       this.floatWorld(heart.x, heart.z, `SHORT ${short}g`, '#ff8866');
       this.paydayToastCooldown = 8;
-      if (repeat) {
-        const quitter = payees
+      if (repeat.length) {
+        const quitter = repeat
           .filter((c) => c.alive && c.kind !== CreatureKind.Ashreaver)
           .sort((a, b) => a.mood - b.mood)[0];
         if (quitter) {
@@ -8313,6 +8305,7 @@ export class Game {
 
   /** A minion leaves the keep. Mesh cleanup matches the low-mood desertion. */
   private walkOut(c: Creature, line: string): void {
+    if (this.possessed === c) this.exitPossession(true);
     this.releaseBed(c);
     c.alive = false;
     c.sulkFor = 0;
@@ -8358,7 +8351,18 @@ export class Game {
       ? this.grid.findPath(c.x, c.y, gx, gy, { forHero: true, allowHazard: true })
       : this.pathFor(c, gx, gy);
     if (!path) {
-      if (forHero) c.setPath(null);
+      if (forHero) {
+        // Prefer an open detour. If every route crosses a door, walk only
+        // to the near side of the first obstruction and bash that door.
+        const route = this.grid.findPath(c.x, c.y, gx, gy, { allowHazard: true });
+        const stop = route?.findIndex((p,i) => i > 0 && this.grid.blocksHero(p.x,p.y)) ?? -1;
+        if (route && stop > 0) {
+          if (stop === 1) return this.bashAdjacentDoor(c,route[stop]);
+          c.setPath(route.slice(0,stop));
+          return true;
+        }
+        c.setPath(null);
+      }
       return false;
     }
     c.setPath(path);
@@ -8665,6 +8669,15 @@ export class Game {
       !this.grid.hasLineOfSight(c.x, c.y, target.x, target.y);
   }
 
+  /** Minions can use doors, raiders can break them. Solid walls still divide fights. */
+  private canEngage(c: Creature, target: Creature): boolean {
+    if (!this.needsApproach(c,target)) return true;
+    const goal = c.path.at(-1);
+    if (c.pathIndex < c.path.length && goal?.x === target.x && goal.y === target.y) return true;
+    const { allowHazard } = this.pathOptsFor(c);
+    return !!this.grid.findPath(c.x,c.y,target.x,target.y,{allowHazard});
+  }
+
   /** Closest hero in aggro range, with a penalty when other minions already have that tile. */
   private pickFightTarget(attacker: Creature, leash = 22): Creature | null {
     let best: Creature | null = null;
@@ -8680,7 +8693,7 @@ export class Game {
         if (m.jobTarget.x === h.x && m.jobTarget.y === h.y) crowd++;
       }
       const score = dist + crowd * 4;
-      if (score < bestScore) {
+      if (score < bestScore && this.canEngage(attacker,h)) {
         bestScore = score;
         best = h;
       }
@@ -8710,7 +8723,8 @@ export class Game {
     for (const w of workers) {
       if (w.job === JobType.DragPrisoner || w.job === JobType.DragWounded) continue;
       const threat = this.creatures.find(
-        (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - w.x, h.y - w.y) < 5
+        (h) => h.alive && h.isHero && !h.held && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - w.x, h.y - w.y) < 5 &&
+          this.canEngage(w,h)
       );
       if (threat) {
         const nearHeart = Math.hypot(w.x - hx, w.y - hy) < 8 && Math.hypot(threat.x - hx, threat.y - hy) < 7;
@@ -9409,7 +9423,7 @@ export class Game {
       for (const c of this.creatures) {
         if (!c.alive || c.isHero || c.isWorker || c.held || c.knockedOut) continue;
         const d = Math.hypot(c.x - h.x, c.y - h.y);
-        if (d < best) {
+        if (d < best && this.canEngage(h,c)) {
           best = d;
           minion = c;
         }
@@ -9421,7 +9435,7 @@ export class Game {
         for (const c of this.creatures) {
           if (!c.alive || c.kind !== CreatureKind.Ironhide || c.held || c.knockedOut) continue;
           const d = Math.hypot(c.x - h.x, c.y - h.y);
-          if (d < wallD) {
+          if (d < wallD && this.canEngage(h,c)) {
             wallD = d;
             wall = c;
           }
@@ -9612,7 +9626,7 @@ export class Game {
     try {
       const hasLair = this.grid.countRoom(RoomType.Lair) > 0;
       const lairBeds = Math.max(1, this.grid.countRoom(RoomType.Lair));
-      const minionCount = this.creatures.filter((c) => c.alive && !c.isHero).length;
+      const minionCount = this.attractedCount();
       const overcrowded = hasLair && minionCount > lairBeds + 1;
       for (const c of this.creatures) {
         try {
@@ -9663,20 +9677,8 @@ export class Game {
           }
           // Soft leave: very low mood idle creatures may despawn slowly (non-workers less sticky)
           // Pass 6.4b: never throw on mesh / selection — Leaving? must not black-screen the canvas
-          if (c.mood < 6 && !c.isWorker && c.kind !== CreatureKind.Ashreaver && c.job === JobType.Idle && Math.random() < dt * 0.015) {
-            c.alive = false;
-            try {
-              if (c.mesh) c.mesh.visible = false;
-            } catch { /* ignore */ }
-            if (this.held === c) this.held = null;
-            c.held = false;
-            c.selected = false;
-            this.selectedGroup = this.selectedGroup.filter((x) => x !== c && x.alive);
-            if (this.selected === c) this.selected = null;
-            this.pruneSelection();
-            this.hud.say('A minion has left the Underkeep.');
-            if (!this.selected) this.hud.hideInspector();
-            else this.refreshInspector();
+          if (c.mood < 6 && !c.knockedOut && !c.isWorker && c.kind !== CreatureKind.Ashreaver && c.job === JobType.Idle && Math.random() < dt * 0.015) {
+            this.walkOut(c,'A minion has left the Underkeep.');
           }
         } catch (err) {
           console.warn('[underkeep] mood tick failed', c?.id, err);
@@ -10155,7 +10157,8 @@ export class Game {
     }
     if (c.job === JobType.Fight) {
       const foe = this.creatures.find(
-        (h) => h.alive && h.isHero && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 7
+        (h) => h.alive && h.isHero && !h.held && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - c.x, h.y - c.y) < 7 &&
+          this.canEngage(c,h)
       );
       if (!foe) {
         c.job = JobType.Idle;
@@ -10644,8 +10647,9 @@ export class Game {
       }
       // Consume hatchery food while eating
       if (this.hatcheryFood > 0) {
-        this.hatcheryFood = Math.max(0, this.hatcheryFood - 1.8 * dt);
-        c.hunger = Math.max(0, c.hunger - 70 * dt);
+        const fed = Math.min(dt, this.hatcheryFood / 1.8);
+        this.hatcheryFood = Math.max(0, this.hatcheryFood - 1.8 * fed);
+        c.hunger = Math.max(0, c.hunger - 70 * fed - 12 * (dt-fed));
         // Loud food-spark VFX while pecking (screenshot-readable)
         if (Math.random() < dt * 5) {
           this.renderer.spawnCareSparks(c.wx, c.wz, 'feast', false);
@@ -10905,27 +10909,7 @@ export class Game {
       this.doCombat(c, dt);
       return;
     }
-    // Keep marching if assignJobs missed a frame
-    if (c.path.length === 0 || c.pathIndex >= c.path.length) {
-      const hx0 = this.grid.heartPos.x;
-      const hy0 = this.grid.heartPos.y;
-      const foe = this.creatures.find(
-        (o) =>
-          o.alive &&
-          !o.isHero &&
-          !o.isWorker &&
-          !o.held &&
-          !o.knockedOut &&
-          !o.isPrisoner &&
-          Math.hypot(o.x - c.x, o.y - c.y) < 8
-      );
-      const gx = foe ? foe.x : hx0;
-      const gy = foe ? foe.y : hy0;
-      if (foe ? this.needsApproach(c, foe) : Math.hypot(c.x - gx, c.y - gy) > 1.2) {
-        const path = this.grid.findPath(c.x, c.y, gx, gy, { forHero: true, allowHazard: true });
-        if (path) c.setPath(path);
-      }
-    }
+    // assignJobs owns pursuit. A stopped path can mean a bash or a clear firing lane.
     // damage heart if adjacent
     const hx = this.grid.heartPos.x;
     const hy = this.grid.heartPos.y;
@@ -11024,7 +11008,7 @@ export class Game {
     for (const t of this.grid.tiles) {
       if (t.room !== RoomType.Treasury) continue;
       const d = Math.hypot(t.x - x, t.y - y);
-      if (d < bestD) {
+      if (d < bestD && this.grid.findPath(x,y,t.x,t.y,{allowHazard:true})) {
         bestD = d;
         best = { x: t.x, y: t.y };
       }
@@ -11275,8 +11259,9 @@ export class Game {
   }
 
   /** Damage plus hit flash, floating number, and downed-state resolution. */
-  private applyDamage(target: Creature, raw: number): void {
-    if (!target.alive || target.hp <= 0) return;
+  /** Return HP actually removed, excluding wards, overkill and any later knockout recovery. */
+  private applyDamage(target: Creature, raw: number): number {
+    if (!target.alive || target.hp <= 0 || target.held || target.knockedOut || target.isPrisoner) return 0;
     const reduction = !target.isHero && target.bulwarkFor > 0 ? 0.6 : 1;
     let dmg = Math.max(1, Math.round(raw * reduction));
     if (target.isChampion && target.ward > 0) {
@@ -11294,10 +11279,10 @@ export class Game {
       if (dmg <= 0) {
         this.floatWorld(target.wx, target.wz, 'WARD', '#b8dcff');
         this.audio.play('spell');
-        return;
+        return 0;
       }
     }
-    const before = target.hp > 0 && target.alive;
+    const lost = Math.min(target.hp, dmg);
     target.takeDamage(dmg);
     let justEnraged = false;
     if (
@@ -11329,7 +11314,8 @@ export class Game {
     } catch {
       /* ignore */
     }
-    if (before && !target.alive) this.resolveDown(target);
+    if (!target.alive) this.resolveDown(target);
+    return lost;
   }
 
   private resolveDown(target: Creature): void {
@@ -11501,7 +11487,7 @@ export class Game {
     let crushed = 0;
     let friendly = 0;
     for (const c of [...this.creatures]) {
-      if (!c.alive || c.held) continue;
+      if (!c.alive || c.held || c.knockedOut || c.isPrisoner) continue;
       if (Math.hypot(c.x - tx, c.y - ty) > 1.45) continue;
       const scaled = c.isWorker ? dmg * 0.65 : c.isChampion ? dmg * 0.85 : dmg;
       if (!c.isHero) friendly++;
@@ -11655,7 +11641,7 @@ export class Game {
     if (c.kind === CreatureKind.Ashreaver) dmg *= 1.05;
     const rival = this.rivalKind(c.kind);
     if (rival && target.kind === rival) dmg *= 1.22;
-    this.applyDamage(target, dmg);
+    const dealt = this.applyDamage(target, dmg);
     this.renderer.strike(c.kind, c.wx, c.wz, target.wx, target.wz);
     if (c.kind === CreatureKind.Ironhide && target.alive && !target.knockedOut) {
       this.ironhideStomp(c, target);
@@ -11666,12 +11652,12 @@ export class Game {
         if (Math.hypot(o.x - target.x, o.y - target.y) < 1.85) this.applyDamage(o, dmg * 0.38);
       }
     }
-    if (c.kind === CreatureKind.Thornwitch && c.alive && c.hp < c.maxHp) {
-      c.hp = Math.min(c.maxHp, c.hp + dmg * 0.32);
+    if (dealt > 0 && c.kind === CreatureKind.Thornwitch && c.alive && c.hp < c.maxHp) {
+      c.hp = Math.min(c.maxHp, c.hp + dealt * 0.32);
       c.pulseTint('heal', 0.28);
     }
-    if (c.kind === CreatureKind.Nightleech && c.alive) {
-      c.hp = Math.min(c.maxHp, c.hp + dmg * 0.45);
+    if (dealt > 0 && c.kind === CreatureKind.Nightleech && c.alive) {
+      c.hp = Math.min(c.maxHp, c.hp + dealt * 0.45);
       c.hunger = Math.max(0, c.hunger - 22);
       c.pulseTint('heal', 0.28);
     }
@@ -11793,6 +11779,15 @@ export class Game {
       this.admitThroughPortal(CreatureKind.Ironhide, sx, sy, MENTOR_LINES.ironhide);
       this.attracted.ironhide = true;
       this.portalCooldown = 16;
+      return;
+    }
+
+    // The scout has no repeat roll. Replace a lost scout after first-time
+    // recruits have had priority, subject to the same Portal and Lair caps.
+    if (!this.creatures.some(c => c.alive && c.kind === CreatureKind.Skitterwing)) {
+      this.seatNewMinion(this.spawnCreature(CreatureKind.Skitterwing,sx,sy));
+      this.hud.sayNow(MENTOR_LINES.skitterwing);
+      this.portalCooldown = 8;
       return;
     }
 
@@ -11989,7 +11984,7 @@ export class Game {
     const ping = this.graveRiteAcc >= 1;
     if (ping) this.graveRiteAcc -= 1;
     for (const c of this.creatures) {
-      if (!c.alive || c.held || c.kind !== CreatureKind.Nightleech) continue;
+      if (!c.alive || c.held || c.knockedOut || c.kind !== CreatureKind.Nightleech) continue;
       if (this.grid.get(c.x, c.y)?.room !== RoomType.Graveyard) continue;
       const wounded = c.hp < c.maxHp;
       c.hp = Math.min(c.maxHp, c.hp + GRAVE_RITE_HEAL * dt);
@@ -12020,7 +12015,7 @@ export class Game {
     }
 
     for (const c of this.creatures) {
-      if (!c.alive || !c.isPrisoner) continue;
+      if (!c.alive || !c.isPrisoner || c.held) continue;
       const onTorture = this.grid.get(c.x, c.y)?.room === RoomType.Torture;
       const onPrison = this.grid.get(c.x, c.y)?.room === RoomType.Prison;
       const paying = onPrison && !onTorture && c.ransomPaid < this.ransomCap(c);
@@ -12103,6 +12098,10 @@ export class Game {
     return claimed >= 16 && portal && lair;
   }
 
+  private nextRaidDelay(): number {
+    return 90 + this.wavesCleared * 20;
+  }
+
   private updateHeroWave(dt: number): void {
     if (this.heroWaveSpawned) {
       // Wave clear → next wave or mission win
@@ -12118,7 +12117,7 @@ export class Game {
             return;
           }
           // Schedule next wave — a real breather, not another raid in a minute
-          this.heroWaveTimer = 90 + this.wavesCleared * 20;
+          this.heroWaveTimer = this.nextRaidDelay();
           this.heroWarn30 = false;
           this.heroWarn10 = false;
           this.heroEngageAnnounced = false;

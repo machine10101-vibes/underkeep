@@ -141,6 +141,7 @@ export interface BuildState {
 }
 
 export interface AttractRow {
+  needsBed?: boolean;
   key: string;
   here: number;
   arrived: boolean;
@@ -1788,7 +1789,7 @@ export class HUD {
       [...ATTRACTION].sort((a,b) => rank(a.key) - rank(b.key)).map((a) => {
       const r = rows.find((x) => x.key === a.key);
       const state = r?.arrived ? 'here' : r?.ready ? 'ready' : 'wants';
-      const status = r?.arrived ? `${r.here} in the keep` : r?.ready ? (used >= cap ? 'Full' : 'Eligible') : 'Needs';
+      const status = r?.arrived ? `${r.here} in the keep` : r?.ready ? (used >= cap ? 'Full' : r.needsBed ? 'Need Lair' : 'Eligible') : 'Needs';
       return (
         `<div class="attract ${state}"><span class="r-ic">${icon(r?.arrived ? 'minions' : r?.ready ? 'portal' : 'lock')}</span>` +
         `<span class="r-main"><span class="r-name">${esc(a.name)} <small>${esc(a.role)}</small></span>` +

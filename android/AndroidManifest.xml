@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="online.underkeep.game" android:versionCode="2" android:versionName="1.1.0">
+    package="online.underkeep.game" android:versionCode="3" android:versionName="1.1.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -8,6 +8,7 @@
         android:theme="@style/KeepTheme" android:hardwareAccelerated="true"
         android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name=".KeepActivity" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:launchMode="singleTop">
             <intent-filter>

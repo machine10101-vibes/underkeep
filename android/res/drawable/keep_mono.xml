@@ -1,8 +1,0 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Open channels separate the keep, horns and gem when the launcher supplies a single tint. -->
-    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-        android:pathData="M47,38V27H51V30H52V26H56V30H57V27H61V38L69,32V44L64,48L54,36L44,48L39,44V32ZM53,34H55V31H53Z
-          M40,26Q22,37 28,54L31,49Q31,65 49,74L54,82L59,74Q77,65 77,49L80,54Q86,37 68,26Q79,43 66,48L71,50L67,60L54,72L41,60L37,50L42,48Q29,43 40,26Z
-          M54,40L65,53L54,68L43,53ZM54,46L48,53L54,61Z"/>
-</vector>

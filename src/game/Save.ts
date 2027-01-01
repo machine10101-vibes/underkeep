@@ -37,6 +37,9 @@ export interface SavedCreature {
   trainingProgress?: number;
   orderedTraining?: boolean;
   workTimer?: number;
+  /** Passenger slot in the same snapshot, independent of runtime IDs. */
+  rescueIndex?: number;
+  carrying?: boolean;
   kitProgress?: number;
   rivalAngered?: boolean;
   attackCooldown?: number;
@@ -236,6 +239,9 @@ export function validateSaveReason(
     if (!Number.isInteger(c.x) || !Number.isInteger(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
     if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.maxHp <= 0) return 'bad-creature-hp';
     if (c.goldCarried < 0) return 'bad-cargo';
+    if (c.rescueIndex !== undefined && (!Number.isInteger(c.rescueIndex) ||
+        c.rescueIndex < 0 || c.rescueIndex >= d.creatures.length)) return 'bad-passenger';
+    if (c.carrying !== undefined && typeof c.carrying !== 'boolean') return 'bad-transport';
     if (c.bedKey != null && typeof c.bedKey !== 'string') return 'bad-bed';
     for (const stat of ['level','goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid'] as const)
       if (c[stat] !== undefined && !finiteNum(c[stat])) return 'bad-creature-' + stat;

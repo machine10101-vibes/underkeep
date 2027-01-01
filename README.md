@@ -6,9 +6,11 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 64** ships Android 1.1.1 with the crest and Underkeep title on the launcher. Accept the Android install prompt on the home screen or install the signed APK over your current version. A game content update alone cannot replace a launcher icon.
+
 **Pass 63** brings the Dungeon Heart crest to the browser, home screen, launch and briefing. Android 1.1.0 updates the launcher icon. Install the signed update over the current app to keep your saves.
 
-**Pass 47** adds the [Android APK](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep.apk) with offline play and automatic game updates. Browser and Android saves are separate. See the [Android release guide](android/README.md) for installation, updates and signing.
+**Pass 47** adds the [Android APK](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep.apk?v=1.1.1) with offline play and automatic game updates. Browser and Android saves are separate. See the [Android release guide](android/README.md) for installation, updates and signing.
 
 **Pass 46** adds five defensive orders. Use the Hand with no creature selected, then tap a fixture to inspect it.
 

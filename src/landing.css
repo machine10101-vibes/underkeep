@@ -353,7 +353,7 @@ dt { color: #ead3a9; }
 }
 .apk[hidden] { display: none; }
 .apk b { display: block; margin-top: 3px; font: 500 clamp(10px,.83vw,14px)/1.25 Arial,sans-serif; color: #efe2ce; }
-.apk svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.apk img { width: 32px; height: auto; border-radius: 24%; }
 .apk:is(:hover,:focus-visible) { border-color: #ffdc9d; color: #fff4d7; filter: brightness(1.25); }
 @media (max-width: 1100px), (max-aspect-ratio: 1/1) {
   .actions { flex-direction: column; gap: 12px; }
@@ -369,7 +369,7 @@ dt { color: #ead3a9; }
   .actions { flex-direction: row; gap: 7px; }
   .actions .launch { width: min(26vw,196px); font-size: clamp(12px,1.9vw,16px); }
   .apk { width: min(27vw,185px); min-height: 44px; padding: 4px; gap: 5px; font-size: 13px; }
-  .apk svg { width: 16px; }
+  .apk img { width: 22px; }
   .apk b { font-size: clamp(8px,1.2vw,10px); }
 }
 @media (max-height: 630px) and (orientation: portrait) {

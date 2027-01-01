@@ -12,10 +12,25 @@ assert hashlib.sha256(apk.read_bytes()).hexdigest() == info['apk']
 with zipfile.ZipFile(apk) as z:
     assert z.testzip() is None and 'classes.dex' in z.namelist()
     assert {'res/mipmap-anydpi-v26/ic_launcher.xml', 'res/mipmap-anydpi-v33/ic_launcher.xml',
-            'res/drawable/keep_mono.xml', 'res/drawable/keep_background.xml'} <= set(z.namelist())
-    foreground = next(name for name in z.namelist() if name.endswith('/keep_foreground.webp'))
-    assert z.read(foreground) == (root / 'android/res/drawable-xxxhdpi/keep_foreground.webp').read_bytes()
+            'res/drawable/keep_background.xml'} <= set(z.namelist())
+    # aapt2 can add version qualifiers and recompress the PNGs.
+    def check_icon(prefix, filename, size):
+        paths = [n for n in z.namelist() if n.startswith('res/' + prefix) and n.endswith('/' + filename)]
+        assert len(paths) == 1, paths
+        png = z.read(paths[0])
+        assert png.startswith(bytes.fromhex('89504e470d0a1a0a')) and png[16:24] == size.to_bytes(4, 'big') * 2, paths
+    for layer in ('keep_foreground.png', 'keep_mono.png'):
+        check_icon('drawable-xxxhdpi', layer, 432)
+    for density, size in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
+        check_icon('mipmap-' + density, 'ic_launcher.png', size)
     bundled = z.read('assets/underkeep-game.zip')
+if os.getenv('BUILD_TOOLS'):
+    tool = Path(os.environ['BUILD_TOOLS']) / 'aapt2'
+    badging = subprocess.check_output([tool, 'dump', 'badging', apk], text=True)
+    assert f"versionCode='{info['code']}' versionName='{info['version']}'" in badging
+    for label in ('application:', 'launchable-activity:'):
+        line = next(line for line in badging.splitlines() if line.startswith(label))
+        assert 'ic_launcher' in line, line
 download = (dist/'underkeep-game.zip').read_bytes()
 assert hashlib.sha256(download).hexdigest() == info['game']
 with tempfile.TemporaryDirectory() as tmp:
@@ -56,7 +71,7 @@ with sync_playwright() as pw:
     page.wait_for_url(HOME)
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
-    assert 'pass 63' in page.locator('.eyebrow').inner_text().lower()
+    assert 'pass 64' in page.locator('.eyebrow').inner_text().lower()
     assert page.locator('.apk').is_hidden()
     assert page.locator('.launch').inner_text().lower() == 'continue'
     assert page.locator('.brand img').evaluate('img => img.naturalWidth === 512')
@@ -64,7 +79,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 63'
+    assert page.locator('#menu .release').text_content() == 'Pass 64'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

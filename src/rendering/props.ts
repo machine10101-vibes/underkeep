@@ -887,6 +887,86 @@ type RoomFn = (p: PB, v: number, mask: number) => void;
 function goblet(p: PB, x: number, y: number, z: number): void {
   p.lathe([0, 0, 0.05, 0, 0.05, 0.012, 0.012, 0.03, 0.012, 0.09, 0.05, 0.13, 0.058, 0.19, 0.048, 0.19, 0.04, 0.14, 0, 0.125], x, y, z, C.gold, { b: METAL, seg: 8 });
 }
+// Ritual landmarks share the cached geometry and material buckets of the room.
+// Keep the approach to each tile clear by mounting them along its open edges.
+function ritualTrim(p: PB, room: RoomType, mask: number, v: number): void {
+  if (room === RoomType.Portal) {
+    if (mask !== 15 && mask !== 0 && openSides(mask).length !== 3) return;
+    p.at(0,1.15,0,0,() => {
+      p.torus(.81,.085,0,0,0,0x39304d,{b:METAL,seg:24,tseg:6});
+      for (const r of [.73,.89])
+        p.torus(r,.018,0,0,0,0xd26fff,{b:GLOW,g:1.7,seg:32});
+      for (let i=0;i<12;i++) {
+        const a = i*TAU/12, x = Math.sin(a), y = Math.cos(a);
+        p.box(.135,.195,.22,.81*x,.81*y,0,C.bronze,{b:METAL,rz:-a,bev:.018});
+        p.sph(.068,1.02*x,1.02*y,0,0xb789ff,{b:GLOW,seg:5,tseg:2,sy:1.8,rz:-a,g:1.5});
+      }
+      for (const s of [-1,1]) {
+        p.cyl(.13,.23,.34,s*.49,-.98,0,0x443d62,{seg:8});
+        p.torus(.16,.022,s*.49,-.94,0,0xba72ff,{b:GLOW,g:1.3,rx:PI/2});
+      }
+      p.sph(.21,0,0,0,0xb780ff,{b:GLOW,g:1.4,sy:1.85,seg:6,tseg:2});
+    });
+    return;
+  }
+  if (![RoomType.Treasury,RoomType.Hatchery,RoomType.Temple,RoomType.Library].includes(room)) return;
+  onEdges(p,mask,(x0,x1,k) => {
+    const x = (x0+x1)/2;
+    if (room === RoomType.Library) {
+      const h = (v+k)%3 !== 2 || x1-x0 < 1.6 ? 2.04 : 1.6;
+      // Gilded tracery on both sides, including the formerly blank shelf backs.
+      for (const side of [-1,1]) {
+        p.box(.045,h,.035,x+side*(x1-x0)*.39,h/2,-.964,C.goldD,{b:METAL});
+        p.box(.055,.31,.12,x+side*.275,h+.17,-.76,C.goldD,{b:METAL});
+      }
+      p.box(x1-x0-.04,.046,.456,x,h+.055,-.76,C.goldD,{b:METAL});
+      p.torus(.27,.031,x,h+.3,-.76,C.gold,{b:METAL,seg:18});
+      p.torus(.212,.014,x,h+.3,-.76,0x51cfff,{b:GLOW,g:1.6,seg:16});
+      p.sph(.095,x,h+.3,-.76,0x7de8ff,{b:GLOW,g:1.3,sy:1.74,seg:5,tseg:2});
+      p.torus(.28,.029,x,h*.54,-.98,C.goldD,{b:METAL,seg:12});
+      glyph(p,x,h*.54,-.993,v+k,1.5,0x58ccff,1.5);
+      return;
+    }
+    if (k > 0 || x1-x0 < 1.3) return;
+    if (room === RoomType.Treasury) {
+      // Paired scales with individual hanging pans.
+      p.post(.065,1.32,x,0,-.88,C.bronze,{b:METAL});
+      p.box(1.34,.072,.09,x,1.21,-.85,C.gold,{b:METAL});
+      p.torus(.135,.033,x,1.32,-.85,C.gold,{b:METAL});
+      p.sph(.078,x,1.32,-.85,0x42ecc4,{b:GLOW,g:1.6,seg:6,tseg:2});
+      for(const side of [-1,1]) {
+        const cx=x+side*.51;
+        for (const d of [-1,1])
+          p.tube([[cx,1.21,-.85],[cx+d*.19,.81,-.79]],.013,C.gold,{b:METAL,seg:4});
+        p.cyl(.212,.114,.091,cx,.77,-.79,C.goldD,{b:METAL,seg:10});
+        p.sph(.127,cx,.84,-.79,side>0?0xffca34:0x27d5ab,{b:GLOW,g:1.1,sy:.6,seg:6,tseg:3});
+      }
+    } else if (room === RoomType.Hatchery) {
+      // Raised moss-green shingle awning over the woven fence.
+      for(const side of [-1,1]) {
+        p.post(.045,.91,x+side*.54,0,-.77,C.woodR,{seg:6});
+        p.box(1.35,.055,.45,x,1.035,-.59+side*.173,0x33664c,{rx:side*.52});
+        for(let n=-3;n<=3;n++) p.box(.164,.045,.46,x+n*.186,1.075,-.59+side*.173,
+          (n+v)%2?0x529568:0x78ae73,{rx:side*.52,bev:.014});
+      }
+      p.box(1.4,.064,.075,x,1.205,-.59,C.woodL);
+      p.post(.018,.23,x,.825,-.55,C.bronze,{seg:5});
+      p.sph(.097,x,.739,-.55,0xffc747,{b:GLOW,g:1.4,sy:1.26,seg:7});
+      p.torus(.098,.011,x,.73,-.55,C.bronze,{b:METAL,rx:PI/2});
+    } else {
+      // Gold sunburst behind the altar with a suspended amber core.
+      for (const side of [-1,1]) p.post(.041,1.72,x+side*.37,0,-.926,C.goldD,{b:METAL,seg:7});
+      p.torus(.4,.042,x,1.84,-.904,C.gold,{b:METAL,seg:24});
+      p.torus(.321,.019,x,1.84,-.904,0xffc04d,{b:GLOW,g:1.8,seg:20});
+      for(let i=-5;i<=5;i++){
+        const a=i*PI/8, r=i%2?.5:.565;
+        p.cyl(.012,.074,(r-.38)*2,x+Math.sin(a)*r,1.84+Math.cos(a)*r,-.9,C.gold,{b:METAL,seg:5,rz:-a});
+      }
+      p.sph(.157,x,1.84,-.904,0xff9527,{b:GLOW,g:1.65,sy:1.56,seg:6,tseg:2});
+    }
+  });
+}
+
 const treasury: RoomFn = (p, v, mask) => {
   for (let i = 0; i < 12; i++) coin(p, p.r(-0.9, 0.9), 0.008, p.r(-0.9, 0.9), true);
   onEdges(p, mask, (x0, x1, k) => {
@@ -2572,6 +2652,7 @@ export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: 
   if (!g) {
     const p = new PB(0x9e3779b1 ^ Math.imul(key + 1, 2654435761));
     fn(p, v, mask);
+    ritualTrim(p,room,mask,v);
     threshold(p, room, mask);
     g = p.build();
     roomCache.set(key, g);

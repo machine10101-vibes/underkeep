@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/art/heart.svg" />
-    <meta name="underkeep-build" content="pass52" />
+    <meta name="underkeep-build" content="pass53" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -119,7 +119,15 @@
 
         <section id="spells-sheet" class="sheet" hidden aria-label="Spells">
           <div class="sheet-head"><span>Spells</span><span id="mana-budget" class="sheet-sub"></span><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
+          <div id="book-tools" role="group" aria-label="Spellbook options">
+            <button type="button" id="book-core" aria-pressed="true">Spells</button>
+            <button type="button" id="book-rituals" aria-pressed="false">Rituals</button>
+            <button type="button" id="book-ready" aria-pressed="false">Ready only</button>
+            <button type="button" id="book-sort" aria-pressed="false">Cheapest</button>
+            <button type="button" id="book-read" aria-pressed="false">Inspect</button>
+          </div>
           <div id="spells-body" class="dock"></div>
+          <div id="book-note" aria-live="polite"></div>
         </section>
 
         <section id="roster-sheet" class="sheet roster-sheet" hidden aria-label="Creatures">
@@ -235,7 +243,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 52</span></h2>
+          <h2>Paused <span class="release">Pass 53</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

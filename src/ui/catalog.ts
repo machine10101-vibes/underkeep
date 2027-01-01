@@ -212,25 +212,25 @@ export interface SpellDef {
 export const SPELLS: SpellDef[] = [
   {
     id: 'speed', name: 'Haste', icon: 'speed', key: 'E',
-    desc: 'Clear slows. Six seconds of faster movement and 50% faster digging, claiming, fortifying, crafting and research.',
+    desc: 'Clear slows. Move faster and work 50% faster for 6s, or 8s at research rank 2.',
   },
   {
     id: 'lightning', name: 'Lightning', icon: 'lightning', key: 'R',
-    desc: 'Strikes the inspected invader or the nearest to the Heart. Arcs for half damage to one more raider within 2.5 tiles.',
+    desc: 'Strikes the inspected invader or the nearest to the Heart. Arcs for half damage, then a quarter to a third raider at rank 2. Each jump needs sight within 2.5 tiles.',
     tip: 'Research makes it hit harder.',
   },
   {
     id: 'heal', name: 'Heal', icon: 'heal', key: 'T',
-    desc: 'Revives allies and clears slows and stuns. Restores 12 extra HP if downed or below 25% health.',
+    desc: 'Revives allies and clears slows and stuns. Adds 12 HP in emergencies and 15 HP on claimed Lair tiles.',
     tip: 'Sealed until Gravemages research it in a Library.',
   },
   {
     id: 'sight', name: 'Sight', icon: 'sight', key: 'I', targeted: true,
-    desc: 'Reveal a 9×9 area, or 11×11 at research rank 2. Explored areas cost nothing.',
+    desc: 'Reveal 9×9 tiles, 11×11 at rank 2 or 13×13 at rank 4. Explored areas cost nothing.',
   },
   {
     id: 'callToArms', name: 'Call to Arms', icon: 'callToArms', key: 'Z', targeted: true,
-    desc: 'Plant a banner on claimed land; every fighter musters to it.',
+    desc: 'Plant a banner on claimed land. Responding fighters get 4s of faster movement.',
   },
   {
     id: 'possess', name: 'Possess', icon: 'possess', key: 'P', targeted: true,
@@ -247,6 +247,19 @@ export const SPELLS: SpellDef[] = [
   },
 ];
 
+export const RITUAL_SPELLS: SpellDef[] = [
+  { id:'collect', name:'Gold recall', icon:'treasury', key:'',
+    desc:'Treasury • Bank up to 100 gold carried by active Scrabblers. Excess stays with the workers.' },
+  { id:'harvest', name:'Harvest', icon:'hatchery', key:'',
+    desc:'Hatchery • Conjure up to 6 food without exceeding storage capacity.' },
+  { id:'rewind', name:'Rewind', icon:'library', key:'',
+    desc:'Library • Take up to 8 seconds off each of the three longest active ally skill cooldowns.' },
+  { id:'sanctuary', name:'Sanctuary', icon:'temple', key:'',
+    desc:'Temple • Unshielded allies within 5 tiles of the Heart take 40% less damage for 6 seconds.' },
+  { id:'disarm', name:'Disarm', icon:'portal', key:'',
+    desc:'Portal • Delay the next attack of up to three raiders nearest the Heart to 4s. Only affects attacks due in under 1.5s.' },
+];
+
 export const WORKER_SPELL: SpellDef = {
   id: 'createWorker', name: 'Scrabbler', icon: 'worker', key: 'Q',
   desc: 'Forge another Scrabbler at the Heart. Each one costs more than the last.',
@@ -255,7 +268,7 @@ export const WORKER_SPELL: SpellDef = {
 
 export function spellDef(id: SpellId): SpellDef | undefined {
   if (id === 'createWorker') return WORKER_SPELL;
-  return SPELLS.find((s) => s.id === id);
+  return SPELLS.find((s) => s.id === id) ?? RITUAL_SPELLS.find(s => s.id === id);
 }
 
 /** What the Portal wants before each kind will come. Mirrors the admission rules in the sim. */

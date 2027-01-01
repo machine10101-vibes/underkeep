@@ -9,8 +9,8 @@
   "background_color": "#08080b",
   "theme_color": "#08080b",
   "icons": [
-    { "src": "brand/launcher-192.png", "type": "image/png", "sizes": "192x192" },
-    { "src": "brand/launcher.png", "type": "image/png", "sizes": "512x512" },
-    { "src": "brand/launcher-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+    { "src": "brand/stacked-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "brand/stacked.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "brand/stacked-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
   ]
 }

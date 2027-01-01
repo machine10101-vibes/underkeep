@@ -2,6 +2,6 @@
     <style name="KeepTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/keep_black</item>
         <item name="android:windowSplashScreenBackground">@color/keep_black</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/underkeep_logo</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/underkeep_stacked</item>
     </style>
 </resources>

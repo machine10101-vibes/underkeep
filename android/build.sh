@@ -12,8 +12,8 @@ mkdir -p "$out"/{classes,assets,dex}
 npm run build
 cp dist/underkeep-game.zip "$out/assets/"
 "$tools/aapt2" compile --dir android/res -o "$out/res.zip"
-"$tools/aapt2" link -o "$out/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" "$out/res.zip"
-javac --release 8 -classpath "$platform" -d "$out/classes" android/src/*.java
+"$tools/aapt2" link --java "$out/generated" -o "$out/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" "$out/res.zip"
+javac --release 8 -classpath "$platform" -d "$out/classes" android/src/*.java "$out"/generated/online/underkeep/game/R.java
 "$tools/d8" --min-api 26 --lib "$platform" --output "$out/dex" "$out"/classes/online/underkeep/game/*.class
 zip -q -j "$out/base.apk" "$out/dex/classes.dex"
 "$tools/zipalign" -f 4 "$out/base.apk" "$out/aligned.apk"

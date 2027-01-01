@@ -41,7 +41,7 @@ public final class UnderkeepLauncher extends Activity {
         // Make the installed APK version independent of the downloaded HTML release.
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version);
+            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version + " UnderkeepIcon/1");
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -52,6 +52,11 @@ public final class UnderkeepLauncher extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
+                if ((ROOT + "app-icon").equals(r.getUrl().toString())) {
+                    if (r.isForMainFrame() && r.hasGesture() && home() && foreground && !isFinishing())
+                        LauncherIcon.show(UnderkeepLauncher.this);
+                    return true;
+                }
                 return !r.getUrl().toString().startsWith(ROOT);
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {

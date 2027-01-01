@@ -7,10 +7,10 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/underkeep/art/heart.svg" />
-    <meta name="underkeep-build" content="pass50" />
-    <script type="module" crossorigin src="/underkeep/assets/game-Dn6jgLU_.js"></script>
+    <meta name="underkeep-build" content="pass52" />
+    <script type="module" crossorigin src="/underkeep/assets/game-B5fqjdYH.js"></script>
     <link rel="modulepreload" crossorigin href="/underkeep/assets/Save-Cz9SRli4.js">
-    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-Bdop3cWb.css">
+    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-DVQTPNs0.css">
   </head>
   <body class="booting">
     <div id="boot-splash" aria-live="polite">
@@ -129,6 +129,7 @@
             <span>Creatures</span>
             <div class="tabs" role="tablist">
               <button type="button" class="tab active" data-tab="roster" role="tab">Roster</button>
+              <button type="button" class="tab" data-tab="rooms" role="tab" aria-selected="false">Rooms</button>
               <button type="button" class="tab" data-tab="portal" role="tab">Who will come</button>
             </div>
             <button type="button" class="sheet-close" data-close="roster" aria-label="Close"></button>
@@ -147,7 +148,21 @@
             <button type="button" data-order="level" aria-pressed="false">High level</button>
             <button type="button" data-order="mood" aria-pressed="false">Low mood</button>
           </div>
+          <div id="skill-options" hidden>
+            <span id="skill-count"></span>
+            <button type="button" id="skill-ready" aria-pressed="false">Ready only</button>
+            <button type="button" id="skill-soon" aria-pressed="false" title="Ready first, then shortest cooldown">Next up</button>
+          </div>
           <div id="roster-list" class="roster-list" role="list"></div>
+          <div id="room-directory" hidden>
+            <div id="room-options">
+              <span id="room-count"></span>
+              <button type="button" id="rooms-ready" aria-pressed="false">Ready only</button>
+              <button type="button" id="rooms-largest" aria-pressed="false">Largest first</button>
+            </div>
+            <div id="room-list" aria-label="Inspect a room"></div>
+            <div class="room-help">Tap a room to find it and review its orders.</div>
+          </div>
           <div id="attract-list" class="attract-list" hidden></div>
         </section>
 
@@ -222,7 +237,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 50</span></h2>
+          <h2>Paused <span class="release">Pass 52</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

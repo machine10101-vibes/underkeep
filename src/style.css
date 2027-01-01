@@ -724,14 +724,14 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
 }
 .overlay-sigil {
   width: 54px; height: 54px; margin: 0 auto 12px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 45%, #ff5a40 0%, #a01410 45%, #3a0606 75%);
-  box-shadow: 0 0 30px rgba(255, 60, 30, 0.6), inset 0 0 12px rgba(0, 0, 0, 0.6);
+  background: url('/art/brand/crest.webp') center / contain no-repeat;
+  filter: drop-shadow(0 0 12px #db451b91);
   animation: sigil 1.4s ease-in-out infinite;
 }
 @keyframes sigil { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.12); } 30% { transform: scale(1.04); } }
-#overlay[data-tone="win"] .overlay-sigil { background: radial-gradient(circle at 50% 45%, #fff2b0 0%, #e0a020 45%, #5a3a06 75%); box-shadow: 0 0 34px rgba(255, 200, 60, 0.7); }
-#overlay[data-tone="lose"] .overlay-sigil { background: radial-gradient(circle at 50% 45%, #6a6a78 0%, #2a2a34 55%, #0a0a0e 80%); box-shadow: none; animation: none; }
+#overlay[data-tone="win"] .overlay-sigil { filter: drop-shadow(0 0 14px #ffbb42ab); }
+#overlay[data-tone="lose"] .overlay-sigil { filter: grayscale(1); animation: none; }
+@media (prefers-reduced-motion: reduce) { .overlay-sigil { animation: none; } }
 #overlay-panel h1 {
   font-family: Georgia, "Palatino Linotype", "Times New Roman", serif;
   font-size: 32px; font-weight: 700; letter-spacing: 0.03em;
@@ -1127,9 +1127,11 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
 .modal-panel h2, #overlay-panel h1, .boot-splash-inner h1, #studio-model-name {
   font-family: Georgia, "Times New Roman", serif; color: #ffde9d; text-shadow: 0 2px 10px #000a;
 }
-#boot-splash { background: radial-gradient(ellipse at center,#222e43,#0a0f1b 67%); }
+#boot-splash { background: radial-gradient(ellipse at center,#38170f,#08080b 68%); }
 .boot-splash-inner { background: none; border: none; box-shadow: none; }
-.boot-splash-inner h1 { font-size: clamp(30px, 6vw, 72px); text-transform: uppercase; }
+.boot-crest { width: min(32vw, 29svh, 172px); height: auto; }
+.boot-splash-inner h1 img { display: block; width: min(78vw, 105svh, 580px); height: auto; margin: 1.5svh auto; }
+.menu-crest { vertical-align: middle; width: 1.3em; height: auto; }
 .boot-splash-inner::after {
   content: ''; display: block; margin: 24px auto 0; height: 1px; width: 78%;
   background: linear-gradient(90deg,transparent,#ffd28c,transparent);
@@ -1148,7 +1150,7 @@ body.briefing .chapter {
   display: flex; gap: 12px; align-items: center; color: var(--ember);
   text-transform: uppercase; font-size: 11px; font-weight: 700; letter-spacing: 0.25em;
 }
-.chapter::before { content: ''; width: 8px; height: 8px; background: var(--ember); transform: rotate(45deg); margin-left: 3px; }
+.chapter::before { content: ''; width: 2.3em; height: 2.3em; background: url('/art/brand/crest.webp') center / contain no-repeat; }
 .chapter::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, #b48754, transparent); }
 body.briefing #overlay-title {
   margin: 14px 0 10px; font-size: clamp(32px, 5.35vw, 66px); line-height: 1;
@@ -1611,4 +1613,11 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
 @media (max-height:500px) {
   #watch-controls { padding:4px 0 }
   #watch-list { gap:4px }
+}
+
+/* Keep the real title for screen readers and restore plain text for results and recovery. */
+body.briefing #overlay[data-tone="brief"] #overlay-title {
+  background: url('/art/brand/underkeep.webp') left center / contain no-repeat;
+  height: clamp(36px, min(16vw, 12svh), 96px); color: transparent; text-shadow: none;
+  font-size: 1px; line-height: 1;
 }

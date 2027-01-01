@@ -192,6 +192,9 @@ export function validateSaveReason(
   if (!Array.isArray(d.tiles) || d.tiles.length !== expectW * expectH) return 'bad-tiles-length';
   if (!finiteNum(d.gold) || d.gold < 0) return 'bad-gold';
   if (!finiteNum(d.mana) || d.mana < 0) return 'bad-mana';
+  for (const flag of ['gameOver','won','heroWaveSpawned','reserveWages','wagersClosed','healUnlocked'] as const)
+    if (d[flag] !== undefined && typeof d[flag] !== 'boolean') return 'bad-' + flag;
+  if (d.won && !d.gameOver) return 'bad-result';
   if (!Array.isArray(d.creatures)) return 'bad-creatures';
   // Older versions omit some fields. A supplied field must still be safe to use
   // before this snapshot can replace the last good backup.
@@ -210,6 +213,12 @@ export function validateSaveReason(
     const t = d.tiles[i];
     if (!t || typeof t !== 'object') return 'bad-tile';
     if (!VALID_TILE_KINDS.has(t.kind as number)) return 'bad-tile-kind';
+    if (!Number.isInteger(t.room) || RoomType[t.room] === undefined) return 'bad-room';
+    if (!Number.isInteger(t.mark) || MarkType[t.mark] === undefined) return 'bad-mark';
+    if (t.door !== undefined && (!Number.isInteger(t.door) || DoorState[t.door] === undefined)) return 'bad-door';
+    if (t.trap !== undefined && (!Number.isInteger(t.trap) || TrapType[t.trap] === undefined)) return 'bad-trap';
+    for (const field of ['goldAmount','digProgress','claimedProgress'] as const)
+      if (t[field] !== undefined && (!finiteNum(t[field]) || t[field] < 0)) return 'bad-' + field;
     if (t.kind === TileKind.Heart) hearts++;
     if (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Gem) diggable++;
   }
@@ -224,8 +233,9 @@ export function validateSaveReason(
   for (const c of d.creatures) {
     if (!c || typeof c !== 'object') return 'bad-creature';
     if (!VALID_KINDS.has(c.kind as string)) return 'bad-creature-kind';
-    if (!finiteNum(c.x) || !finiteNum(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
+    if (!Number.isInteger(c.x) || !Number.isInteger(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
     if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.maxHp <= 0) return 'bad-creature-hp';
+    if (c.goldCarried < 0) return 'bad-cargo';
     if (c.bedKey != null && typeof c.bedKey !== 'string') return 'bad-bed';
     for (const stat of ['level','goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid'] as const)
       if (c[stat] !== undefined && !finiteNum(c[stat])) return 'bad-creature-' + stat;

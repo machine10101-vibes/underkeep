@@ -2637,21 +2637,130 @@ function casino(p: PB, v: number, mask: number): void {
   }
 }
 
+/** One landmark near the northwest of a room's interior. Keep the front open for occupants. */
+const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
+  [RoomType.Lair]: p => {
+    rug(p,1.89,1.75,0x402059,0xf2bb67,0,.06,0);
+    p.box(1.68,.21,1.18,0,.19,-.12,0x4e2538,{bev:.06});
+    p.box(1.58,.18,1.1,0,.36,-.12,0xffdfb0,{bev:.06});
+    p.box(1.08,.11,1.16,.23,.44,-.12,0x773db5,{bev:.05});
+    p.box(.07,.025,1.15,-.20,.502,-.12,0xffbf51);
+    p.sph(.33,-.53,.48,-.12,0xffedd2,{sx:.6,sy:.39,sz:1.3});
+    for (const side of [-1,1]) {
+      const x=side*.82;
+      for (const z of [-.75,.51]) {
+        p.post(.055,1.52,x,0,z,0x492339);
+        for (const y of [.3,1.36]) p.post(.083,.09,x,y,z,0xffc570,{b:METAL});
+        p.sph(.088,x,1.56,z,0xe9a0ff,{b:GLOW,seg:5,tseg:2,sy:1.6});
+      }
+      p.cloth(.34,1.07,6,4,side*.66,1.39,.49,0x9e4dd8,{wave:u=>.047*Math.sin(u*4*PI),dag:.1,teeth:2});
+      p.box(.39,.062,.135,side*.66,.73,.49,0xffb550,{b:METAL});
+      p.box(.07,.07,1.35,x,1.4,-.12,C.gold,{b:METAL});
+    }
+    for (const z of [-.75,.51]) p.box(1.71,.08,.072,0,1.41,z,C.gold,{b:METAL});
+    p.cloth(1.56,.24,16,3,0,1.4,.51,0x562382,{dag:.55,teeth:6,wave:u=>.03*Math.cos(12*PI*u)});
+    p.cloth(1.61,1.2,16,4,0,1.4,-.74,0x582178,{wave:u=>.05*Math.sin(12*PI*u)});
+    p.torus(.22,.045,0,1.42,.6,0xffce5b,{b:METAL,seg:16,arc:1.54*PI,rz:.72});
+    p.sph(.08,.08,1.42,.6,0xffe9a7,{b:GLOW,seg:4,tseg:2,sy:1.55});
+  },
+  [RoomType.Hatchery]: p => {
+    // Copper brooder with a suspended heat lamp and a clutch of speckled eggs.
+    p.cyl(.72,.85,.2,0,.11,0,0x7b3a22,{seg:14});
+    p.cyl(.79,.63,.31,0,.34,0,0xc47538,{b:METAL,seg:14});
+    for (const r of [.58,.74]) p.torus(r,.085,0,.5,0,0xf6bb50,{rx:PI/2,seg:16});
+    for (let i=0;i<5;i++) {
+      const a=i*TAU/5;
+      p.sph(.208,Math.cos(a)*.38,.69,Math.sin(a)*.38,i%2 ? 0xffdb80 : 0xfff0bc,{sy:1.44,rz:.21});
+      p.sph(.048,Math.cos(a)*.38,.89,Math.sin(a)*.38+.13,0xb97851,{seg:5,tseg:3});
+    }
+    p.sph(.2,0,.84,0,0xff9431,{b:GLOW,sy:1.43});
+    p.torus(.87,.052,0,.62,0,0xce8246,{b:METAL,arc:PI,seg:16});
+    for (const x of [-.87,.87]) {
+      p.post(.06,.66,x,0,0,0x704028);
+      p.sph(.095,x,.63,0,C.gold,{b:METAL});
+    }
+    p.cyl(.12,.39,.23,0,1.38,0,0x229992,{b:METAL,seg:10});
+    p.torus(.39,.033,0,1.265,0,C.gold,{b:METAL,rx:PI/2});
+    p.sph(.17,0,1.235,0,0xffad3e,{b:GLOW,g:1.65,sy:.66});
+  },
+  [RoomType.Training]: p => {
+    p.at(0,0,-.52,.38,()=>{
+      for (const s of [-1,1]) {
+        p.box(.12,1.45,.14,s*.42,.67,0,C.wood,{rz:s*.31});
+        p.box(.27,.12,.6,s*.61,.065,0,C.woodD);
+      }
+      p.box(1.28,.11,.12,0,.46,0,C.woodD);
+      p.at(0,1.19,.06,0,()=>{
+        for (const [i,color] of [0x65301d,0xf6b649,0x8e2032,0xffebbf,0x972532,0xffebbf,0xeb3822].entries()) {
+          const r=[.84,.79,.71,.575,.44,.29,.15][i];
+          p.cyl(r,r,i ? .023 : .15,0,0,i ? .07+i*.022 : 0,color,{seg:24,rx:PI/2});
+        }
+        for (const [x,y] of [[.06,0],[-.33,.18],[.2,-.28]]) {
+          p.at(x,y,.19,x*.85,()=>{
+            p.cyl(.024,.024,.8,0,0,.39,C.woodD,{seg:5,rx:PI/2});
+            p.box(.145,.034,.18,0,0,.72,0x319fbd,{rz:PI/4});
+            p.box(.145,.034,.18,0,0,.72,0xffdd93,{rz:-PI/4});
+          },1,-.17);
+        }
+      },1,-.23);
+    });
+  },
+  [RoomType.Guard]: p => {
+    for (const side of [-1,1]) {
+      const x=side*.74;
+      p.slab(.46,.26,.5,x,0,-.56,0x343c55);
+      p.slab(.29,1.55,.28,x,.24,-.56,0x536588);
+      for (const h of [.31,1.27,1.66]) p.slab(.37,.078,.39,x,h,-.56,0xe8b253,{b:METAL});
+      for (const i of [-1,1]) p.slab(.14,.26,.33,x+i*.126,1.73,-.56,0x34405b);
+      p.sph(.11,x,1.88,-.56,0x66e9ff,{b:GLOW,sy:1.8,seg:5,tseg:2});
+      p.cloth(.38,.82,6,5,x,1.28,-.35,0x214fb0,{dag:.24,teeth:1,wave:u=>.028*Math.sin(2*PI*u)});
+    }
+    p.box(1.52,.19,.23,0,1.55,-.56,0x23365a);
+    p.box(1.52,.055,.26,0,1.65,-.56,C.gold,{b:METAL});
+    for(let i=-2;i<=2;i++)p.cyl(.059,0,.53,i*.23,1.27,-.56,0xa1bbd3,{b:METAL,seg:5});
+    const crest=[-.51,.41,0,.57,.51,.41,.44,-.12,0,-.62,-.44,-.12];
+    p.extrude(crest,.12,0,1.43,-.32,C.gold,{b:METAL});
+    p.extrude(crest,.1,0,1.43,-.24,0x163b82,{sx:.82,sy:.82});
+    p.box(.09,.6,.045,0,1.47,-.164,0x98efff,{b:GLOW});
+    p.box(.48,.08,.051,0,1.56,-.16,0x98efff,{b:GLOW});
+  },
+  [RoomType.Temple]: p => {
+    p.cyl(.79,.93,.16,0,.09,0,0x536287,{seg:8});
+    p.cyl(.67,.74,.13,0,.22,0,0x211e45,{seg:8});
+    for (const r of [.49,.69]) p.torus(r,.03,0,.29,0,C.gold,{b:METAL,rx:PI/2,seg:24});
+    p.disc(.46,0,.29,0,0x28dbcb,{b:GLOW,seg:18});
+    p.at(0,1.24,-.24,.38,()=>{
+      for (const s of [-1,1]) {
+        p.torus(.87,.046,0,0,0,C.gold,{b:METAL,seg:28,ry:s*.55,rx:.28*s});
+        p.torus(.79,.016,0,0,0,0x4ef5ee,{b:GLOW,seg:28,ry:s*.55,rx:.28*s});
+        p.cyl(s>0?0:.32,s>0?.32:0,.58,0,s*.29,0,s>0?0x8affff:0x22bcdd,{b:GLOW,seg:5});
+      }
+      p.torus(.35,.043,0,0,0,C.gold,{b:METAL,rx:PI/2});
+      for(let i=0;i<8;i++){
+        const a=i*PI/4;
+        p.sph(.086,.86*Math.sin(a),.86*Math.cos(a),0,0xffd474,{b:METAL,seg:5,tseg:2,sy:1.75,rz:-a});
+      }
+    });
+  },
+};
+
 const INTERIOR_VARIANTS = 4;
 const PERIMETER_VARIANTS = 4;
 const roomCache = new Map<number, PropGeo>();
 
 /** Bits of `mask`: 1 = north (y-1) neighbour tile is the same room, 2 = east (x+1), 4 = south (y+1), 8 = west (x-1). */
-export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: number): PropGeo | null {
+export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: number, landmark = false): PropGeo | null {
   const fn = ROOM_FNS[room];
   if (!fn) return null;
   mask &= 15;
-  const v = hash2(tileX, tileY) % (mask === 15 ? INTERIOR_VARIANTS : PERIMETER_VARIANTS);
+  const feature = landmark && landmarks[room];
+  const v = feature ? INTERIOR_VARIANTS : hash2(tileX, tileY) % (mask === 15 ? INTERIOR_VARIANTS : PERIMETER_VARIANTS);
   const key = (room << 8) | (v << 4) | mask;
   let g = roomCache.get(key);
   if (!g) {
     const p = new PB(0x9e3779b1 ^ Math.imul(key + 1, 2654435761));
-    fn(p, v, mask);
+    if (feature) feature(p);
+    else fn(p, v, mask);
     ritualTrim(p,room,mask,v);
     threshold(p, room, mask);
     g = p.build();

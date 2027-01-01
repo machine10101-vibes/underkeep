@@ -185,13 +185,18 @@
           </div>
           <div id="roster-list" class="roster-list" role="list"></div>
           <div id="room-directory" hidden>
+            <div id="room-stock" aria-label="Room supplies">
+              <span>Food <b></b></span><span>Mana <b></b></span>
+              <span title="Gold available after reserved wages">Free gold <b></b></span><span>Sentry kits <b></b></span>
+            </div>
             <div id="room-options">
               <span id="room-count"></span>
-              <button type="button" id="rooms-ready" aria-pressed="false">Ready only</button>
+              <button type="button" id="rooms-ready" aria-pressed="false">Ready</button>
+              <button type="button" id="rooms-blocked" aria-pressed="false">Blocked</button>
               <button type="button" id="rooms-largest" aria-pressed="false">Largest first</button>
             </div>
             <div id="room-list" aria-label="Inspect a room"></div>
-            <div class="room-help">Tap a room to find it and review its orders.</div>
+            <div class="room-help">Select a room to review effects before spending.</div>
           </div>
           <div id="attract-list" class="attract-list" hidden></div>
         </section>
@@ -267,7 +272,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 66</span></h2>
+          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 67</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

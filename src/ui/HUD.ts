@@ -66,6 +66,7 @@ export interface AlertOpts {
 }
 
 export interface InspectorAction {
+  preview?: string;
   id: string;
   label: string;
   icon: string;
@@ -103,6 +104,7 @@ export interface RoomRow {
   detail: string;
   fill?: number;
   order?: InspectorAction;
+  support?: InspectorAction;
 }
 
 export interface RosterRow {
@@ -649,10 +651,12 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
-    for (const id of ['rooms-ready','rooms-largest']) {
+    for (const id of ['rooms-ready','rooms-blocked','rooms-largest']) {
       const button = byId(id)!;
       button.onclick = () => {
         button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        if (id !== 'rooms-largest')
+          byId(id === 'rooms-ready' ? 'rooms-blocked' : 'rooms-ready')!.setAttribute('aria-pressed','false');
         this.onRosterOpen?.();
         byId('room-list')!.scrollTop = 0;
       };
@@ -1093,16 +1097,22 @@ export class HUD {
     return this.isRosterOpen() && !byId('room-directory')!.hidden;
   }
 
-  updateRooms(all: RoomRow[]): void {
+  updateRooms(all: RoomRow[], stock: {food:number; cap:number; mana:number; gold:number; kits:number}): void {
     const list = byId('room-list')!;
-    const ready = (r: RoomRow) => !!r.order && !r.order.disabled;
+    const values = [stock.food + '/' + stock.cap,stock.mana,stock.gold,stock.kits];
+    byId('room-stock')!.querySelectorAll('b').forEach((el,i) => setText(el,String(values[i])));
+    const actions = (r: RoomRow) => [r.order,r.support].filter((a): a is InspectorAction => !!a);
+    const ready = (r: RoomRow) => actions(r).some(a => !a.disabled);
     const only = byId('rooms-ready')!.getAttribute('aria-pressed') === 'true';
-    const rows = only ? all.filter(ready) : all;
+    const blocked = byId('rooms-blocked')!.getAttribute('aria-pressed') === 'true';
+    const rows = only ? all.filter(ready) : blocked ? all.filter(r => actions(r).some(a => a.disabled)) : all;
     if (byId('rooms-largest')!.getAttribute('aria-pressed') === 'true')
       rows.sort((a,b) => b.tiles-a.tiles || a.id-b.id);
-    setText(byId('room-count'), `${all.length} types · ${all.filter(ready).length} ready`);
+    const orders = all.flatMap(actions);
+    setText(byId('room-count'), `${orders.filter(a=>!a.disabled).length}/${orders.length} orders ready`);
     if (!rows.length) {
-      list.innerHTML = '<div class="roster-empty">' + (only ? 'No orders ready. Turn off Ready only to see every room.' :
+      list.innerHTML = '<div class="roster-empty">' + (only ? 'No orders ready. Tap Ready to see every room.' :
+        blocked ? 'No blocked orders. Tap Blocked to see every room.' :
         'Build your first room on claimed ground.') + '</div>';
       return;
     }
@@ -1113,7 +1123,7 @@ export class HUD {
         `<button type="button" class="room-entry" data-room-id="${r.id}">` +
         `<span class="rm-icon">${icon(r.icon)}</span><span class="rm-body"><b>${esc(r.name)}</b> <small></small>` +
         '<span class="rm-detail"></span><span class="rm-track" aria-hidden="true"><i></i></span></span>' +
-        '<span class="rm-order"></span><span class="rm-arrow" aria-hidden="true">›</span></button>'
+        '<span class="rm-order"><span></span><span></span></span><span class="rm-arrow" aria-hidden="true">›</span></button>'
       ).join('');
     }
     rows.forEach((r,i) => {
@@ -1121,10 +1131,16 @@ export class HUD {
       b.classList.toggle('ready', ready(r));
       setText(b.querySelector('small'), r.tiles + (r.tiles===1 ? ' tile' : ' tiles'));
       setText(b.querySelector('.rm-detail'), r.detail);
-      setText(b.querySelector('.rm-order'), r.order?.label ?? 'Inspect');
+      const quotes = actions(r);
+      b.querySelectorAll<HTMLElement>('.rm-order span').forEach((el,j) => {
+        const a = quotes[j];
+        el.hidden = !a && j > 0;
+        el.className = !a ? '' : a.disabled ? 'blocked' : 'available';
+        setText(el, !a ? 'Inspect' : (a.disabled ? '– ' : '✓ ') + a.label);
+      });
       b.querySelector<HTMLElement>('.rm-track')!.hidden = r.fill === undefined;
       b.querySelector<HTMLElement>('i')!.style.width = 100*Math.min(1,Math.max(0,r.fill ?? 0)) + '%';
-      b.setAttribute('aria-label', `Find ${r.name}, ${r.tiles} tiles, ${r.detail}. ${ready(r) ? 'Ready' : 'Inspect'} ${r.order?.label ?? ''}`);
+      b.setAttribute('aria-label', `Find ${r.name}, ${r.tiles} tiles, ${r.detail}. ${quotes.map(a => (a.disabled ? 'Blocked ' : 'Ready ') + a.label).join('. ')}`);
     });
   }
 
@@ -1645,20 +1661,29 @@ export class HUD {
             (data.note ? `<p class="insp-note">${esc(data.note)}</p>` : '');
         }
       }
-      // Live countdowns must not remove a button between pointerdown and click.
-      const actionsKey = JSON.stringify(data.actions ?? []);
+      // Preserve focus and in-flight taps while a quote, preview or countdown changes.
+      const actions = data.actions ?? [];
+      const actionsKey = JSON.stringify(actions);
       if (actionsKey !== this.actionKey) {
         this.actionKey = actionsKey;
-        const aEl = byId('insp-actions');
-        if (aEl) {
-          aEl.innerHTML = (data.actions ?? [])
-            .map(
-              (a) =>
-                `<button type="button" data-insp="${esc(a.id)}"${a.disabled ? ' disabled' : ''}${a.title ? ` title="${esc(a.title)}"` : ''}>` +
-                `${icon(a.icon)}<span>${esc(a.label)}</span></button>`
-            )
-            .join('');
-        }
+        const host = byId('insp-actions')!;
+        actions.forEach((a,i) => {
+          let button = host.children[i] as HTMLButtonElement | undefined;
+          if (!button || button.dataset.insp !== a.id) {
+            const next = document.createElement('button');
+            next.type = 'button';
+            next.dataset.insp = a.id;
+            if (button) button.replaceWith(next);
+            else host.append(next);
+            button = next;
+          }
+          button.disabled = !!a.disabled;
+          button.title = a.title ?? '';
+          const content = icon(a.icon) + '<span>' + esc(a.label) +
+            (a.preview ? '<small>' + esc(a.preview) + '</small>' : '') + '</span>';
+          if (button.innerHTML !== content) button.innerHTML = content;
+        });
+        while (host.children.length > actions.length) host.lastElementChild!.remove();
       }
       root.classList.remove('hidden');
     } catch (err) {

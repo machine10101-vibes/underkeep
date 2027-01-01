@@ -56,7 +56,9 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                  args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
     previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
-    agent = 'Mobile WebView UnderkeepAPK/' + ('1.1.2' if previous else info['version'] + ' UnderkeepIcon/1')
+    # Both APK 1.1.3 and 1.1.4 expose the native launcher icon preview.
+    version = '1.1.3' if previous else info['version']
+    agent = 'Mobile WebView UnderkeepAPK/' + version + ' UnderkeepIcon/1'
     page = browser.new_page(user_agent=agent, has_touch=True, viewport={'width':844, 'height':390})
     page.set_default_timeout(120000)
     failures = []
@@ -86,13 +88,12 @@ with sync_playwright() as pw:
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
-    assert 'pass 66' in label
-    assert ('apk 1.1.2' if previous else 'apk ' + info['version']) in label, label
+    assert 'pass 67' in label
+    assert 'apk ' + version in label, label
     icon_link = page.locator('#app-icon')
-    assert icon_link.is_visible() == (not previous)
-    if not previous:
-        assert icon_link.get_attribute('href') == './app-icon'
-        assert icon_link.locator('img').evaluate('img => img.naturalWidth === 512')
+    assert icon_link.is_visible()
+    assert icon_link.get_attribute('href') == './app-icon'
+    assert icon_link.locator('img').evaluate('img => img.naturalWidth === 512')
     assert page.locator('.apk').is_hidden()
     assert page.locator('.launch').inner_text().lower() == 'continue'
     assert page.locator('.brand img').evaluate('img => img.naturalWidth === 512')
@@ -100,7 +101,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 66'
+    assert page.locator('#menu .release').text_content() == 'Pass 67'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

@@ -7,10 +7,10 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/underkeep/art/heart.svg" />
-    <meta name="underkeep-build" content="pass53" />
-    <script type="module" crossorigin src="/underkeep/assets/game-DgKx0JH6.js"></script>
+    <meta name="underkeep-build" content="pass54" />
+    <script type="module" crossorigin src="/underkeep/assets/game-Db0JpZI-.js"></script>
     <link rel="modulepreload" crossorigin href="/underkeep/assets/Save-JfpBah2S.js">
-    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-Bql3vpdh.css">
+    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-B1PcuapS.css">
   </head>
   <body class="booting">
     <div id="boot-splash" aria-live="polite">
@@ -101,7 +101,16 @@
         <nav id="toolbar" aria-label="Tools"></nav>
 
         <section id="build-sheet" class="sheet" hidden aria-label="Build">
-          <div class="sheet-head"><span>Build</span><span class="sheet-sub" id="build-kits"></span><button type="button" class="sheet-close" data-close="build" aria-label="Close"></button></div>
+          <div class="sheet-head"><span id="build-title">Build</span><button type="button" id="watch-toggle" aria-pressed="false" aria-controls="watch-panel">Defense watch</button><span class="sheet-sub" id="build-kits"></span><button type="button" class="sheet-close" data-close="build" aria-label="Close"></button></div>
+          <div id="watch-panel" hidden>
+            <div id="watch-controls">
+              <span id="watch-summary"></span>
+              <button type="button" id="watch-danger" aria-pressed="false">Under threat</button>
+              <button type="button" id="watch-ready" aria-pressed="false">Ready only</button>
+            </div>
+            <div id="watch-list"></div>
+            <p id="watch-empty" hidden>No matches. Turn off a filter to see other positions.</p>
+          </div>
           <div id="build-planner">
             <div id="build-groups" role="group" aria-label="Building category"></div>
             <button id="safe-build" type="button" aria-pressed="false">Safe buys</button>
@@ -245,7 +254,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 53</span></h2>
+          <h2>Paused <span class="release">Pass 54</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

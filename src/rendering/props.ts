@@ -2741,6 +2741,20 @@ export function doorFrameGeo(): PropGeo {
       p.box(0.65, 0.022, 0.012, side * 0.55, H + 0.11, z * (D / 2 + 0.034), C.goldD, { b: METAL, bev: 0 });
       p.box(0.062, 0.062, 0.018, side * 0.19, H + 0.11, z * (D / 2 + 0.038), C.iron, { b: METAL, rz: PI / 4 });
     }
+    // A double-sided ward crown stays on the lintel when either leaf swings.
+    for (const face of [0,PI]) p.at(0,H+0.41,0,face,() => {
+      for (const side of [-1,1]) {
+        p.extrude([0,0,side*0.68,0,side*0.88,0.38,side*0.45,0.19,side*0.22,0.2,0,0.42],
+          0.09,0,0,0.35,0x173042,{b:METAL});
+        p.tube([[0,0.4,0.42],[side*0.24,0.2,0.42],[side*0.45,0.2,0.42],[side*0.88,0.39,0.42]],
+          0.026,C.gold,{b:METAL,seg:5});
+        for (let i=0;i<3;i++) p.box(0.045,0.105,0.03,side*(0.39+i*0.1),0.093,0.45,
+          0x45efdf,{b:GLOW,g:1.5,rz:-side*0.38});
+      }
+      p.box(0.46,0.46,0.115,0,0.055,0.405,C.gold,{b:METAL,rz:PI/4,bev:0.025});
+      p.box(0.375,0.375,0.09,0,0.055,0.46,0x122439,{b:METAL,rz:PI/4});
+      p.lathe([0,-0.207,0.118,0,0,0.207],0,0.055,0.513,0x3affdc,{b:GLOW,g:1.8,seg:5});
+    });
   });
 }
 
@@ -2906,6 +2920,17 @@ export function sentryHeadGeo(): PropGeo {
     p.box(0.08, 0.07, 0.1, 0, 0.285, -0.32, C.iron, { b: METAL, bev: 0.012 });
     // sighting gem
     p.sph(0.025, 0, 0.34, -0.32, 0xff3a20, { b: GLOW, seg: 4, tseg: 2, g: 2.0 });
+    // Auxiliary quarrels turn with the yoke. Leave the center sight unobstructed.
+    for (const side of [-1,1]) p.at(side*0.335,0.47,-0.018,side*0.16,() => {
+      p.box(0.134,0.074,0.79,0,0.014,0,C.ironD,{b:METAL,bev:0.015});
+      for (const edge of [-1,1]) {
+        p.box(0.02,0.055,0.78,edge*0.059,0.065,0,C.gold,{b:METAL});
+        p.box(0.05,0.1,0.22,edge*0.057,0.114,-0.37,0x299bc0,{b:METAL,rz:-edge*0.58});
+      }
+      p.cyl(0.022,0.022,0.99,0,0.087,-0.01,C.steel,{b:METAL,rx:PI/2,seg:6});
+      p.cyl(0,0.106,0.26,0,0.087,0.589,0x71faff,{b:GLOW,g:1.3,rx:PI/2,seg:4});
+      p.cyl(0.076,0.048,0.077,0,0.087,0.429,C.gold,{b:METAL,rx:PI/2,seg:6});
+    });
   });
 }
 
@@ -2977,6 +3002,22 @@ export function rallyFlagGeo(): PropGeo {
       for (const sx of [-1, 1]) {
         p.tube([[sx * 0.4, H - 0.22, 0], [sx * 0.41, H - 0.6, 0.01]], 0.008, C.gold, { seg: 3 });
         p.cyl(0.02, 0.006, 0.1, sx * 0.41, H - 0.65, 0.01, C.gold, { seg: 5 });
+      }
+    });
+    // Two rope-tension marching drums and crossed sticks below the pennants.
+    for (const side of [-1,1]) p.at(side*0.382,0,0.308,side*0.28,() => {
+      p.cyl(0.244,0.215,0.398,0,0.222,0,0x8b2331,{seg:12});
+      for (const h of [0.052,0.408]) p.cyl(0.256,0.255,0.047,0,h,0,C.gold,{b:METAL,seg:12});
+      p.cyl(0.226,0.226,0.021,0,0.44,0,C.linen,{seg:12});
+      for (let i=0;i<8;i++) {
+        const a=i*PI/4;
+        p.tube([[Math.cos(a)*0.25,0.407,Math.sin(a)*0.25],
+          [Math.cos(a+PI/8)*0.238,0.066,Math.sin(a+PI/8)*0.238],
+          [Math.cos(a+PI/4)*0.25,0.407,Math.sin(a+PI/4)*0.25]],0.012,C.linen,{seg:4});
+      }
+      for (const j of [-1,1]) {
+        p.tube([[-0.16*j,0.485+j*0.017,-0.156],[0.153*j,0.485+j*0.017,0.15]],0.017,C.woodD,{seg:6});
+        p.sph(0.033,0.154*j,0.485+j*0.017,0.153,C.bronze,{b:METAL,seg:6,tseg:4});
       }
     });
   });
@@ -3212,6 +3253,15 @@ export function heartPedestalGeo(): PropGeo {
       p.box(0.033, 0.01, 0.033, Math.cos(a) * 0.895, 0.196, Math.sin(a) * 0.895,
         RED, { b: GLOW, g: 1.9, ry: PI / 4 - a, bev: 0 });
     }
+    // Paired meridian bands cradle the pulsing crystal inside the claws.
+    for (const side of [-1,1]) {
+      p.torus(0.75,0.032,0,1.4,0,C.gold,{b:METAL,rx:PI/2+side*0.46,seg:40,tseg:5});
+      p.torus(0.707,0.013,0,1.4,0,0xff7529,{b:GLOW,g:2,rx:PI/2+side*0.46,seg:36,tseg:3});
+    }
+    for (let i=0;i<10;i++) p.at(0,0,0,i*TAU/10,() => {
+      p.lathe([0,-0.19,0.092,0,0,0.19],0,0.508,0.855,C.goldD,{b:METAL,seg:4});
+      p.box(0.067,0.067,0.06,0,0.51,0.924,0xff5830,{b:GLOW,g:2,rz:PI/4});
+    });
   });
 }
 
@@ -3262,6 +3312,16 @@ export function spikeTrapGeo(): PropGeo {
       p.box(0.046, 0.009, 0.046, 0.558 * Math.cos(a), 0.075, 0.558 * Math.sin(a),
         0xff672d, { b: GLOW, g: 1.05, ry: PI / 4 - a, bev: 0 });
     }
+    // Four ice reservoirs occupy the gaps between the moving spring jaws.
+    for (let i=0;i<4;i++) p.at(0,0,0,PI/4+i*PI/2,() => {
+      p.cyl(0.145,0.165,0.1,0,0.146,0.685,C.ironD,{b:METAL,seg:8});
+      p.torus(0.129,0.021,0,0.204,0.685,C.gold,{b:METAL,rx:PI/2,seg:8,tseg:4});
+      for (const j of [-1,0,1]) {
+        p.lathe([0.053,0,0.065,0.16,0, j ? 0.254 : 0.408],0.07*j,0.192,j ? 0.717 : 0.634,
+          j ? 0x2594ce : 0x85fcff,{b:GLOW,g:1.3,seg:5,rz:-j*0.35});
+      }
+      p.ring(0.82,0.858,0,0.055,0,0x61fafa,{b:GLOW,g:1.65,seg:24},PI/2-0.32,PI/2+0.32);
+    });
   });
 }
 

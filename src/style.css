@@ -1529,3 +1529,38 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
   #skill-options { font-size:11px; margin:4px 6px 0 }
   #skill-options button { min-height:30px; padding:3px 7px }
 }
+
+/* The desktop quick dock retains its eight shortcuts. Both layouts share the full book. */
+#spell-dock .book-balance { display:none }
+#book-tools { display:flex; gap:6px; padding:8px 10px 0; align-items:center }
+#book-tools button {
+  color:#c7d5e6; background:#213147; border:1px solid #465873; border-radius:6px;
+  min-height:35px; font-size:12px; font-weight:600; padding:5px 11px;
+}
+#book-tools button[aria-pressed=true] { background:#174844; color:#caffea; border-color:#6fd7c1 }
+#book-tools #book-read[aria-pressed=true] { background:#553d1d; color:#ffdf98; border-color:#ffca78 }
+#book-tools #book-ready { margin-left:auto }
+#book-note { margin:0 10px 9px; font-size:12px; line-height:1.4; color:#c2d8e5 }
+#spells-sheet:has(#book-read[aria-pressed=true]) #book-note { color:#ffdb99 }
+#spells-body { min-height:0; justify-content:start; grid-auto-rows:max-content }
+#spells-body .sbtn { height:88px; grid-template-rows:26px 19px 16px; gap:3px 6px; padding:8px; }
+#spells-body .sbtn.reading { border-color:#ffce78; box-shadow:inset 0 0 12px #f0b64633 }
+#spells-body .book-balance {
+  grid-area:3/1/4/3; width:100%; text-align:right; color:#a9c6ff; font-size:11px;
+  border-top:1px solid #abc9fc30; padding-top:3px; font-variant-numeric:tabular-nums;
+}
+#spells-body .book-balance:empty { border:0 }
+#spells-body .sbtn-name { white-space:normal; line-height:1.1 }
+#spells-body .spell-hint { overflow-wrap:anywhere }
+@media (max-width:590px),(max-height:460px) {
+  #book-tools { gap:3px; padding:4px 5px 0 }
+  #book-tools button { flex:auto; padding:3px; font-size:clamp(10px,2.75vw,12px); min-height:32px }
+  #book-note { font-size:11px; margin:0 8px 6px; line-height:1.3; max-height:62px; overflow:auto; touch-action:pan-y }
+  #spells-body .sbtn { padding:4px 6px; height:74px; grid-template-rows:22px 18px 15px; gap:2px 5px }
+  #spells-body .sbtn-ic .ic { width:20px; height:20px }
+  #spells-body .sbtn-name { font-size:12px }
+  #spells-body .book-balance { font-size:10px; padding-top:1px }
+}
+@media (max-height:460px) and (min-width:600px) {
+  #spells-body { grid-template-columns:repeat(4,minmax(0,1fr)) }
+}

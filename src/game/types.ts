@@ -357,7 +357,17 @@ export type ToolMode =
   | 'casino'
   | 'sell';
 
+export const RITUALS = {
+  collect: { room: RoomType.Treasury, mana: 12 },
+  harvest: { room: RoomType.Hatchery, mana: 18 },
+  rewind: { room: RoomType.Library, mana: 26 },
+  sanctuary: { room: RoomType.Temple, mana: 24 },
+  disarm: { room: RoomType.Portal, mana: 32 },
+} as const;
+export type RitualId = keyof typeof RITUALS;
+
 export type SpellId =
+  | RitualId
   | 'createWorker'
   | 'speed'
   | 'lightning'

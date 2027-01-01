@@ -6,6 +6,7 @@ import {
   CONTROLS,
   PRIMARY_TOOLS,
   SPELLS,
+  RITUAL_SPELLS,
   WORKER_SPELL,
   spellDef,
   toolDef,
@@ -216,6 +217,7 @@ const MINIMAP_ROOM_COLORS: Record<number, string> = {
 
 export class HUD {
   onToolChange: ((tool: ToolMode) => void) | null = null;
+  onSpellOpen: (() => void) | null = null;
   onSpell: ((spell: SpellId) => void) | null = null;
   onOverlayContinue: (() => void) | null = null;
   onSave: (() => boolean) | null = null;
@@ -385,7 +387,7 @@ export class HUD {
     html +=
       `<button type="button" class="tbtn sheet-toggle" id="btn-build" data-sheet="build" data-tip="sheet:build" aria-expanded="false">` +
       `<span class="tbtn-ic">${icon('build')}</span><span class="tbtn-label">Build</span><kbd>Tab</kbd></button>` +
-      `<button type="button" class="tbtn sheet-toggle only-compact" id="btn-spells" data-sheet="spells" data-tip="sheet:spells" aria-expanded="false">` +
+      `<button type="button" class="tbtn sheet-toggle" id="btn-spells" data-sheet="spells" data-tip="sheet:spells" aria-expanded="false">` +
       `<span class="tbtn-ic">${icon('spells')}</span><span class="tbtn-label">Spells</span></button>` +
       `<button type="button" class="tbtn sheet-toggle" id="btn-roster" data-sheet="roster" data-tip="sheet:roster" aria-expanded="false">` +
       `<span class="tbtn-ic">${icon('roster')}</span><span class="tbtn-label">Creatures</span><kbd>L</kbd></button>`;
@@ -470,8 +472,50 @@ export class HUD {
       `<span class="price mana" data-spell-cost="${d.id}"></span>` +
       `<kbd>${esc(d.key)}</kbd>` +
       `<span class="sbtn-name">${esc(d.name)}</span><span class="spell-hint"></span>` +
-      `</button>`
+      '<span class="book-balance"></span></button>'
     );
+  }
+
+  private bookMana = 0;
+  private inspectedSpell?: SpellId;
+  private bookButtons: HTMLButtonElement[] = [];
+
+  isSpellbookOpen(): boolean { return this.openSheet === 'spells'; }
+
+  private bookOption(id: string): boolean {
+    return byId('book-'+id)?.getAttribute('aria-pressed') === 'true';
+  }
+
+  refreshBook(): void {
+    if (!this.isSpellbookOpen()) return;
+    const rituals = this.bookOption('rituals'), read = this.bookOption('read');
+    const only = this.bookOption('ready'), sort = this.bookOption('sort');
+    let shown = 0, ready = 0, note = '';
+    for (const b of this.bookButtons) {
+      const id = b.dataset.spell as SpellId;
+      const st = this.spellStates.get(id);
+      const eligible = !!st && !st.locked && !st.cooldown && st.affordable;
+      const here = rituals === RITUAL_SPELLS.some(s => s.id === id);
+      const hidden = !here || (only && !eligible);
+      if (b.hidden !== hidden) b.hidden = hidden;
+      if (!here || !st) continue;
+      if (eligible) ready++;
+      if (!hidden) shown++;
+      const order = sort ? String(st.cost) : '';
+      if (b.style.order !== order) b.style.order = order;
+      const balance = this.bookMana - st.cost;
+      setText(b.querySelector('.book-balance'), eligible ? balance + ' left' : '');
+      const selected = read && this.inspectedSpell === id && !hidden;
+      b.classList.toggle('reading',selected);
+      if (selected) {
+        const d = spellDef(id)!;
+        note = d.name + ' · ' + d.desc + (st.locked ? ' ' + st.locked : '');
+      }
+    }
+    if (!shown) note = 'Nothing ready. Turn off Ready only to see what is missing.';
+    else if (!note) note = read ? 'Inspect mode · Tap a card to read its effect without casting.' :
+      ready + ' ready · ' + (rituals ? 'Claim the matching room to unlock each ritual.' : 'Tap a spell to cast or aim. Use Inspect to see its effect.');
+    setText(byId('book-note'),note);
   }
 
   private buildSpells(): void {
@@ -479,7 +523,22 @@ export class HUD {
     const dock = byId('spell-dock');
     const sheet = byId('spells-body');
     if (dock) dock.innerHTML = html;
-    if (sheet) sheet.innerHTML = html;
+    if (sheet) {
+      sheet.innerHTML = html + RITUAL_SPELLS.map(s => this.spellButton(s.id)).join('');
+      this.bookButtons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
+    }
+    for (const id of ['core','rituals','ready','sort','read']) {
+      const b = byId('book-'+id)!;
+      b.onclick = () => {
+        if (id === 'core' || id === 'rituals') {
+          byId('book-core')!.setAttribute('aria-pressed',String(id==='core'));
+          byId('book-rituals')!.setAttribute('aria-pressed',String(id==='rituals'));
+        } else b.setAttribute('aria-pressed',String(!this.bookOption(id)));
+        this.inspectedSpell = undefined;
+        this.onSpellOpen?.();
+        if (sheet) sheet.scrollTop = 0;
+      };
+    }
     document.querySelectorAll<HTMLButtonElement>('.spell[data-spell]').forEach((b) => {
       const id = b.dataset.spell as SpellId;
       const list = this.spellEls.get(id) ?? [];
@@ -501,7 +560,7 @@ export class HUD {
     html += '</div><div class="help-sec"><h3>Spells</h3><div class="help-keys">';
     html += `<span><kbd>Q</kbd>${esc(WORKER_SPELL.name)}</span>`;
     for (const s of SPELLS) html += `<span><kbd>${esc(s.key)}</kbd>${esc(s.name)}</span>`;
-    html += '</div></div><div class="help-sec"><h3>Rooms &amp; defences</h3><div class="help-keys">';
+    html += '</div></div><div class="help-sec"><h3>Rituals</h3>Open Spells → Rituals. Use Inspect to read effects before spending mana.</div><div class="help-sec"><h3>Rooms &amp; defences</h3><div class="help-keys">';
     for (const t of BUILD_TOOLS) if (t.key) html += `<span><kbd>${esc(t.key)}</kbd>${esc(t.name)}</span>`;
     html += '</div></div>';
     body.innerHTML = html;
@@ -561,6 +620,11 @@ export class HUD {
       const spell = t.closest<HTMLElement>('.spell[data-spell]');
       if (spell) {
         const id = spell.dataset.spell as SpellId;
+        if (this.isSpellbookOpen() && this.bookOption('read') && id !== 'createWorker') {
+          this.inspectedSpell = id;
+          this.refreshBook();
+          return;
+        }
         const st = this.spellStates.get(id);
         const blocked = st && (!st.affordable || st.locked || st.cooldown);
         this.onSpell?.(id);
@@ -900,6 +964,7 @@ export class HUD {
     this.openSheet = which;
     document.body.classList.add('sheet-open');
     if (which === 'roster') this.onRosterOpen?.();
+    if (which === 'spells') this.onSpellOpen?.();
   }
 
   closeSheet(which: SheetId): void {
@@ -1088,6 +1153,7 @@ export class HUD {
   }
 
   setManaBudget(mana: number, discount: boolean): void {
+    this.bookMana = mana;
     setText(byId('mana-budget'), mana + ' mana' + (discount ? ' · 20% off' : ''));
   }
 

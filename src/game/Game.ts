@@ -21,6 +21,8 @@ import {
   GRAVE_RITE_HEAL,
   GRAVEYARD_LEECH_TILES,
   RESEARCH_CAP,
+  RITUALS,
+  RitualId,
   HEART_MAX_HP,
   HERO_WAVES,
   FLANK_CLAIMED,
@@ -360,7 +362,11 @@ export class Game {
     this.hud = new HUD();
     this.marqueeEl = document.getElementById('select-marquee');
     this.hud.onToolChange = (t) => this.setTool(t, false);
-    this.hud.onSpell = (s) => this.castSpell(s);
+    this.hud.onSpell = (s) => {
+      this.castSpell(s);
+      this.syncSpellHud();
+    };
+    this.hud.onSpellOpen = () => { this.syncSpellHud(); this.syncRituals(); };
     this.hud.onCamera = (a) => this.cameraAction(a);
     this.hud.onInspectorAction = (a) => this.inspectorAction(a);
     this.hud.onAlertClick = (x, y) => this.focusTile(x, y);
@@ -2882,13 +2888,13 @@ export class Game {
       if (c.isHero) {
         if (!c.knockedOut) raiders++;
       } else {
-        if (!c.knockedOut && (c.hasteFor < HASTE_DURATION - 0.5 || c.slowTimer > 0)) allies++;
+        if (!c.knockedOut && (c.hasteFor < this.hasteDuration() - 0.5 || c.slowTimer > 0)) allies++;
         if (this.needsHealing(c)) injured++;
       }
     }
-    put('speed', SPEED_COST, { hint: allies ? 'Hasten ' + allies : 'No targets' });
-    put('lightning', LIGHTNING_COST, { hint: raiders ? raiders + (raiders === 1 ? ' raider' : ' raiders') : 'No raiders' });
-    put('heal', 30, this.healUnlocked ? { hint: injured ? 'Mend ' + injured : 'All healthy' } :
+    put('speed', SPEED_COST, { hint: allies ? 'Hasten ' + allies : 'No targets', locked: allies ? null : 'No allies need Haste.' });
+    put('lightning', LIGHTNING_COST, { hint: raiders ? raiders + (raiders === 1 ? ' raider' : ' raiders') : 'No raiders', locked: raiders ? null : 'No active raiders.' });
+    put('heal', 30, this.healUnlocked ? { hint: injured ? 'Mend ' + injured : 'All healthy', locked: injured ? null : 'All allies are healthy.' } :
       { locked: 'Staff a Library with Gravemages to unlock Heal.', hint: 'Library I' });
     put('sight', SIGHT_COST, this.sightArmed ? { affordable: true } : undefined);
     put('callToArms', CALL_TO_ARMS_COST, this.callArmed ? { affordable: true } : undefined);
@@ -2909,6 +2915,7 @@ export class Game {
 
   /** Mission checklist, build prices and the "who will come" list — a few times a second is plenty. */
   private syncSlowHud(): void {
+    if (this.hud.isSpellbookOpen()) this.syncRituals();
     const g = this.grid;
     this.templeSummonReady = g.countRoom(RoomType.Temple) >= 3;
     const lair = g.countRoom(RoomType.Lair);
@@ -4619,7 +4626,9 @@ export class Game {
     settle(refund);
   }
 
-  private sightRadius(): number { return this.researchRank >= 2 ? 5 : 4; }
+  private sightRadius(): number { return this.researchRank >= 4 ? 6 : this.researchRank >= 2 ? 5 : 4; }
+
+  private hasteDuration(): number { return this.researchRank >= 2 ? 8 : HASTE_DURATION; }
 
   private castSightAt(x: number, y: number): void {
     if (this.mana < this.manaPrice(SIGHT_COST)) {
@@ -4696,7 +4705,8 @@ export class Game {
     tile.rally = true;
     for (const c of this.creatures) {
       if (!c.alive || c.held || c.knockedOut || c.isPrisoner || c === this.possessed) continue;
-      if (this.isMusterFighter(c)) this.guardBanner(c, tile);
+      if (this.isMusterFighter(c) && this.guardBanner(c, tile) && bySpell)
+        c.speedBuff = Math.max(c.speedBuff, 4);
     }
     this.hud.sayNow(bySpell ? MENTOR_LINES.callToArms : MENTOR_LINES.rallyPlanted);
     this.saveNow();
@@ -4770,8 +4780,108 @@ export class Game {
     return c.hp < c.maxHp || c.knockedOut || c.stunTimer > 0 || c.slowTimer > 0;
   }
 
+  /** Spellbook previews are discarded after each refresh. Only a fresh plan may be executed. */
+  private ritualPlan(id: RitualId): {hint:string; run?: () => void} {
+    const room = RITUALS[id].room;
+    if (!this.grid.countClaimedRoom(room)) return {hint: 'Need ' + ROOM_NAMES[room]};
+    const heart = this.grid.heartPos;
+    const distance = (c: Creature) => Math.hypot(c.x-heart.x,c.y-heart.y);
+    const nearest = (a: Creature,b: Creature) => distance(a)-distance(b);
+    const allies = this.creatures.filter(c => c.alive && !c.isHero && !c.held && !c.isPrisoner && !c.knockedOut);
+    const spark = (c: Creature,color: number) =>
+      this.renderer.spawnFx(new THREE.Vector3(c.wx,.9,c.wz),color,.7);
+    switch (id) {
+      case 'collect': {
+        const workers = allies.filter(c => c.isWorker && c.goldCarried >= 1);
+        const free = Math.floor(this.vaultRoom());
+        const amount = Math.min(100, free, workers.reduce((n,c) => n+Math.floor(c.goldCarried),0));
+        if (!amount) return {hint: free < 1 ? 'Vault full' : 'No cargo'};
+        return {hint:'Bank ' + amount + 'g',run:() => {
+          let left = amount;
+          for (const worker of workers) {
+            const n = this.addGold(Math.min(left,Math.floor(worker.goldCarried)));
+            worker.goldCarried -= n;
+            left -= n;
+            if (worker.goldCarried <= 0 && worker.job === JobType.Haul) {
+              worker.setPath(null);
+              worker.job = JobType.Idle;
+              worker.jobTarget = null;
+            }
+            spark(worker,0xffcc59);
+            if (left <= 0) break;
+          }
+        }};
+      }
+      case 'harvest': {
+        const gain = Math.min(6, this.foodCapacity()-this.hatcheryFood);
+        if (gain <= 0) return {hint:'Food full'};
+        return {hint:'+' + gain + ' food',run:() => {
+          this.hatcheryFood += gain;
+          const nest = this.grid.tiles.find(t => t.kind === TileKind.Claimed && t.room === room)!;
+          const p = this.grid.tileToWorld(nest.x,nest.y);
+          this.renderer.spawnCareSparks(p.x,p.z,'feast',true);
+        }};
+      }
+      case 'rewind': {
+        const targets = allies.filter(c => c.skillCooldown > 0 && SKILLS[c.kind])
+          .sort((a,b) => b.skillCooldown-a.skillCooldown).slice(0,3);
+        if (!targets.length) return {hint:'No cooldowns'};
+        return {hint:targets.length + (targets.length === 1 ? ' skill' : ' skills'),run:() => {
+          for (const c of targets) {
+            c.skillCooldown = Math.max(0,c.skillCooldown-8);
+            spark(c,0x58d7ff);
+          }
+        }};
+      }
+      case 'sanctuary': {
+        const defenders = allies.filter(c => distance(c) <= 5 && c.bulwarkFor <= 0);
+        if (!defenders.length) return {hint:'No defenders'};
+        return {hint:'Shield ' + defenders.length,run:() => {
+          for (const c of defenders) { c.bulwarkFor = 6; spark(c,0xffc753); }
+        }};
+      }
+      case 'disarm': {
+        const raiders = this.activeRaiders().filter(c => c.attackCooldown < 1.5).sort(nearest).slice(0,3);
+        if (!raiders.length) return {hint:'No threats'};
+        return {hint:'Disarm ' + raiders.length,run:() => {
+          for (const c of raiders) { c.attackCooldown = 4; spark(c,0xbb80ff); }
+        }};
+      }
+    }
+  }
+
+  private syncRituals(): void {
+    for (const id of Object.keys(RITUALS) as RitualId[]) {
+      const cost = this.manaPrice(RITUALS[id].mana);
+      const plan = this.ritualPlan(id);
+      this.hud.setSpellState(id,{cost,affordable:this.mana >= cost,missing:Math.max(0,Math.ceil(cost-this.mana)),
+        hint:plan.hint,locked:plan.run ? null : plan.hint});
+    }
+    this.hud.refreshBook();
+  }
+
+  private castRitual(id: RitualId): void {
+    const cost = this.manaPrice(RITUALS[id].mana);
+    const plan = this.ritualPlan(id);
+    if (!plan.run || this.mana < cost) {
+      this.deny(!plan.run ? plan.hint : 'Need ' + cost + ' mana.');
+      this.syncRituals();
+      return;
+    }
+    this.disarmSpells();
+    plan.run();
+    this.mana -= cost;
+    this.audio.play('spell');
+    this.hud.sayNow(ROOM_NAMES[RITUALS[id].room] + ' · ' + plan.hint);
+    this.refreshInspector();
+    this.syncSpellHud();
+    this.syncRituals();
+    this.saveNow();
+  }
+
   private castSpell(spell: SpellId): void {
     if (this.gameOver || this.hud.isOverlayOpen()) return;
+    if (Object.prototype.hasOwnProperty.call(RITUALS,spell)) return this.castRitual(spell as RitualId);
     if (spell === 'caveIn' && (this.sightArmed || this.callArmed || this.possessArmed)) {
       this.sightArmed = false;
       this.callArmed = false;
@@ -4828,15 +4938,15 @@ export class Game {
         return;
       }
       const recipients = this.creatures.filter(c => c.alive && !c.held && !c.isHero && !c.knockedOut && !c.isPrisoner);
-      if (!recipients.length || recipients.every(c => c.hasteFor >= HASTE_DURATION - 0.5 && c.slowTimer <= 0)) {
+      if (!recipients.length || recipients.every(c => c.hasteFor >= this.hasteDuration() - 0.5 && c.slowTimer <= 0)) {
         this.deny(recipients.length ? 'Haste is already fresh.' : 'No creatures can use Haste.');
         return;
       }
       this.mana -= this.manaPrice(SPEED_COST);
       for (const c of recipients) {
-        c.speedBuff = Math.max(c.speedBuff, HASTE_DURATION);
+        c.speedBuff = Math.max(c.speedBuff, this.hasteDuration());
         c.slowTimer = 0;
-        c.hasteFor = HASTE_DURATION;
+        c.hasteFor = this.hasteDuration();
       }
       this.audio.play('spell');
       this.hud.say(MENTOR_LINES.speed);
@@ -4876,12 +4986,19 @@ export class Game {
       const damage = 45 + this.researchRank * 12;
       const next = heroes.filter(o => o !== target && this.withinSight(target,o,2.5))
         .sort((a,b) => Math.hypot(a.x-target.x,a.y-target.y) - Math.hypot(b.x-target.x,b.y-target.y))[0];
+      const third = next && this.researchRank >= 2 ? heroes.filter(o =>
+        o !== target && o !== next && this.withinSight(next,o,2.5))
+        .sort((a,b) => Math.hypot(a.x-next.x,a.y-next.y) - Math.hypot(b.x-next.x,b.y-next.y))[0] : undefined;
       this.applyDamage(target,damage);
       if (next) {
         this.renderer.spawnLightning(new THREE.Vector3(target.wx,1,target.wz),new THREE.Vector3(next.wx,1,next.wz));
         this.applyDamage(next,Math.floor(damage/2));
       }
-      this.hud.say(next ? 'Lightning arced to a second raider.' : MENTOR_LINES.lightning);
+      if (next && third) {
+        this.renderer.spawnLightning(new THREE.Vector3(next.wx,1,next.wz),new THREE.Vector3(third.wx,1,third.wz));
+        this.applyDamage(third,Math.floor(damage/4));
+      }
+      this.hud.say(third ? 'Lightning struck three raiders.' : next ? 'Lightning arced to a second raider.' : MENTOR_LINES.lightning);
       this.saveNow();
       return;
     }
@@ -4906,7 +5023,9 @@ export class Game {
         if (c.slowTimer > 0 || c.stunTimer > 0) cleansed++;
         c.slowTimer = c.stunTimer = 0;
         const emergency = c.knockedOut || c.hp < c.maxHp * 0.25;
-        c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8 + (emergency ? 12 : 0));
+        const floor = this.grid.get(c.x,c.y);
+        const lair = floor?.kind === TileKind.Claimed && floor.room === RoomType.Lair;
+        c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8 + (emergency ? 12 : 0) + (lair ? 15 : 0));
         if (c.knockedOut) {
           this.releaseBed(c);
           c.knockedOut = false;

@@ -106,6 +106,19 @@ with sync_playwright() as pw:
     page.click('.launch')
     page.wait_for_function('!!window.__underkeep',polling=200)
     assert page.evaluate('window.__underkeep.gold === 717 && window.__underkeep.restoredFromSave')
+    page.evaluate("window.__underkeep.gold = 2500; window.__underkeep.checkMissionWin()")
+    page.goto(HOME)
+    expect(launch).to_have_text('View result')
+    expect(page.locator('small').first).to_have_text('Victory')
+    page.click('.launch')
+    page.wait_for_function('!!window.__underkeep',polling=200)
+    assert page.locator('#overlay-title').text_content() == 'Victory — Gold'
+    with page.expect_navigation():
+        page.evaluate("document.querySelector('#overlay-btn').click()")
+    page.wait_for_function('!!window.__underkeep',polling=200)
+    assert page.evaluate("""!window.__underkeep.restoredFromSave && !window.__underkeep.gameOver &&
+        !localStorage.getItem('underkeep-save-v1') && !localStorage.getItem('underkeep-save-v1-previous')""")
+    print('Completed run, landing result, victory and clean restart passed')
     assert not errors, errors
     print('Launch, failed save protection, return home and resume passed')
     browser.close()

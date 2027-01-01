@@ -329,7 +329,6 @@ export class Game {
   private pendingStructuralRebuild = false;
   /** Research progress 0–100 per rank; unlocks spell potency. */
   private studySeconds = 0;
-  private studyInUse = false;
   private wagersClosed = false;
   private researchProgress = 0;
   private researchRank = 0;
@@ -399,6 +398,7 @@ export class Game {
     this.hud.onRosterOpen = () => this.refreshRosterUi(true);
     this.hud.onOverlayContinue = () => {
       if (this.gameOver) {
+        this.saveHold = true;
         clearSave();
         location.reload();
       }
@@ -584,7 +584,7 @@ export class Game {
     this.graveRiteAcc = 0;
     this.raidConfirmUntil = 0;
     this.templePrayCount = 0;
-    this.templeSummonReady = this.studyInUse = false;
+    this.templeSummonReady = false;
     this.resumeSpeed = 1;
     this.saveAcc = 0;
     this.keys.clear();
@@ -710,13 +710,7 @@ export class Game {
 
     this.restoredFromSave = true;
     if (this.gameOver) {
-      this.hud.showOverlay(
-        this.won ? 'Victory' : 'Defeat',
-        this.won ? MENTOR_LINES.win + ' The Underkeep stands.' : MENTOR_LINES.lose,
-        'Try Again',
-        undefined,
-        { tone: this.won ? 'win' : 'lose', stats: this.sessionStats() }
-      );
+      this.showResult();
     } else {
       this.hud.say(MENTOR_LINES.resume);
     }
@@ -920,8 +914,8 @@ export class Game {
 
   private saveFailed = false;
 
-  private saveNow(): boolean {
-    if (this.gameOver || this.saveHold || !this.isPlayableOrEnded()) return false;
+  private saveNow(completed = false): boolean {
+    if ((this.gameOver && !completed) || this.saveHold || !this.isPlayableOrEnded()) return false;
     const saved = writeSave(this.buildSave());
     if (!saved && !this.saveFailed) this.hud.sayNow('Dungeon save failed. Check device storage and retry from the menu.');
     this.saveFailed = !saved;
@@ -4512,27 +4506,27 @@ export class Game {
   private checkMissionWin(): void {
     if (this.won || this.gameOver) return;
     if (this.heartHp <= 0) return this.checkHeart();
-    if (this.gold >= GOLD_WIN_THRESHOLD) {
-      this.won = true;
-      this.gameOver = true;
-      this.hud.sayNow(MENTOR_LINES.winGold);
-      this.audio.play('win');
-      this.hud.showOverlay('Victory — Gold', MENTOR_LINES.winGold + ' The Underkeep gleams.', 'Reign Again', undefined, {
-        tone: 'win',
-        stats: this.sessionStats(),
-      });
-      return;
-    }
-    if (this.wavesCleared >= WIN_WAVES) {
-      this.won = true;
-      this.gameOver = true;
-      this.hud.sayNow(MENTOR_LINES.winWaves);
-      this.audio.play('win');
-      this.hud.showOverlay('Victory', MENTOR_LINES.winWaves + ' The halls are yours.', 'Reign Again', undefined, {
-        tone: 'win',
-        stats: this.sessionStats(),
-      });
-    }
+    if (this.gold >= GOLD_WIN_THRESHOLD || this.wavesCleared >= WIN_WAVES) this.finishMatch(true);
+  }
+
+  private finishMatch(won: boolean): void {
+    this.gameOver = true;
+    this.won = won;
+    // Save this transition once, retaining the last playable checkpoint as backup.
+    this.saveNow(true);
+    this.audio.play(won ? 'win' : 'lose');
+    this.showResult(true);
+  }
+
+  private showResult(announce = false): void {
+    const goldWin = this.won && this.gold >= GOLD_WIN_THRESHOLD;
+    const title = !this.won ? 'Defeat' : goldWin ? 'Victory — Gold' : 'Victory';
+    const line = !this.won ? MENTOR_LINES.lose : goldWin ? MENTOR_LINES.winGold : MENTOR_LINES.winWaves;
+    const suffix = !this.won ? '' : goldWin ? ' The Underkeep gleams.' : ' The halls are yours.';
+    if (announce) this.hud.sayNow(line);
+    this.hud.showOverlay(title, line + suffix, this.won ? 'Reign Again' : 'Try Again', undefined, {
+      tone: this.won ? 'win' : 'lose', stats: this.sessionStats(),
+    });
   }
 
   private workerCost(): number {
@@ -4659,6 +4653,7 @@ export class Game {
     const soldHatchery = tile.room === RoomType.Hatchery;
     tile.room = RoomType.None;
     if (soldHatchery) this.regenHatcheryFood(0);
+    this.mana = Math.min(this.mana, this.maxMana());
     settle(refund);
   }
 
@@ -4828,14 +4823,14 @@ export class Game {
       this.renderer.spawnFx(new THREE.Vector3(c.wx,.9,c.wz),color,.7);
     switch (id) {
       case 'collect': {
-        const workers = allies.filter(c => c.isWorker && c.goldCarried >= 1);
-        const free = Math.floor(this.vaultRoom());
-        const amount = Math.min(100, free, workers.reduce((n,c) => n+Math.floor(c.goldCarried),0));
-        if (!amount) return {hint: free < 1 ? 'Vault full' : 'No cargo'};
-        return {hint:'Bank ' + amount + 'g',run:() => {
+        const workers = allies.filter(c => c.isWorker && c.goldCarried > 0);
+        const free = this.vaultRoom();
+        const amount = Math.min(100, free, workers.reduce((n,c) => n+c.goldCarried,0));
+        if (amount <= 1e-8) return {hint: free <= 1e-8 ? 'Vault full' : 'No cargo'};
+        return {hint:'Bank ' + Number(amount.toFixed(2)) + 'g',run:() => {
           let left = amount;
           for (const worker of workers) {
-            const n = this.addGold(Math.min(left,Math.floor(worker.goldCarried)));
+            const n = this.addGold(Math.min(left,worker.goldCarried));
             worker.goldCarried -= n;
             left -= n;
             if (worker.goldCarried <= 0 && worker.job === JobType.Haul) {
@@ -8127,7 +8122,8 @@ export class Game {
 
       // A menu, the help sheet or the briefing holds the clock; the camera stays live
       const paused = this.gameOver || this.modalHold || (document.hidden && !this.qaRun);
-      const sim = paused ? 0 : dt * this.simSpeed;
+      if (!paused) this.checkMissionWin();
+      const sim = paused || this.gameOver ? 0 : dt * this.simSpeed;
       if (!this.gameOver) {
         try { this.updateCamera(dt); } catch (e) { console.warn('[underkeep] camera', e); }
       }
@@ -8137,23 +8133,35 @@ export class Game {
         try { this.regenHatcheryFood(sim); } catch (e) { console.warn('[underkeep] food', e); }
         try { this.assignJobs(sim); } catch (e) { console.warn('[underkeep] assignJobs', e); }
         try { this.updateMoods(sim); } catch (e) { console.warn('[underkeep] moods', e); }
-        this.studyInUse = false;
         try { this.updateCreatures(sim); } catch (e) { console.warn('[underkeep] creatures', e); }
-        if (this.studyInUse) this.studySeconds = Math.max(0, this.studySeconds - sim);
+        // Cooldowns and buffs must be from the same tick as the saved jobs.
+        for (const c of this.creatures) {
+          if (!c.alive) continue;
+          if (c.skillCooldown > 0) c.skillCooldown = Math.max(0, c.skillCooldown - sim);
+          if (c.warCryFor > 0) c.warCryFor = Math.max(0, c.warCryFor - sim);
+          if (c.bulwarkFor > 0) c.bulwarkFor = Math.max(0, c.bulwarkFor - sim);
+          if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - sim);
+          if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - sim);
+        }
         try { this.updateFearAura(); } catch (e) { console.warn('[underkeep] fear', e); }
         if (this.ashreaverCd > 0) this.ashreaverCd = Math.max(0, this.ashreaverCd - sim);
-        try { this.updatePortal(sim); } catch (e) { console.warn('[underkeep] portal', e); }
-        try { this.updateHeroWave(sim); } catch (e) { console.warn('[underkeep] heroes', e); }
-        try { this.checkHeart(); } catch (e) { console.warn('[underkeep] heart', e); }
-        try { this.payWages(sim); } catch (e) { console.warn('[underkeep] wages', e); }
-        try { this.updateHazards(sim); } catch (e) { console.warn('[underkeep] hazards', e); }
-        try { this.updatePrisonEconomy(sim); } catch (e) { console.warn('[underkeep] prison', e); }
-        try { this.updateGraveRite(sim); } catch (e) { console.warn('[underkeep] grave rite', e); }
-        try { this.checkMissionWin(); } catch (e) { console.warn('[underkeep] mission', e); }
-        this.saveAcc += sim;
-        if (this.saveAcc >= 4) {
-          this.saveAcc = 0;
-          try { this.saveNow(); } catch (e) { console.warn('[underkeep] save', e); }
+        // A final delivery or fatal strike precedes recruitment and payday.
+        this.checkMissionWin();
+        if (!this.gameOver) {
+          try { this.updatePortal(sim); } catch (e) { console.warn('[underkeep] portal', e); }
+          try { this.updateHeroWave(sim); } catch (e) { console.warn('[underkeep] heroes', e); }
+        }
+        if (!this.gameOver) {
+          try { this.payWages(sim); } catch (e) { console.warn('[underkeep] wages', e); }
+          try { this.updateHazards(sim); } catch (e) { console.warn('[underkeep] hazards', e); }
+          try { this.updatePrisonEconomy(sim); } catch (e) { console.warn('[underkeep] prison', e); }
+          try { this.updateGraveRite(sim); } catch (e) { console.warn('[underkeep] grave rite', e); }
+          try { this.checkMissionWin(); } catch (e) { console.warn('[underkeep] mission', e); }
+          this.saveAcc += sim;
+          if (this.saveAcc >= 4) {
+            this.saveAcc = 0;
+            try { this.saveNow(); } catch (e) { console.warn('[underkeep] save', e); }
+          }
         }
       }
 
@@ -8209,15 +8217,10 @@ export class Game {
         this.creatures.filter((c) => c.alive && !c.isHero && !c.held).map((c) => ({ x: c.wx, z: c.wz }))
       );
       this.hud.update(dt);
-      // Pass 7.4 — prayer buff decay + temple pray count
+      // Count active worshippers for the next mana tick.
       this.templePrayCount = 0;
       for (const c of this.creatures) {
         if (!c.alive) continue;
-        if (c.skillCooldown > 0) c.skillCooldown = Math.max(0, c.skillCooldown - sim);
-        if (c.warCryFor > 0) c.warCryFor = Math.max(0, c.warCryFor - sim);
-        if (c.bulwarkFor > 0) c.bulwarkFor = Math.max(0, c.bulwarkFor - sim);
-        if (c.prayerBuff > 0) c.prayerBuff = Math.max(0, c.prayerBuff - sim);
-        if (c.slapWorkBuff > 0) c.slapWorkBuff = Math.max(0, c.slapWorkBuff - sim);
         if (c.job === JobType.Pray && !c.isHero && this.atWorkRoom(c)) this.templePrayCount++;
       }
       this.rosterAcc += dt;
@@ -8547,16 +8550,16 @@ export class Game {
   /** Lava damages non-resistant / non-flyer units; water slows everyone lightly via path cost. */
   private updateHazards(dt: number): void {
     this.lavaDmgAcc += dt;
-    if (this.lavaDmgAcc < 0.45) return;
-    const tick = this.lavaDmgAcc;
-    this.lavaDmgAcc = 0;
+    // Throttle sparks, but charge damage only for time spent on lava.
+    const sparks = this.lavaDmgAcc >= 0.45;
+    if (sparks) this.lavaDmgAcc %= 0.45;
     for (const c of this.creatures) {
       if (!c.alive || c.held || c.knockedOut || c.isPrisoner) continue;
       const t = this.grid.get(Math.round(c.x), Math.round(c.y));
       if (!t) continue;
       if (t.kind === TileKind.Lava) {
         if (isHeatResistant(c.kind) || isFlyer(c.kind)) continue;
-        const dmg = 8 * tick;
+        const dmg = 8 * dt;
         c.takeDamage(dmg);
         if (!c.alive) {
           this.resolveDown(c);
@@ -8564,7 +8567,7 @@ export class Game {
             this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.6, c.wz), 0xff4400, 0.7);
           } catch { /* ignore */ }
           if (this.possessed === c) this.exitPossession();
-        } else if (Math.random() < 0.08) {
+        } else if (sparks && Math.random() < 0.08) {
           try {
             this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.4, c.wz), 0xff6622, 0.35);
           } catch { /* ignore */ }
@@ -9143,7 +9146,7 @@ export class Game {
       w.sleepNeed = 0;
     }
 
-    const canTrain = this.spareGold() >= TRAINING_GOLD_PER_SEC * dt;
+    const canTrain = this.spareGold() > 1e-8;
     const rallyTile = this.grid.tiles.find(t => t.rally);
     // non-worker jobs: eat / sleep / train / fight / pray
     for (const c of this.creatures) {
@@ -9847,6 +9850,8 @@ export class Game {
   }
 
   private updateCreatures(frame: number): void {
+    const scholars: { c: Creature; active: number; haste: number }[] = [];
+    let studyUsed = 0;
     for (const c of this.creatures) {
       if (!c.alive || c.held) continue;
       // Captives are handled by updatePrisonEconomy (no fight / path AI)
@@ -9864,7 +9869,8 @@ export class Game {
         c.hasteFor = Math.max(0,c.hasteFor - stunned);
       }
       if (dt <= 1e-9) continue;
-      const workDt = dt + 0.5 * Math.min(c.hasteFor, dt);
+      const hasteSeconds = Math.min(c.hasteFor, dt);
+      const workDt = dt + 0.5 * hasteSeconds;
       c.hasteFor = Math.max(0, c.hasteFor - dt);
       if (c.fleeTimer > 0) c.fleeTimer -= dt;
       const arrived = this.stepOrSidestep(c, dt);
@@ -9896,12 +9902,27 @@ export class Game {
       if (c.isWorker) {
         this.updateWorkerJob(c, workDt, arrived);
       } else if (!c.isHero) {
-        const productive = c.job === JobType.Craft || c.job === JobType.Research;
-        this.updateMinionJob(c, productive ? workDt : dt, arrived);
+        if (c.job === JobType.Research && arrived && this.atWorkRoom(c)) {
+          scholars.push({ c, active: dt, haste: hasteSeconds });
+          studyUsed = Math.max(studyUsed, dt);
+        } else {
+          this.updateMinionJob(c, c.job === JobType.Craft ? workDt : dt, arrived);
+        }
       } else {
         this.updateHeroJob(c, dt);
       }
+      if (this.heartHp <= 0 || this.gold >= GOLD_WIN_THRESHOLD) break;
     }
+    // Stuns end partway through a frame. Study starts when the first
+    // scholar wakes, so a late arrival can miss the end of the boost.
+    for (const { c, active, haste } of scholars) {
+      if (!c.alive || c.job !== JobType.Research) continue;
+      const available = Math.max(0, this.studySeconds - (studyUsed - active));
+      const boosted = Math.min(active, available);
+      const studyWork = boosted + 0.5 * Math.min(boosted, haste);
+      this.updateMinionJob(c, active + 0.5 * haste, true, studyWork);
+    }
+    this.studySeconds = Math.max(0, this.studySeconds - studyUsed);
     this.settleDoors();
   }
 
@@ -10717,7 +10738,7 @@ export class Game {
     }
   }
 
-  private updateMinionJob(c: Creature, dt: number, arrived: boolean): void {
+  private updateMinionJob(c: Creature, dt: number, arrived: boolean, studyWork = Math.min(dt, this.studySeconds)): void {
     const room = this.workRoom(c);
     if (room !== undefined) {
       const target = c.jobTarget;
@@ -10823,9 +10844,7 @@ export class Game {
     } else if (c.job === JobType.Research && arrived) {
       // Gravemage (and library researchers) unlock/improve spells over time
       const libBonus = roomSizeEfficiencyBonus(this.grid.roomTiles(this.grid.get(c.x,c.y)!).size);
-      // All researchers share one clock. Trips and breaks no longer consume the boost.
-      this.studyInUse = true;
-      this.researchProgress += 12 * (dt + 0.5 * Math.min(dt, this.studySeconds)) * (1 + libBonus);
+      this.researchProgress += 12 * (dt + 0.5 * studyWork) * (1 + libBonus);
       if (Math.random() < dt * 0.35) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.9, c.wz), 0x8866ff, 0.35);
       }
@@ -10881,9 +10900,11 @@ export class Game {
         o.job === JobType.Train && this.atWorkRoom(o) && Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1).length : 0;
       const rate = sparring ? PIT_SPAR_MULT : 1 + 0.2 * Math.min(2,partners);
       const threshold = onPit ? 12 : 8;
-      const paidTime = Math.min(dt, Math.max(0, threshold - c.trainingProgress) / rate);
-      const trainCost = TRAINING_GOLD_PER_SEC * paidTime;
-      if (this.spareGold() + 1e-8 < trainCost) {
+      const spare = this.spareGold();
+      const requested = Math.min(dt, Math.max(0, threshold - c.trainingProgress) / rate);
+      const paidTime = Math.min(requested, spare / TRAINING_GOLD_PER_SEC);
+      const trainCost = Math.min(spare, TRAINING_GOLD_PER_SEC * paidTime);
+      if (paidTime <= 1e-9 && requested > 1e-9) {
         if (this.reserveWages) this.mentioneOnce('trainReserve', 'Training paused to cover wages.');
         else this.mentioneOnce('trainGold', MENTOR_LINES.trainGold);
         c.job = JobType.Idle;
@@ -11658,7 +11679,7 @@ export class Game {
     for (const h of this.creatures) {
       if (!h.alive || !h.isHero || h.knockedOut || h.isPrisoner) continue;
       for (const r of reavers) {
-        if (Math.hypot(h.x - r.x, h.y - r.y) < 3.4) {
+        if (Math.hypot(h.x - r.x, h.y - r.y) < 3.4 && this.grid.hasLineOfSight(r.x,r.y,h.x,h.y)) {
           h.slowTimer = Math.max(h.slowTimer, 0.35);
           this.mentioneOnce('fearAura', MENTOR_LINES.fearAura);
           break;
@@ -11814,6 +11835,7 @@ export class Game {
   }
 
   private updatePortal(dt: number): void {
+    if (dt <= 0) return;
     this.portalCooldown -= dt;
     if (this.portalCooldown > 0) return;
     const portals = this.grid.countClaimedRoom(RoomType.Portal);
@@ -11859,7 +11881,8 @@ export class Game {
     // A lost last member should not require the larger rooms for *extra*
     // recruits. Give eligible first arrivals priority before replacing anyone.
     const workshop = this.grid.countRoom(RoomType.Workshop);
-    const missing = this.recruitment(lair,hatch,workshop).filter(r => r.ready && !r.here);
+    const roster = this.recruitment(lair,hatch,workshop);
+    const missing = roster.filter(r => r.ready && !r.here);
     const arrival = missing.find(r => !this.attracted[r.key]) ?? missing[0];
     if (arrival) {
       this.admitThroughPortal(arrival.kind,sx,sy,MENTOR_LINES[arrival.key]);
@@ -11868,8 +11891,10 @@ export class Game {
       return;
     }
 
-    // Periodic extras while composition remains attractive
-    if (this.attracted.rattlekin && lair >= 2 && hatch >= 1 && Math.random() < 0.12) {
+    // Extras need the original prerequisites as well as the larger rooms.
+    const eligible = (key: keyof Game['attracted']) =>
+      this.attracted[key] && roster.some(r => r.key === key && r.ready && r.here > 0);
+    if (eligible('rattlekin') && lair >= 2 && hatch >= 1 && Math.random() < 0.12) {
       const count = this.creatures.filter((c) => c.alive && c.kind === CreatureKind.Rattlekin).length;
       if (count < 4) {
         this.seatNewMinion(this.spawnCreature(CreatureKind.Rattlekin, sx, sy));
@@ -11878,7 +11903,7 @@ export class Game {
         return;
       }
     }
-    if (this.attracted.gravemage && library >= 4 && Math.random() < 0.1) {
+    if (eligible('gravemage') && library >= 4 && Math.random() < 0.1) {
       const count = this.creatures.filter((c) => c.alive && c.kind === CreatureKind.Gravemage).length;
       if (count < 2) {
         this.seatNewMinion(this.spawnCreature(CreatureKind.Gravemage, sx, sy));
@@ -11887,7 +11912,7 @@ export class Game {
         return;
       }
     }
-    if (this.attracted.emberling && train >= 4 && treasury >= 2 && Math.random() < 0.08) {
+    if (eligible('emberling') && train >= 4 && treasury >= 2 && Math.random() < 0.08) {
       const count = this.creatures.filter((c) => c.alive && c.kind === CreatureKind.Emberling).length;
       if (count < 2) {
         this.seatNewMinion(this.spawnCreature(CreatureKind.Emberling, sx, sy));
@@ -11896,7 +11921,7 @@ export class Game {
         return;
       }
     }
-    if (this.attracted.forgebrute && workshop >= 8 && Math.random() < 0.1) {
+    if (eligible('forgebrute') && workshop >= 8 && Math.random() < 0.1) {
       const count = this.creatures.filter((c) => c.alive && c.kind === CreatureKind.Forgebrute).length;
       if (count < 2) {
         this.seatNewMinion(this.spawnCreature(CreatureKind.Forgebrute, sx, sy));
@@ -11905,7 +11930,7 @@ export class Game {
         return;
       }
     }
-    if (this.attracted.ironhide && hatch >= 6 && lair >= 5 && Math.random() < 0.08) {
+    if (eligible('ironhide') && hatch >= 6 && lair >= 5 && Math.random() < 0.08) {
       const count = this.creatures.filter((c) => c.alive && c.kind === CreatureKind.Ironhide).length;
       if (count < 2) {
         this.seatNewMinion(this.spawnCreature(CreatureKind.Ironhide, sx, sy));
@@ -12445,15 +12470,7 @@ export class Game {
   }
 
   private checkHeart(): void {
-    if (this.heartHp <= 0 && !this.gameOver) {
-      this.gameOver = true;
-      this.hud.say(MENTOR_LINES.lose);
-      this.audio.play('lose');
-      this.hud.showOverlay('Defeat', MENTOR_LINES.lose, 'Try Again', undefined, {
-        tone: 'lose',
-        stats: this.sessionStats(),
-      });
-    }
+    if (this.heartHp <= 0 && !this.gameOver) this.finishMatch(false);
   }
 
   render(): void {

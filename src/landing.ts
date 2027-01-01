@@ -30,8 +30,9 @@ window.addEventListener('pageshow', event => {
     showSound();
   }
   const save = loadSave(40, 40);
-  find('.launch span').textContent = save ? 'Continue' : 'Play now';
-  if (save) find('small').textContent = 'Saved on this device';
+  find('.launch span').textContent = save?.gameOver ? 'View result' : save ? 'Continue' : 'Play now';
+  if (save?.gameOver) find('small').textContent = save.won ? 'Victory' : 'Defeat';
+  else if (save) find('small').textContent = 'Saved on this device';
   else find('small').innerHTML = installed ? 'Offline play <i></i> Automatic updates' : 'Free to play <i></i> Browser or Android';
 });
 

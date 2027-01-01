@@ -32,7 +32,15 @@ with sync_playwright() as pw:
     page.set_default_timeout(90000)
     # Keep simulation ticks deterministic while exercising the real WebGL boot path.
     page.add_init_script("if (location.pathname.endsWith('/game.html')) window.requestAnimationFrame = () => 1")
+    def check_brand():
+        assert page.locator('link[rel="icon"]').get_attribute('href') == '/underkeep/art/brand/favicon.png'
+        assert page.locator('link[rel="apple-touch-icon"]').get_attribute('href') == '/underkeep/art/brand/apple-touch-icon.png'
+        assert page.locator('link[rel="manifest"]').get_attribute('href') == '/underkeep/art/underkeep.webmanifest'
+        assert page.locator('meta[property="og:image"]').get_attribute('content').endswith('/underkeep/underkeep-share.jpg')
     page.goto(HOME)
+    check_brand()
+    assert page.locator('h1 img').evaluate("img => img.naturalWidth && img.alt === 'Underkeep'")
+    assert page.locator('.brand img').evaluate("img => img.naturalWidth > 0")
     page.evaluate('document.fonts.ready')
     for width, height in [(1440,900),(1280,720),(820,1180),(390,844),(320,568),(844,390)]:
         page.set_viewport_size(dict(width=width,height=height))
@@ -88,6 +96,9 @@ with sync_playwright() as pw:
     page.tap('.launch')
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function('!!window.__underkeep',polling=200)
+    check_brand()
+    assert page.locator('.boot-crest').evaluate('img => img.naturalWidth > 0')
+    assert page.locator('#overlay-title').evaluate("el => getComputedStyle(el).backgroundImage.includes('underkeep.webp')")
     assert page.evaluate('window.__underkeep.audio.isMuted()')
     page.evaluate("document.querySelector('#overlay-btn').click()")
     page.evaluate("document.querySelector('#btn-menu').click()")

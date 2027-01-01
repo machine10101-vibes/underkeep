@@ -64,6 +64,7 @@ public final class KeepActivity extends Activity {
                 String type = path.endsWith(".js") ? "application/javascript" :
                         path.endsWith(".css") ? "text/css" : path.endsWith(".html") ? "text/html" :
                         path.endsWith(".webp") ? "image/webp" : path.endsWith(".svg") ? "image/svg+xml" :
+                        path.endsWith(".png") ? "image/png" : path.endsWith(".webmanifest") ? "application/manifest+json" :
                         path.endsWith(".ttf") ? "font/ttf" : "application/octet-stream";
                 return new WebResourceResponse(type, type.startsWith("text") || path.endsWith(".js") ?
                         "UTF-8" : null, new ByteArrayInputStream(data));
@@ -112,7 +113,7 @@ public final class KeepActivity extends Activity {
     }
 
     private void failed() {
-        if (!isDestroyed()) new AlertDialog.Builder(this).setTitle("Unable to load Underkeep")
+        if (!isDestroyed()) new AlertDialog.Builder(this).setIcon(getApplicationInfo().icon).setTitle("Unable to load Underkeep")
                 .setMessage("Update Android System WebView and reopen the game.")
                 .setPositiveButton("Close", (d,i) -> finish()).show();
     }
@@ -146,7 +147,7 @@ public final class KeepActivity extends Activity {
     private void offer() {
         if (!foreground || offered || !ready || !home() || isDestroyed()) return;
         offered = true;
-        new AlertDialog.Builder(this).setTitle("Underkeep update downloaded")
+        new AlertDialog.Builder(this).setIcon(getApplicationInfo().icon).setTitle("Underkeep update downloaded")
                 .setMessage("Install the new Android version? Your saved dungeon stays on this device.")
                 .setNegativeButton("Later", null)
                 .setPositiveButton("Install", (dialog,i) -> {

@@ -1,0 +1,16 @@
+{
+  "id": "../",
+  "name": "Underkeep",
+  "short_name": "Underkeep",
+  "description": "Carve out a dungeon, command your minions and defend the Dungeon Heart.",
+  "scope": "../",
+  "start_url": "../",
+  "display": "standalone",
+  "background_color": "#08080b",
+  "theme_color": "#08080b",
+  "icons": [
+    { "src": "brand/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "brand/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "brand/maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

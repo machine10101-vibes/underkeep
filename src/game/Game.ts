@@ -290,7 +290,8 @@ export class Game {
   private lastPaint: Vec2 | null = null;
   /** First tile of a Dig/Claim/Fortify stroke decides paint vs erase. */
   private paintStroke: 'set' | 'clear' | null = null;
-  /** Click vs drag: paint starts after the pointer actually moves. */
+  private paintedTiles = new Set<number>();
+  /** A rally drag has just one destination. Commit it on release. */
   private pendingPaintTile: Vec2 | null = null;
   private paintStartClient: { x: number; y: number } | null = null;
   private paintMoved = false;
@@ -378,6 +379,7 @@ export class Game {
         this.keys.clear();
         this.cancelTouch();
         this.paint = false;
+        this.pendingPaintTile = null;
         this.midPan = null;
         this.cancelPlacement();
         this.cancelBoxSelect();
@@ -591,6 +593,7 @@ export class Game {
     this.saveAcc = 0;
     this.keys.clear();
     this.cancelTouch();
+    this.pendingPaintTile = null;
     this.paint = this.paintMoved = false;
     this.paintStartClient = this.lastPaint = this.paintStroke = null;
     this.gold = 600;
@@ -1331,6 +1334,10 @@ export class Game {
       const hit = this.pointerToWorld(e, canvas) ?? new THREE.Vector3();
 
       if (e.button === 2) {
+        if (this.pendingPaintTile) {
+          this.pendingPaintTile = null;
+          return;
+        }
         this.cancelBoxSelect();
         if (this.placeStart) {
           this.cancelPlacement();
@@ -1364,6 +1371,10 @@ export class Game {
           this.placeStart = { ...tp };
           this.placeEnd = { ...tp };
           this.updatePlacement(e);
+          return;
+        }
+        if (this.tool === 'rally') {
+          this.pendingPaintTile = tp;
           return;
         }
         // Paint the first tile immediately so a click feels instant; drag continues the stroke
@@ -1401,11 +1412,10 @@ export class Game {
         }
         this.cancelBoxSelect();
       }
-      if (this.pendingPaintTile && this.tool !== 'select' && !this.gameOver) {
-        this.paint = true;
-        this.paintStroke = null;
-        this.lastPaint = null;
-        this.paintToward(this.pendingPaintTile);
+      if (this.pendingPaintTile && e.button === 0 && this.tool === 'rally' &&
+          !this.hud.isModalOpen() && !this.gameOver && !this.studio?.isOpen()) {
+        const end = this.pointerToTile(e,canvas);
+        if (end) this.applyTool(end.x,end.y);
       }
       this.pendingPaintTile = null;
       this.paintStartClient = null;
@@ -1579,7 +1589,9 @@ export class Game {
         this.touchMoved = true;
         this.clearLongPress();
 
-        if (this.tool !== 'select' && !this.held) {
+        if (this.tool === 'rally' && !this.held) {
+          this.touchMode = 'paint';
+        } else if (this.tool !== 'select' && !this.held) {
           // paint with current tool, starting from the tile the finger first touched
           this.touchMode = 'paint';
           const startTp = this.pointerToTile(this.touchStartClient, canvas);
@@ -1609,7 +1621,7 @@ export class Game {
           if (this.placeStart) {
             this.placeEnd = tp;
             this.updatePlacement(p);
-          } else {
+          } else if (this.tool !== 'rally') {
             this.paintToward(tp);
           }
         }
@@ -1659,6 +1671,10 @@ export class Game {
           const hit = this.pointerToWorld(point, canvas);
           if (tp && hit) this.handlePrimaryAt(tp.x, tp.y, hit);
         }
+      }
+      if (enabled && mode === 'paint' && this.tool === 'rally') {
+        const end = e.changedTouches[0] && this.pointerToTile(e.changedTouches[0],canvas);
+        if (end) this.applyTool(end.x,end.y);
       }
       if (mode === 'paint' && this.placeStart && enabled) this.commitPlacement();
       else this.cancelPlacement();
@@ -1840,6 +1856,14 @@ export class Game {
 
   /** Esc backs out one step at a time: panel, drag, spell, tool, selection — then the menu. */
   private handleEscape(): void {
+    if (this.pendingPaintTile || this.touchMode === 'paint') {
+      this.pendingPaintTile = null;
+      this.cancelTouch();
+      this.cancelPlacement();
+      this.paint = false;
+      this.lastPaint = null;
+      return;
+    }
     if (this.possessed) {
       this.exitPossession();
       return;
@@ -1873,6 +1897,7 @@ export class Game {
   /** One place that changes the tool, whether from a hotkey, the toolbar or code. */
   private setTool(t: ToolMode, syncHud = true): void {
     const changed = this.tool !== t;
+    if (changed && this.touchMode !== 'none') this.cancelTouch();
     this.cancelPlacement();
     this.tool = t;
     if (syncHud) this.hud.setActiveTool(t);
@@ -1916,6 +1941,10 @@ export class Game {
 
   /* -------------------------------------------------------------- placement */
 
+  private canLayRoom(t: Tile): boolean {
+    return t.kind === TileKind.Claimed && t.room === RoomType.None && t.door === DoorState.None;
+  }
+
   /** Tiles under the dragged rectangle, nearest the first corner first. */
   private placementCells(): Array<{ x: number; y: number; ok: boolean }> {
     const a = this.placeStart;
@@ -1933,7 +1962,7 @@ export class Game {
       for (let x = x0; x <= x1; x++) {
         const t = this.grid.get(x, y);
         if (!t) continue;
-        out.push({ x, y, ok: t.kind === TileKind.Claimed && t.room === RoomType.None });
+        out.push({ x, y, ok: this.canLayRoom(t) });
       }
     }
     out.sort(
@@ -2430,7 +2459,12 @@ export class Game {
       actions.push(order.action);
       d.note = order.note;
     }
-    if (d.sellable) actions.push({ id: 'sell', label: 'Sell', icon: 'sell' });
+    if (d.sellable) {
+      const sale = this.salePlan(tile);
+      actions.push({ id: 'sell', label: sale.allowed ? 'Sell · ' + sale.amount + 'g' : 'Vault full',
+        icon: 'sell', disabled: !sale.allowed, title: sale.hint });
+      if (!sale.allowed) d.note = sale.hint;
+    }
     this.hud.showInspector({
       kind: d.title,
       job: tile.kind === TileKind.Heart ? 'The keep itself' : tile.room !== RoomType.None ? 'Room' : 'Fixture',
@@ -3290,27 +3324,9 @@ export class Game {
         verdict = 'bad';
       }
     } else if (this.tool === 'sell') {
-      const can =
-        tile.kind !== TileKind.Heart &&
-        tile.kind !== TileKind.HeroGate &&
-        tile.room !== RoomType.Portal &&
-        (tile.room !== RoomType.None || tile.door !== DoorState.None || tile.trap !== TrapType.None || tile.rally);
-      if (can) {
-        const refund =
-          tile.door !== DoorState.None
-            ? Math.floor(DOOR_COST * 0.5)
-            : tile.trap !== TrapType.None
-              ? Math.floor((tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST) * 0.5)
-              : tile.rally
-                ? Math.floor(RALLY_COST * 0.5)
-                : Math.floor(ROOM_COST[tile.room] * 0.5);
-        info.hint = tile.rally && this.spellRally && tile.door === DoorState.None && tile.trap === TrapType.None
-          ? 'Lower the spell banner · no refund' : `Click to sell for ${refund}g`;
-        verdict = 'ok';
-      } else {
-        info.hint = 'Nothing here to sell';
-        verdict = 'bad';
-      }
+      const sale = this.salePlan(tile);
+      info.hint = sale.hint;
+      verdict = sale.allowed ? 'ok' : 'bad';
     } else if (this.tool === 'bridgeWood' || this.tool === 'bridgeStone') {
       const can = this.grid.canPlaceBridge(tp.x, tp.y);
       info.hint = can ? 'Click to lay a bridge' : 'Bridges span lava or water, from a bank you can walk on';
@@ -3338,9 +3354,9 @@ export class Game {
       const room = ROOM_BY_TOOL[this.tool];
       if (room !== undefined) {
         const cost = ROOM_COST[room];
-        const can = tile.kind === TileKind.Claimed && tile.room === RoomType.None;
+        const can = this.canLayRoom(tile);
         if (!can) {
-          info.hint = tile.room !== RoomType.None ? 'Already a room — sell it first' : 'Rooms need claimed floor';
+          info.hint = tile.door ? 'Sell the door first' : tile.room !== RoomType.None ? 'Already a room — sell it first' : 'Rooms need claimed floor';
           verdict = 'bad';
         } else if (this.gold < cost) {
           info.hint = `${ROOM_NAMES[room]} costs ${cost}g a tile`;
@@ -3779,7 +3795,17 @@ export class Game {
    * Isometric ray picks can jump to a distant cube — ignore those so we
    * never auto-highlight blocks the keeper did not sweep.
    */
+  private paintOnce(x: number, y: number): void {
+    // Crossing the same square twice must not toggle a newly placed
+    // door or sell the floor beneath a trap removed in this gesture.
+    const key = y * this.grid.width + x;
+    if (this.paintedTiles.has(key)) return;
+    this.paintedTiles.add(key);
+    this.applyTool(x,y);
+  }
+
   private paintToward(tp: Vec2): void {
+    if (!this.lastPaint) this.paintedTiles.clear();
     if (this.lastPaint) {
       const cheb = Math.max(Math.abs(tp.x - this.lastPaint.x), Math.abs(tp.y - this.lastPaint.y));
       if (cheb === 0) return;
@@ -3787,10 +3813,10 @@ export class Game {
       if (cheb === 2) {
         const mx = this.lastPaint.x + Math.sign(tp.x - this.lastPaint.x);
         const my = this.lastPaint.y + Math.sign(tp.y - this.lastPaint.y);
-        if (mx !== this.lastPaint.x || my !== this.lastPaint.y) this.applyTool(mx, my);
+        if (mx !== this.lastPaint.x || my !== this.lastPaint.y) this.paintOnce(mx, my);
       }
     }
-    this.applyTool(tp.x, tp.y);
+    this.paintOnce(tp.x, tp.y);
     this.lastPaint = { ...tp };
   }
 
@@ -3803,13 +3829,19 @@ export class Game {
   }
 
   /** Click toggles a mark; a drag keeps the first tile's paint-or-erase choice. */
-  private applyMarkStroke(tile: { mark: MarkType }, mark: MarkType): void {
+  private applyMarkStroke(tile: Tile, mark: MarkType): void {
     if (this.paint) {
       if (!this.paintStroke) this.paintStroke = tile.mark === mark ? 'clear' : 'set';
+      if (this.paintStroke === 'clear' && tile.mark !== mark) return;
       tile.mark = this.paintStroke === 'clear' ? MarkType.None : mark;
     } else {
       tile.mark = mark;
     }
+    if (tile.mark === MarkType.Dig && tile.fortified) {
+      tile.fortified = false;
+      this.requestStructuralRebuild();
+    }
+    if (mark === MarkType.Claim) tile.claimOrder = tile.mark === MarkType.None ? 'canceled' : undefined;
     this.marksDirty = true;
     this.flushMarks();
     this.audio.play('mark');
@@ -3823,7 +3855,6 @@ export class Game {
       this.sellAt(x, y);
     } else if (this.tool === 'dig') {
       if (isDiggableKind(tile.kind)) {
-        if (tile.fortified) tile.fortified = false;
         this.applyMarkStroke(tile, MarkType.Dig);
         if (tile.digProgress <= 0) tile.digProgress = 0;
       } else if (!this.lastPaint && tile.kind === TileKind.Rock) {
@@ -3832,13 +3863,11 @@ export class Game {
     } else if (this.tool === 'claim') {
       if (tile.kind === TileKind.Dirt) {
         this.applyMarkStroke(tile, MarkType.Claim);
-        // Respect an explicit untag even when this dirt borders owned land.
-        tile.claimOrder = tile.mark === MarkType.None ? 'canceled' : undefined;
       } else if (!this.lastPaint && tile.kind !== TileKind.Claimed && tile.kind !== TileKind.Heart) {
         this.deny(MENTOR_LINES.cannotClaim);
       }
     } else if (this.tool === 'fortify') {
-      if (tile.kind === TileKind.Earth && this.grid.hasAdjacentClaimed(x, y)) {
+      if (tile.kind === TileKind.Earth && !tile.fortified && this.grid.hasAdjacentClaimed(x, y)) {
         this.applyMarkStroke(tile, MarkType.Fortify);
       } else if (!this.lastPaint && (tile.kind === TileKind.Gold || tile.kind === TileKind.Gem || tile.kind === TileKind.Rock || tile.fortified)) {
         this.deny(MENTOR_LINES.cannotFortify);
@@ -3934,8 +3963,8 @@ export class Game {
       }
       const room = roomMap[this.tool];
       if (room) {
-        if (tile.kind !== TileKind.Claimed || tile.room !== RoomType.None) {
-          if (!this.lastPaint) this.deny(MENTOR_LINES.cannotRoom);
+        if (!this.canLayRoom(tile)) {
+          if (!this.lastPaint) this.deny(tile.door ? 'Sell the door first.' : MENTOR_LINES.cannotRoom);
           return;
         }
         const cost = ROOM_COST[room];
@@ -4616,58 +4645,70 @@ export class Game {
     return portalCapacity(this.grid.countClaimedRoom(RoomType.Portal));
   }
 
+  /** Price the top fixture first. Only selling the Treasury floor
+   * itself can reduce vault capacity. Never strand already banked gold. */
+  private salePlan(tile: Tile) {
+    const denied = (hint: string) => ({allowed:false, hint, amount:0, refund:0});
+    if (tile.kind === TileKind.Heart) return denied(MENTOR_LINES.cannotSell);
+    if (tile.kind === TileKind.HeroGate) return denied(MENTOR_LINES.gateCannotSell);
+    let price: number;
+    let capacity = this.vaultCap();
+    if (tile.door) price = DOOR_COST;
+    else if (tile.trap) price = tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST;
+    else if (tile.rally) price = this.spellRally ? 0 : RALLY_COST;
+    else {
+      if (tile.room === RoomType.Portal) return denied(MENTOR_LINES.portalCannotSell);
+      if (tile.room === RoomType.None) return denied(MENTOR_LINES.cannotSell);
+      if (tile.room === RoomType.Treasury) {
+        capacity = goldCapacity(this.grid.countRoom(RoomType.Treasury) - 1);
+        if (this.gold > capacity)
+          return denied('Build more Treasury or spend ' + Math.ceil(this.gold - capacity) + 'g before selling this tile.');
+      }
+      price = ROOM_COST[tile.room];
+    }
+    const refund = Math.floor(price / 2);
+    const amount = Number(Math.min(refund, Math.max(0, capacity - this.gold)).toFixed(2));
+    const hint = !refund ? 'Lower the spell banner · no refund' :
+      'Click to sell for ' + amount + 'g' + (amount < refund ? ' · vault space limited' : '');
+    return {allowed:true, hint, amount, refund};
+  }
+
   private sellAt(x: number, y: number): void {
     const tile = this.grid.get(x, y);
     if (!tile) return;
-    if (tile.kind === TileKind.Heart) {
-      if (!this.lastPaint) this.deny(MENTOR_LINES.cannotSell);
+    const sale = this.salePlan(tile);
+    if (!sale.allowed) {
+      if (!this.lastPaint) this.deny(sale.hint);
       return;
     }
-    if (tile.room === RoomType.Portal) {
-      if (!this.lastPaint) this.deny(MENTOR_LINES.portalCannotSell);
-      return;
-    }
-    if (tile.kind === TileKind.HeroGate) {
-      if (!this.lastPaint) this.deny(MENTOR_LINES.gateCannotSell);
-      return;
-    }
-    // Bank the refund and say what actually reached the vault (a full vault keeps the rest out)
-    const settle = (refund: number) => {
-      const got = this.addGold(refund);
+    const settle = () => {
+      const got = this.addGold(sale.refund);
       this.requestStructuralRebuild();
       const w = this.grid.tileToWorld(x, y);
-      if (got > 0) this.floatWorld(w.x, w.z, `+${got}g`, '#ffd24a');
+      if (got > 0) this.floatWorld(w.x, w.z, `+${sale.amount}g`, '#ffd24a');
       this.renderer.spawnPuff(w.x, 0.25, w.z, 0xc8b090, 8);
       this.audio.play('gold');
-      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(got)));
-      if (got < refund) this.mentioneOnce('treasuryFull', MENTOR_LINES.treasuryFull);
+      this.hud.sayNow(MENTOR_LINES.sellRoom.replace('%g', String(sale.amount)));
+      if (got < sale.refund) this.mentioneOnce('treasuryFull', MENTOR_LINES.treasuryFull);
       this.saveNow();
     };
     if (tile.door !== DoorState.None) {
       tile.door = DoorState.None;
       this.dropDoor(x, y);
-      settle(Math.floor(DOOR_COST * 0.5));
+      settle();
       return;
     }
     if (tile.trap !== TrapType.None) {
-      // Spike plates are cheaper than a sentry — refund half of what this trap cost
-      const base = tile.trap === TrapType.Spike ? SPIKE_COST : SENTRY_COST;
       tile.trap = TrapType.None;
       this.clearTrap(x,y);
-      settle(Math.floor(base * 0.5));
+      settle();
       return;
     }
     if (tile.rally) {
-      const refund = !this.spellRally;
-      this.lowerBanner(refund);
-      if (refund) settle(Math.floor(RALLY_COST * 0.5));
+      this.lowerBanner(sale.refund > 0);
+      if (sale.refund) settle();
       return;
     }
-    if (tile.room === RoomType.None) {
-      if (!this.lastPaint) this.deny(MENTOR_LINES.cannotSell);
-      return;
-    }
-    const refund = Math.floor(ROOM_COST[tile.room] * 0.5);
     if (tile.room === RoomType.Lair) {
       for (const c of this.creatures) if (c.bedKey === `${x},${y}`) this.releaseBed(c);
     }
@@ -4681,7 +4722,7 @@ export class Game {
     tile.room = RoomType.None;
     if (soldHatchery) this.regenHatcheryFood(0);
     this.mana = Math.min(this.mana, this.maxMana());
-    settle(refund);
+    settle();
   }
 
   private sightRadius(): number { return this.researchRank >= 4 ? 6 : this.researchRank >= 2 ? 5 : 4; }
@@ -4763,6 +4804,10 @@ export class Game {
     tile.rally = true;
     for (const c of this.creatures) {
       if (!c.alive || c.held || c.knockedOut || c.isPrisoner || c === this.possessed) continue;
+      // Only Call to Arms can interrupt a committed job. Ordinary
+      // banners recruit off-duty defenders and leave paid orders intact.
+      if (!bySpell && (this.isSulking(c) ||
+          (c.job !== JobType.Idle && c.job !== JobType.Wander && c.job !== JobType.Guard))) continue;
       if (this.isMusterFighter(c) && this.guardBanner(c, tile) && bySpell)
         c.speedBuff = Math.max(c.speedBuff, 4);
     }
@@ -9470,12 +9515,13 @@ export class Game {
       }
 
       // A purchased flag attracts off-duty fighters after their regular work.
-      if (rallyTile && !this.spellRally &&
+      if (rallyTile && !this.spellRally && !this.isSulking(c) &&
           (isFighter || c.kind === CreatureKind.Skitterwing || c.kind === CreatureKind.Gravemage) &&
           this.guardBanner(c, rallyTile)) continue;
 
-      // Guard Room — idle fighters hold post when not training
-      if (isFighter && !this.isSulking(c) && this.grid.countRoom(RoomType.Guard) > 0 && c.trainNeed <= 35) {
+      // Eligible training already took precedence above. An unmet need
+      // alone must not pull a guard off duty when they cannot train.
+      if (isFighter && !this.isSulking(c) && this.grid.countRoom(RoomType.Guard) > 0) {
         const t = this.findRoomTile(RoomType.Guard, c.x, c.y, c);
         if (t) {
           c.job = JobType.Guard;

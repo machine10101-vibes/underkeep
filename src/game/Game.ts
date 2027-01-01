@@ -2456,8 +2456,14 @@ export class Game {
     }
     const order = this.roomOrder(x, y);
     if (order) {
-      actions.push(order.action);
-      d.note = order.note;
+      const support = this.supportOrder(x,y);
+      if (support) {
+        actions.unshift({...order.action, preview:order.note}, {...support.action, preview:support.note});
+        d.note = '';
+      } else {
+        actions.push(order.action);
+        d.note = order.note;
+      }
     }
     if (d.sellable) {
       const sale = this.salePlan(tile);
@@ -2513,12 +2519,13 @@ export class Game {
         const patient = this.roomStaff(tile.room, JobType.Sleep)
           .filter(c => c.hp < c.maxHp && this.bedOwners.get(this.doorKey(c.x,c.y)) === c.id)
           .sort((a,b) => a.hp/a.maxHp - b.hp/b.maxHp)[0];
-        const heal = patient ? Math.min(30, patient.maxHp-patient.hp) : 0;
+        const heal = patient ? Math.min(30, patient.maxHp-patient.hp, 2*Math.floor(this.mana)) : 0;
         const cost = Math.ceil(heal / 2);
         return {
-          action: { id:'triage', icon, label: patient ? `Triage · ${cost} mana` : 'No injured sleepers',
-            disabled: !patient || this.mana < cost },
-          note: 'Heal the sleeper with the lowest health percentage for up to 30 HP. Each mana restores up to 2 HP.',
+          action: { id:'triage', icon, label: !patient ? 'Triage · No injuries' : !cost ? 'Triage · Need 1 mana' : `Triage · ${cost} mana`,
+            disabled: !patient || !cost },
+          note: heal ? `+${Math.ceil(heal)} HP for ${KIND_NAMES[patient.kind]} · lowest health first.` :
+            'Heal an injured sleeper up to 30 HP at 2 HP per mana.',
           run: () => {
             this.mana -= cost;
             patient.hp += heal;
@@ -2531,28 +2538,33 @@ export class Game {
         const student = this.roomStaff(tile.room, JobType.Train)
           .filter(c => c.level < 4 && c.trainingProgress <= 6)
           .sort((a,b) => a.trainingProgress - b.trainingProgress)[0];
+        const points = Math.min(2,Math.floor(this.hatcheryFood));
         return {
-          action: { id:'drill', icon, label: !student ? 'No eligible trainee' : 'Drill · 2 food',
-            disabled: !student || this.hatcheryFood < 2 },
-          note: 'Give the least advanced active trainee 2 of 8 progress points. Requires at least 2 points left. Normal training finishes the level.',
+          action: { id:'drill', icon, label: !student ? 'Drill · No trainee' : !points ? 'Drill · Need 1 food' : `Drill · ${points} food`,
+            disabled: !student || !points },
+          note: student && points ? `+${points} progress for ${KIND_NAMES[student.kind]} · currently ${student.trainingProgress.toFixed(1)}/8.` :
+            'Train a minion below level 4 with at least 2 points left. One food per point.',
           run: () => {
-            this.hatcheryFood -= 2;
-            student.trainingProgress += 2;
-            this.floatWorld(student.wx, student.wz, '+2 DRILL', '#ffd880');
-            return 'Drill · ' + (KIND_NAMES[student.kind] ?? 'Minion') + ' gained 2 training points.';
+            this.hatcheryFood -= points;
+            student.trainingProgress += points;
+            this.floatWorld(student.wx, student.wz, '+' + points + ' DRILL', '#ffd880');
+            return 'Drill · +' + points + ' progress';
           }
         };
       }
       case RoomType.Guard: {
         const watch = this.roomStaff(tile.room, JobType.Guard).filter(c => c.bulwarkFor <= 0);
+        const cost = this.mana >= 18 ? 18 : 9;
         return {
-          action: { id:'shieldwall', icon, label: watch.length ? 'Shield wall · 18 mana' : 'No unshielded guards',
-            disabled: !watch.length || this.mana < 18 },
-          note: 'All unshielded guards at their posts take 40% less damage for 6 seconds. Existing shields keep their duration.',
+          action: { id:'shieldwall', icon, label: !watch.length ? 'Shield wall · No eligible guard' :
+            this.mana < cost ? 'Shield wall · Need 9 mana' : `Shield wall · ${cost} mana`,
+            disabled: !watch.length || this.mana < cost },
+          note: watch.length ? `−40% damage taken by ${watch.length} posted guard${watch.length===1?'':'s'} for ${cost/3}s.` :
+            'Requires a guard on duty without an active shield.',
           run: () => {
-            this.mana -= 18;
+            this.mana -= cost;
             for (const guard of watch) {
-              guard.bulwarkFor = 6;
+              guard.bulwarkFor = cost/3;
               this.renderer.spawnFx(new THREE.Vector3(guard.wx,0.7,guard.wz),0x61d8ff,0.52);
             }
             return 'Shield wall · ' + watch.length + ' protected';
@@ -2597,16 +2609,22 @@ export class Game {
       }
       case RoomType.Hatchery: {
         const hungry = this.creatures.filter(c => c.alive && !c.isWorker && !c.isHero && !c.isPrisoner &&
-          !c.knockedOut && !c.held && c.hunger >= 35).sort((a,b) => b.hunger - a.hunger);
+          !c.knockedOut && !c.held && c.hunger >= 35).sort((a,b) => b.hunger - a.hunger || a.hp/a.maxHp - b.hp/b.maxHp);
         const guests = hungry.slice(0, Math.min(3, Math.floor(this.hatcheryFood / 2)));
         const cost = guests.length * 2;
         return {
-          action: { id: 'banquet', icon, label: cost ? 'Feast · ' + cost + ' food' : hungry.length ? 'Need 2 food' : 'All fed', disabled: !cost },
-          note: 'Feed up to three of the hungriest minions. Each meal costs 2 food for −35 hunger, +8 mood and up to 10 HP.',
+          action: { id: 'banquet', icon, label: cost ? 'Feast · ' + cost + ' food' : hungry.length ? 'Feast · Need 2 food' : 'Feast · All fed', disabled: !cost },
+          note: guests.length ? `Feed ${guests.length} · −35 hunger, +8 mood and up to 10 HP each.` : 'Feed up to 3 with 35+ hunger. Wounded first on ties.',
           run: () => {
             this.hatcheryFood -= cost;
             for (const guest of guests) {
               guest.hunger -= 35;
+              if (guest.job === JobType.Eat && guest.hunger < 5) {
+                guest.job = JobType.Idle;
+                guest.jobTarget = null;
+                guest.eatAnnounced = false;
+                guest.setPath(null);
+              }
               guest.hp = Math.min(guest.maxHp, guest.hp + 10);
               this.safeMood(guest, guest.mood + 8);
               this.renderer.spawnCareSparks(guest.wx, guest.wz, 'feast', true);
@@ -2638,13 +2656,14 @@ export class Game {
         };
       }
       case RoomType.Temple: {
-        const repair = Math.min(40, HEART_MAX_HP - this.heartHp);
         const prayer = this.roomStaff(RoomType.Temple, JobType.Pray).length > 0;
-        const cost = Math.ceil(repair * (prayer ? 0.8 : 1));
+        const rate = prayer ? .8 : 1;
+        const repair = Math.min(40, HEART_MAX_HP - this.heartHp, Math.floor(Math.floor(this.mana)/rate));
+        const cost = Math.ceil(repair * rate);
         return {
-          action: { id: 'mend', icon, label: cost ? 'Mend · ' + cost + ' mana' : 'Full health',
+          action: { id: 'mend', icon, label: cost ? 'Mend · ' + cost + ' mana' : this.heartHp >= HEART_MAX_HP ? 'Mend · Full health' : 'Mend · Need 1 mana',
             disabled: !cost || this.heartHp <= 0 || this.mana < cost },
-          note: 'Restore up to 40 Heart HP. ' + (prayer ? 'Prayer saves 20% mana, rounded up.' : 'Assign a worshipper for a 20% mana discount.'),
+          note: (repair ? `+${Math.ceil(repair)} Heart HP. ` : 'Restore up to 40 Heart HP. ') + (prayer ? 'Prayer saves 20%, rounded up.' : 'Prayer cuts cost by 20%.'),
           run: () => {
             this.heartHp += repair;
             this.mana -= cost;
@@ -2667,6 +2686,97 @@ export class Game {
             return 'Treasury exchange · +' + amount + ' mana';
           }
         };
+      }
+    }
+  }
+
+  /** An alternative use for the same room. Quotes are side-effect free. */
+  private supportOrder(x: number, y: number): ReturnType<Game['roomOrder']> {
+    const tile = this.grid.get(x,y);
+    if (!tile?.explored || tile.kind !== TileKind.Claimed || this.gameOver) return;
+    const icon = ROOM_ICONS[tile.room];
+    const quote = (id: string, name: string, cost: string, blocked: string, note: string, run: () => string) => ({
+      action: { id, icon, label: name + ' · ' + (blocked || cost), disabled: !!blocked }, note, run
+    });
+    switch (tile.room) {
+      case RoomType.Lair: {
+        const resting = this.roomStaff(tile.room, JobType.Sleep)
+          .filter(c => c.hp >= c.maxHp * .95 && c.sleepNeed >= 40 && this.bedOwners.get(this.doorKey(c.x,c.y)) === c.id)
+          .sort((a,b) => b.sleepNeed - a.sleepNeed);
+        const group = resting.slice(0, Math.min(3,Math.floor(this.hatcheryFood)));
+        return quote('reveille','Reveille',group.length + ' food',
+          !resting.length ? 'No fit sleepers' : !group.length ? 'Need 1 food' : '',
+          group.length ? 'Fully rest and wake ' + group.length + ' with 6s of speed. Beds stay assigned.' :
+            'Wake up to 3 sleepers at 95% HP or better and 40+ fatigue. One food each.', () => {
+            this.hatcheryFood -= group.length;
+            for (const c of group) {
+              c.sleepNeed = 0;
+              c.job = JobType.Idle;
+              c.jobTarget = null;
+              c.setPath(null);
+              c.speedBuff = Math.max(6,c.speedBuff);
+              this.floatWorld(c.wx,c.wz,'RISE','#ffe493');
+            }
+            return 'Reveille · ' + group.length + ' rested';
+          });
+      }
+      case RoomType.Hatchery: {
+        const space = Math.floor(this.foodCapacity() - this.hatcheryFood);
+        const amount = Math.min(4,space,Math.floor(this.spareGold()/8));
+        return quote('provisions','Provisions',amount*8 + 'g',
+          space < 1 ? 'Storage full' : amount < 1 ? 'Need 8g' : '',
+          (amount > 0 ? '+' + amount + ' food' : 'Buy up to 4 food') + ' at 8g each. Reserved wages stay safe.', () => {
+            this.gold -= amount*8;
+            this.hatcheryFood += amount;
+            return 'Provisions · +' + amount + ' food';
+          });
+      }
+      case RoomType.Training: {
+        const group = this.roomStaff(tile.room, JobType.Train).filter(c => c.bloodedFor <= 0)
+          .sort((a,b) => b.trainingProgress - a.trainingProgress).slice(0,3);
+        return quote('warpaint','War paint','12 mana',
+          !group.length ? 'No eligible trainee' : this.mana < 12 ? 'Need 12 mana' : '',
+          '+20% damage for 15s on ' + (group.length === 1 ? '1 trainee.' : (group.length || 'up to 3') + ' trainees.') + ' Training continues.', () => {
+            this.mana -= 12;
+            for (const c of group) {
+              c.bloodedFor = 15;
+              this.floatWorld(c.wx,c.wz,'+20% ATK','#ff916d');
+            }
+            return 'War paint · ' + group.length + ' empowered';
+          });
+      }
+      case RoomType.Guard: {
+        const guards = this.roomStaff(tile.room, JobType.Guard);
+        const shots = this.activeRaiders().filter(h => h.stunTimer <= 0 && this.grid.get(h.x,h.y)?.explored)
+          .flatMap(h => guards.filter(c => this.withinSight(c,h,5))
+            .map(c => ({ h, d:Math.hypot(c.x-h.x,c.y-h.y) })));
+        const target = shots.sort((a,b) => b.h.goldCarried-a.h.goldCarried || a.d-b.d)[0]?.h;
+        return quote('pin','Pin','1 sentry kit',!guards.length ? 'Post a guard' :
+          !target ? 'No target' : this.sentryKits < 1 ? 'Need a sentry kit' : '',
+          'Stun ' + (target ? KIND_NAMES[target.kind] || 'a raider' : 'a raider') + ' for 3s within 5 clear tiles. Gold carriers first.', () => {
+            this.sentryKits--;
+            target.stunTimer = 3;
+            this.renderer.spawnFx(new THREE.Vector3(target.wx,.7,target.wz),0x68e9ff,.9);
+            return 'Raider pinned · 3s';
+          });
+      }
+      case RoomType.Temple: {
+        const prayer = this.roomStaff(tile.room, JobType.Pray).length;
+        const low = this.creatures.filter(c => c.alive && !c.isWorker && !c.isHero && !c.isPrisoner &&
+          !c.knockedOut && !c.held && c.job !== JobType.Sleep && c.mood < 70 && c.prayerBuff <= 0)
+          .sort((a,b) => a.mood-b.mood);
+        const group = low.slice(0,Math.min(3,Math.floor(this.mana/5)));
+        return quote('vigil','Vigil',group.length*5 + ' mana',
+          !prayer ? 'Need prayer' : !low.length ? 'No low spirits' : !group.length ? 'Need 5 mana' : '',
+          (group.length && prayer ? 'Bless ' + group.length + ' below 70 mood' : 'Bless up to 3 below 70 mood') +
+            ' for 16s. +4 mood/s and +8% damage.', () => {
+            this.mana -= group.length*5;
+            for (const c of group) {
+              c.prayerBuff = 16;
+              this.floatWorld(c.wx,c.wz,'VIGIL','#86ffe1');
+            }
+            return 'Vigil · ' + group.length + ' blessed';
+          });
       }
     }
   }
@@ -2833,6 +2943,11 @@ export class Game {
         case 'skill':
           if (c && c === this.selected) this.useSkill(c);
           break;
+        case 'reveille':
+        case 'provisions':
+        case 'warpaint':
+        case 'pin':
+        case 'vigil':
         case 'triage':
         case 'drill':
         case 'shieldwall':
@@ -2844,7 +2959,8 @@ export class Game {
         case 'mend':
         case 'exchange': {
           if (!t) break;
-          const plan = this.roomOrder(t.x, t.y);
+          const primary = this.roomOrder(t.x, t.y);
+          const plan = primary?.action.id === id ? primary : this.supportOrder(t.x,t.y);
           if (!plan || plan.action.id !== id || plan.action.disabled) break;
           this.hud.sayNow(plan.run());
           this.audio.play('click');
@@ -6423,7 +6539,7 @@ export class Game {
           break;
       }
       return { id, name: ROOM_NAMES[id], icon: ROOM_ICONS[id], tiles, detail, fill,
-        order: this.roomOrder(tile.x,tile.y)?.action };
+        order: this.roomOrder(tile.x,tile.y)?.action, support: this.supportOrder(tile.x,tile.y)?.action };
     }).sort((a,b) => a.name.localeCompare(b.name));
   }
 
@@ -6431,7 +6547,10 @@ export class Game {
     try {
       if (!force && !this.hud.isRosterOpen()) return;
       if (this.hud.isRoomDirectoryOpen()) {
-        this.hud.updateRooms(this.roomDirectory());
+        this.hud.updateRooms(this.roomDirectory(), {
+          food:Math.floor(this.hatcheryFood), cap:this.foodCapacity(), mana:Math.floor(this.mana),
+          gold:Math.floor(this.spareGold()), kits:this.sentryKits
+        });
         return;
       }
       const kindNames: Record<string, string> = {

@@ -54,8 +54,12 @@ mode => {
   tired.missedPay=true;g.mana=20;g.regenMana(1);
   check('unpaid prayer no mana',round(g.mana-20-rate),0);
   check('unpaid prayer no ward',!g.templeWardActive());
-  g.heartHp=400;
+  g.heartHp=400;g.mana=100;
   check('unpaid prayer no mend discount',g.roomOrder(21,20).action.label.includes('40 mana'));
+
+  g.mana=20;g.roomOrder(21,20).run();
+  check('unpaid prayer partial repair at full cost',g.heartHp,420);
+  check('partial mend spends quoted mana',g.mana,0);
 
   // Hero orders, control effects, and reloading while locked in combat.
   for(const kind of ['hero_knight','hero_archer']){

@@ -707,7 +707,9 @@ export class TerrainMesher {
           if (grid.get(tx + 1, ty)?.room === t.room) mask |= 2;
           if (grid.get(tx, ty + 1)?.room === t.room) mask |= 4;
           if (grid.get(tx - 1, ty)?.room === t.room) mask |= 8;
-          this.appendProp(roomPropGeo(t.room, tx, ty, mask), w.x, 0, w.z);
+          // Anchor a single landmark in rectangular rooms, even as they expand east or south.
+          const landmark = mask === 15 && grid.get(tx-2,ty)?.room !== t.room && grid.get(tx,ty-2)?.room !== t.room;
+          this.appendProp(roomPropGeo(t.room, tx, ty, mask, landmark), w.x, 0, w.z);
           if (t.room === RoomType.Portal) features.portals.push({ wx: w.x, wz: w.z });
         }
         if (t.door !== DoorState.None && !inf.wall) {

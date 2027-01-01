@@ -100,7 +100,9 @@
   click('#rooms-largest');
   check(document.querySelector('.room-entry').dataset.roomId==='4','largest room first');
   click('#rooms-ready');
-  check(!row(2) && row(8),'ready filter');
+  check(row(2)?.querySelector('.available')?.textContent.includes('Reveille') && row(8),'ready includes healthy sleeper with food');
+  g.hatcheryFood=0;g.refreshRosterUi(true);
+  check(!row(2) && row(8),'ready filter reacts to food');
   g.mana=0;g.refreshRosterUi(true);
   check(!row(8),'ready filter reacts to mana');
   click('#rooms-ready'); click('[data-room-id="8"]');

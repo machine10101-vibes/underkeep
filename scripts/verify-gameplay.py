@@ -37,6 +37,17 @@ with sync_playwright() as pw:
         Math.random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
         window.requestAnimationFrame = () => 1;""")
     page.goto(URL, timeout=120000)
+    # Opt in to a full, independently seeded three-raid campaign on one map.
+    layout = os.getenv("UNDERKEEP_CAMPAIGN")
+    if layout:
+        assert layout in ("basin", "cleft", "stair")
+        result = page.evaluate(Path(__file__).with_name("verify-endurance.js").read_text(), layout)
+        assert not errors, errors
+        assert result["won"] and result["clears"] == result["loads"] == 3, result
+        assert result["layout"] == layout and not result["raiders"], result
+        print(result)
+        browser.close()
+        raise SystemExit(0)
     results = page.evaluate("""() => {
       const g = window.__underkeep, grid = g.grid;
       const passed = [];
@@ -249,6 +260,7 @@ with sync_playwright() as pw:
     results += page.evaluate(Path(__file__).with_name("verify-reliability.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-campaign.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-continuity.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-systems.js").read_text())
     assert not errors, errors
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

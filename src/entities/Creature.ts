@@ -44,6 +44,8 @@ export class Creature {
   /** Seconds spent waiting on a creature in the next tile. */
   stall = 0;
   workTimer = 0;
+  /** Seconds banked on a kit interrupted by marked work. */
+  kitProgress = 0;
   /** Stable target during the approach to a casualty. Reassigned on load. */
   rescueId = 0;
   /** Paid training seconds carry over between visits and interruptions. */
@@ -596,8 +598,12 @@ export class Creature {
     }
     // A fresh path starts on the tile we already occupy. Skip those nodes in
     // this same step so a job that rebuilds the path cannot pin us in place.
-    const slow = this.slowTimer > 0 ? 0.55 : 1;
-    let remaining = this.speed * (this.speedBuff > 0 ? 1.8 : 1) * slow * TILE_SIZE * dt;
+    // A modifier may expire partway through this frame. Integrate both
+    // durations and their overlap so one 3× step covers the same distance.
+    const fast = Math.min(dt, Math.max(0, this.speedBuff));
+    const slow = Math.min(dt, Math.max(0, this.slowTimer));
+    const travel = dt + 0.8 * fast - 0.45 * slow - 0.8 * 0.45 * Math.min(fast, slow);
+    let remaining = this.speed * TILE_SIZE * travel;
     let guard = 0;
     while (this.pathIndex < this.path.length && guard++ < 6) {
       const target = this.path[this.pathIndex]!;

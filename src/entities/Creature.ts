@@ -37,14 +37,24 @@ export class Creature {
   damage: number;
   level = 1;
 
-  job: JobType = JobType.Idle;
+  private currentJob = JobType.Idle;
+  get job(): JobType { return this.currentJob; }
+  set job(next: JobType) {
+    // The shared work clock is reused by digging, hauling and room jobs.
+    // Bank only unfinished kit work before any interruption replaces it.
+    if (this.currentJob === JobType.Craft && next !== JobType.Craft) {
+      this.kitProgress = this.workTimer;
+      this.workTimer = 0;
+    }
+    this.currentJob = next;
+  }
   jobTarget: Vec2 | null = null;
   path: Vec2[] = [];
   pathIndex = 0;
   /** Seconds spent waiting on a creature in the next tile. */
   stall = 0;
   workTimer = 0;
-  /** Seconds banked on a kit interrupted by marked work. */
+  /** Seconds banked on a kit interrupted by another order. */
   kitProgress = 0;
   /** Stable target during the approach to a casualty. Reassigned on load. */
   rescueId = 0;

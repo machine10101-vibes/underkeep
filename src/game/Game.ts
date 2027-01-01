@@ -305,6 +305,7 @@ export class Game {
   private touchStartClient = { clientX: 0, clientY: 0 };
   private touchMoved = false;
   private longPressTimer: number | null = null;
+  private twoFingerTap = false;
   private pinchStartDist = 0;
   private pinchStartCamY = 0;
   private activeTouches = new Map<number, { clientX: number; clientY: number }>();
@@ -374,6 +375,9 @@ export class Game {
       this.modalHold = open && !this.qaRun;
       if (open) {
         this.keys.clear();
+        this.cancelTouch();
+        this.paint = false;
+        this.midPan = null;
         this.cancelPlacement();
         this.cancelBoxSelect();
       }
@@ -584,8 +588,7 @@ export class Game {
     this.resumeSpeed = 1;
     this.saveAcc = 0;
     this.keys.clear();
-    this.clearLongPress();
-    this.touchMode = 'none';
+    this.cancelTouch();
     this.paint = this.paintMoved = false;
     this.paintStartClient = this.lastPaint = this.paintStroke = null;
     this.gold = 600;
@@ -855,8 +858,9 @@ export class Game {
           hasTalisman: c.hasTalisman,
           bountyPaid: c.bountyPaid,
           isHero: c.isHero,
-          job: c.job,
-          jobTarget: c.jobTarget ? { x: c.jobTarget.x, y: c.jobTarget.y } : null,
+          // Continue returns to the Keeper, just like releasing Possess.
+          job: c === this.possessed ? JobType.Idle : c.job,
+          jobTarget: c !== this.possessed && c.jobTarget ? { x: c.jobTarget.x, y: c.jobTarget.y } : null,
           bedKey: c.bedKey,
           mood: c.mood,
           knockedOut: c.knockedOut,
@@ -904,7 +908,7 @@ export class Game {
       doorsBroken: this.doorsBroken,
       goldStolen: this.goldStolen,
       layout: this.grid.layout,
-      cam: {
+      cam: this.possessCamBackup ? { ...this.possessCamBackup } : {
         tx: this.camTarget.x,
         tz: this.camTarget.z,
         cx: this.renderer.camera.position.x,
@@ -1258,9 +1262,7 @@ export class Game {
     const releaseInput = () => {
       this.keys.clear();
       this.midPan = null;
-      this.activeTouches.clear();
-      this.touchMode = 'none';
-      this.clearLongPress();
+      this.cancelTouch();
       this.paint = false;
       this.lastPaint = this.pendingPaintTile = null;
       this.paintStroke = null;
@@ -1290,7 +1292,7 @@ export class Game {
     canvas.addEventListener('gesturechange', blockGesture as EventListener, { passive: false });
 
     canvas.addEventListener('mousedown', (e) => {
-      if (this.studio?.isOpen()) return;
+      if (this.studio?.isOpen() || this.hud.isModalOpen()) return;
       if (performance.now() < this.ignoreMouseUntil) return;
       if (e.button === 1) {
         // Middle-drag grabs the map
@@ -1461,7 +1463,7 @@ export class Game {
 
     // --- Touch controls ---
     canvas.addEventListener('touchstart', (e) => {
-      if (this.studio?.isOpen()) return;
+      if (this.studio?.isOpen() || this.hud.isModalOpen() || this.gameOver) return;
       e.preventDefault();
       this.ignoreMouseUntil = performance.now() + 600;
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -1476,15 +1478,15 @@ export class Game {
         const [a, b] = touches;
         this.pinchStartDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         this.pinchStartCamY = this.renderer.camera.position.y;
-        if (this.touchMode === 'tap' && !this.touchMoved && performance.now() - this.touchStartTime < 280) {
-          // second finger arrived quickly → treat as two-finger tap (secondary)
-          const tp = this.pointerToTile(this.touchStartClient, canvas);
-          if (tp) {
-            this.handleSecondaryAt(tp.x, tp.y, undefined, true);
-          }
-          this.touchMode = 'none';
-          this.activeTouches.clear();
-          return;
+        // A second finger can start a pinch. Wait until both fingers
+        // lift before treating a short, stationary gesture as a command.
+        if (touches.length === 2 && e.changedTouches.length === 2 && this.touchMode === 'none') {
+          this.touchStartClient = a;
+          this.touchStartTime = performance.now();
+          this.touchMoved = false;
+          this.twoFingerTap = true;
+        } else {
+          this.twoFingerTap = touches.length === 2 && this.touchMode === 'tap' && !this.touchMoved;
         }
         this.touchMode = 'pinch';
         this.paint = false;
@@ -1518,7 +1520,7 @@ export class Game {
     }, { passive: false });
 
     canvas.addEventListener('touchmove', (e) => {
-      if (this.studio?.isOpen()) return;
+      if (this.touchMode === 'none' || this.touchMode === 'longpress' || this.studio?.isOpen()) return;
       e.preventDefault();
       this.ignoreMouseUntil = performance.now() + 600;
       for (let i = 0; i < e.changedTouches.length; i++) {
@@ -1530,6 +1532,7 @@ export class Game {
       if (this.touchMode === 'pinch' || touches.length >= 2) {
         this.clearLongPress();
         this.touchMode = 'pinch';
+        this.twoFingerTap = false;
         if (touches.length >= 2) {
           const [a, b] = touches;
           const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
@@ -1614,33 +1617,26 @@ export class Game {
         this.activeTouches.delete(e.changedTouches[i].identifier);
       }
 
-      if (this.touchMode === 'pinch') {
-        if (this.activeTouches.size < 2) {
-          this.touchMode = this.activeTouches.size === 1 ? 'pan' : 'none';
-          this.pinchStartDist = 0;
-        }
-        if (this.activeTouches.size === 0) {
-          this.touchMode = 'none';
-          this.paint = false;
-          this.lastPaint = null;
-          this.paintStroke = null;
-        }
-        return;
-      }
-
       if (this.activeTouches.size > 0) return;
 
       const mode = this.touchMode;
+      const enabled = !this.gameOver && !this.hud.isModalOpen() && !this.studio?.isOpen();
       this.clearLongPress();
-
-      if (mode === 'tap' && !this.touchMoved && !this.gameOver) {
+      if (enabled && mode === 'pinch' && this.twoFingerTap && performance.now() - this.touchStartTime < 280) {
         const tp = this.pointerToTile(this.touchStartClient, canvas);
-        const hit = this.pointerToWorld(this.touchStartClient, canvas);
-        if (tp && hit) {
-          this.handlePrimaryAt(tp.x, tp.y, hit);
+        if (tp) this.handleSecondaryAt(tp.x, tp.y, undefined, true);
+      }
+      this.pinchStartDist = 0;
+      this.twoFingerTap = false;
+      if (enabled && mode === 'tap') {
+        const point = this.touchMoved ? e.changedTouches[0] : this.touchStartClient;
+        if (point && (!this.touchMoved || (this.held && this.tool === 'select'))) {
+          const tp = this.pointerToTile(point, canvas);
+          const hit = this.pointerToWorld(point, canvas);
+          if (tp && hit) this.handlePrimaryAt(tp.x, tp.y, hit);
         }
       }
-      if (mode === 'paint' && this.placeStart && !this.gameOver) this.commitPlacement();
+      if (mode === 'paint' && this.placeStart && enabled) this.commitPlacement();
       else this.cancelPlacement();
 
       this.touchMode = 'none';
@@ -1655,17 +1651,12 @@ export class Game {
       this.hud.setHoverInfo(null);
     }, { passive: false });
 
-    canvas.addEventListener('touchcancel', (e) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        this.activeTouches.delete(e.changedTouches[i].identifier);
-      }
-      this.clearLongPress();
+    canvas.addEventListener('touchcancel', () => {
+      this.cancelTouch();
       this.cancelPlacement();
-      this.touchMode = 'none';
       this.paint = false;
       this.lastPaint = null;
       this.paintStroke = null;
-      this.pinchStartDist = 0;
     });
 
     // Dedicated pan zone (mobile)
@@ -3001,6 +2992,14 @@ export class Game {
     }
   }
 
+  private cancelTouch(): void {
+    this.activeTouches.clear();
+    this.clearLongPress();
+    this.touchMode = 'none';
+    this.twoFingerTap = false;
+    this.pinchStartDist = 0;
+  }
+
   private clearLongPress(): void {
     if (this.longPressTimer !== null) {
       clearTimeout(this.longPressTimer);
@@ -3019,15 +3018,7 @@ export class Game {
         return;
       }
       if (this.tool === 'select') {
-        if (this.possessed) {
-          // While possessing: click ground to move the vessel
-          this.possessMoveTo(tx, ty);
-          return;
-        }
-        if (this.held) {
-          this.dropHeldAt(tx, ty);
-          return;
-        }
+        // Resolve the armed target before a tap can drop or steer a creature.
         if (this.sightArmed) {
           this.castSightAt(tx, ty);
           return;
@@ -3035,6 +3026,15 @@ export class Game {
         if (this.callArmed) {
           this.callArmed = false;
           this.musterAt(tx, ty);
+          return;
+        }
+        if (this.possessed) {
+          // While possessing: click ground to move the vessel
+          this.possessMoveTo(tx, ty);
+          return;
+        }
+        if (this.held) {
+          this.dropHeldAt(tx, ty);
           return;
         }
         const c = this.creatureAt(tx, ty, hit);
@@ -3105,14 +3105,18 @@ export class Game {
   private handleSecondaryAt(tx: number, ty: number, worldHit?: THREE.Vector3, fromTouch = false): void {
     try {
       if (this.disarmSpells(true)) return;
-      // Hand tool: right-click / long-press = conclusive slap (hovered, selected, or held)
+      // A nearby creature inside the generous pickup radius must not steal
+      // a cancellation aimed at a marked tile. A direct hit still slaps.
+      const tile = this.grid.get(tx, ty);
       if (this.tool === 'select') {
         let c: Creature | null = null;
         if (this.held && !this.held.isHero) {
           c = this.held;
         } else {
           c = this.creatureAt(tx, ty, worldHit);
-          if ((!c || c.isHero) && this.selected && this.selected.alive && !this.selected.isHero) {
+          if (tile?.mark && (c?.x !== tx || c.y !== ty)) {
+            c = null;
+          } else if ((!c || c.isHero) && this.selected && this.selected.alive && !this.selected.isHero) {
             c = this.selected;
           }
         }
@@ -3133,8 +3137,8 @@ export class Game {
           return;
         }
       }
-      const tile = this.grid.get(tx, ty);
       if (tile && tile.mark !== MarkType.None) {
+        if (tile.mark === MarkType.Claim) tile.claimOrder = 'canceled';
         tile.mark = MarkType.None;
         this.marksDirty = true;
         this.flushMarks();
@@ -4021,6 +4025,10 @@ export class Game {
       for (let r = 0; r < 4 && !placed; r++) {
         for (let dy = -r; dy <= r && !placed; dy++) {
           for (let dx = -r; dx <= r && !placed; dx++) {
+            // Dismissal and refunds require an explicit drop on the destination.
+            const fallback = this.grid.get(x + dx, y + dy);
+            if (c.isWorker && fallback?.kind === TileKind.Heart) continue;
+            if (!c.isWorker && !c.isHero && fallback?.room === RoomType.Portal) continue;
             if (this.grid.isWalkable(x + dx, y + dy)) {
               x = x + dx;
               y = y + dy;
@@ -4130,7 +4138,7 @@ export class Game {
           Math.hypot(o.x - x, o.y - y) < 2.5
       );
       if (nearEnemy && !onPit) {
-        c.stunTimer = 1.5;
+        c.stunTimer = Math.max(c.stunTimer, 1.5);
       }
       this.safeMood(c, (Number.isFinite(c.mood) ? c.mood : 72) + 4);
     }
@@ -4548,7 +4556,9 @@ export class Game {
 
   /** Deposit gold; leftover stays with the caller. */
   private addGold(amount: number): number {
-    const n = Math.max(0, Math.floor(amount));
+    // Training spends fractions. A partial deposit can leave less than
+    // one gold in a worker's claws or a captive's remaining ransom.
+    const n = Number.isFinite(amount) ? Math.max(0, amount) : 0;
     if (n <= 0) return 0;
     const room = Math.max(0, this.vaultCap() - this.gold);
     const added = Math.min(n, room);
@@ -5120,6 +5130,10 @@ export class Game {
     if (spell === 'possess') {
       if (this.possessed) {
         this.exitPossession();
+        return;
+      }
+      if (this.possessArmed) {
+        this.disarmSpells(true);
         return;
       }
       if (this.mana < this.manaPrice(POSSESS_COST)) {
@@ -8828,12 +8842,23 @@ export class Game {
     const hy = this.grid.heartPos.y;
     for (const w of workers) {
       if (w.job === JobType.DragPrisoner || w.job === JobType.DragWounded) continue;
-      const threat = this.creatures.find(
-        (h) => h.alive && h.isHero && !h.held && !h.knockedOut && !h.isPrisoner && Math.hypot(h.x - w.x, h.y - w.y) < 5 &&
-          this.canEngage(w,h)
-      );
+      // A farther invader outside the defense zone must not cause a
+      // retreat while a reachable raider is already inside the perimeter.
+      const defending = Math.hypot(w.x - hx, w.y - hy) < 8;
+      let threat: Creature | null = null;
+      let nearHeart = false;
+      let closest = 5;
+      for (const h of this.creatures) {
+        if (!h.alive || !h.isHero || h.held || h.knockedOut || h.isPrisoner) continue;
+        const distance = Math.hypot(h.x - w.x, h.y - w.y);
+        const inside = defending && Math.hypot(h.x - hx, h.y - hy) < 7;
+        if (distance >= 5 || (nearHeart && !inside) || (inside === nearHeart && distance >= closest)) continue;
+        if (!this.canEngage(w,h)) continue;
+        threat = h;
+        nearHeart = inside;
+        closest = distance;
+      }
       if (threat) {
-        const nearHeart = Math.hypot(w.x - hx, w.y - hy) < 8 && Math.hypot(threat.x - hx, threat.y - hy) < 7;
         const busy =
           w.job === JobType.Dig ||
           w.job === JobType.Mine ||
@@ -8841,10 +8866,10 @@ export class Game {
           w.job === JobType.Claim;
         if (nearHeart) {
           // Don't yank diggers off a vein because a hero is merely near the Heart.
-          if (busy && Math.hypot(w.x - threat.x, w.y - threat.y) > 2.5) continue;
+          if (busy && closest > 2.5) continue;
           w.job = JobType.Fight;
           w.jobTarget = { x: threat.x, y: threat.y };
-          if (Math.hypot(w.x - threat.x, w.y - threat.y) > 1.2) {
+          if (closest > 1.2) {
             this.aimPath(w, threat.x, threat.y);
           } else {
             w.setPath(null);
@@ -8869,6 +8894,13 @@ export class Game {
         }
         if (best) this.aimPath(w, best.x, best.y);
         continue;
+      }
+      // The same threat check starts and ends Heart defense. A retreating
+      // raider five or six tiles away used to strand workers in Fight.
+      if (w.job === JobType.Fight) {
+        w.job = JobType.Idle;
+        w.jobTarget = null;
+        w.setPath(null);
       }
     }
 
@@ -8920,32 +8952,6 @@ export class Game {
       }
     }
 
-    // Player marks steal workers off chores (DK2: tagged earth is the order)
-    if (digMarks.length + claimMarks.length + fortMarks.length > 0) {
-      let stolen = false;
-      for (const w of workers) {
-        if (w.job === JobType.Flee || w.job === JobType.DragPrisoner || w.job === JobType.DragWounded) continue;
-        if (w.job === JobType.Dig || w.job === JobType.Mine || w.job === JobType.Haul) continue;
-        if (w.job === JobType.Claim && digMarks.length + claimMarks.length > 0) continue;
-        if (w.job === JobType.Fortify && digMarks.length + claimMarks.length === 0) continue;
-        const desperate = w.hunger > 78 || w.sleepNeed > 82 || w.hp < w.maxHp * 0.4;
-        if ((w.job === JobType.Eat || w.job === JobType.Sleep) && desperate) continue;
-        if (
-          w.job === JobType.Fortify ||
-          w.job === JobType.Claim ||
-          w.job === JobType.Idle ||
-          w.job === JobType.Eat ||
-          w.job === JobType.Sleep
-        ) {
-          w.job = JobType.Idle;
-          w.jobTarget = null;
-          w.setPath(null);
-          stolen = true;
-        }
-      }
-      if (stolen) this.mentioneOnce('marksFirst', MENTOR_LINES.marksFirst);
-    }
-
     const idle = workers.filter(
       (w) => w.job === JobType.Idle || (w.job === JobType.Flee && w.fleeTimer <= 0)
     );
@@ -8954,10 +8960,12 @@ export class Game {
     if (digMarks.length || claimMarks.length || fortMarks.length) {
       idle.push(...workers.filter(w => w.job === JobType.Claim && w.jobTarget &&
         this.grid.get(w.jobTarget.x,w.jobTarget.y)?.claimOrder === 'auto'));
+      if (digMarks.length || claimMarks.length)
+        idle.push(...workers.filter(w => w.job === JobType.Fortify));
       idle.push(...workers.filter(w => w.job === JobType.Craft));
     }
     for (const w of idle) {
-      const background = w.job === JobType.Craft || w.job === JobType.Claim;
+      const background = w.job === JobType.Craft || w.job === JobType.Claim || w.job === JobType.Fortify;
       if (!background) {
         w.job = JobType.Idle;
         w.jobTarget = null;
@@ -8978,6 +8986,7 @@ export class Game {
         .map(m => ({ m, d: Math.abs(m.x - w.x) + Math.abs(m.y - w.y),
           seam: Number(this.grid.get(m.x, m.y)?.kind === TileKind.Gem) }))
         .sort((a, b) => a.seam - b.seam || a.d - b.d);
+      let seam: { face: Vec2; path: Vec2[] } | undefined;
       for (const { m } of digSorted) {
         const face = this.grid.findDiggableFace(m.x, m.y);
         if (!face) continue;
@@ -8989,8 +8998,11 @@ export class Game {
         if (tile.kind === TileKind.Gem && w.goldCarried >= GEM_LOAD) continue;
         const path = this.pathAdjacentFor(w, face.x, face.y);
         if (!path) continue;
-        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
-        w.job = tile.kind === TileKind.Gold || tile.kind === TileKind.Gem ? JobType.Mine : JobType.Dig;
+        if (tile.kind === TileKind.Gem) {
+          seam ??= { face, path };
+          continue;
+        }
+        w.job = tile.kind === TileKind.Gold ? JobType.Mine : JobType.Dig;
         w.jobTarget = face;
         w.setPath(path);
         w.workTimer = 0;
@@ -9008,7 +9020,6 @@ export class Game {
         if (claimedTargets.has(key)) continue;
         const path = this.pathFor(w, m.x, m.y);
         if (!path) continue;
-        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
         w.job = JobType.Claim;
         w.jobTarget = m;
         w.setPath(path);
@@ -9019,13 +9030,14 @@ export class Game {
       }
       if (assigned) continue;
 
+      // Keep the current wall and its clock if no higher priority order is reachable.
+      if (w.job === JobType.Fortify) continue;
       for (const m of fortMarks) {
         const key = `${m.x},${m.y}`;
         if (claimedTargets.has(key)) continue;
         if (!this.grid.isReachableSolid(m.x, m.y)) continue;
         const path = this.pathAdjacentFor(w, m.x, m.y);
         if (!path) continue;
-        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
         w.job = JobType.Fortify;
         w.jobTarget = m;
         w.setPath(path);
@@ -9036,6 +9048,14 @@ export class Game {
       }
       if (assigned) continue;
 
+      if (seam) {
+        w.job = JobType.Mine;
+        w.jobTarget = seam.face;
+        w.setPath(seam.path);
+        w.workTimer = 0;
+        claimedTargets.add(`${seam.face.x},${seam.face.y}`);
+        continue;
+      }
       if (background) continue;
       // Unreachable and already assigned marks leave spare hands for kits.
       if (
@@ -9081,7 +9101,18 @@ export class Game {
           }
         }
         if (best) {
-          const path = this.pathFor(w, best.x, best.y);
+          let path = this.pathFor(w, best.x, best.y);
+          if (!path) {
+            // A disconnected pocket must not hide all other expansion jobs.
+            for (const t of this.grid.reachableTiles(w.x,w.y,this.pathOptsFor(w))) {
+              if (t.kind !== TileKind.Dirt || !t.explored || t.claimOrder === 'canceled' ||
+                  !this.grid.hasAdjacentClaimed(t.x,t.y) || claimedTargets.has(`${t.x},${t.y}`) ||
+                  Math.abs(t.x-w.x) + Math.abs(t.y-w.y) > 18) continue;
+              best = {x:t.x,y:t.y};
+              path = this.pathFor(w,t.x,t.y);
+              break;
+            }
+          }
           if (path) {
             const ct = this.grid.get(best.x, best.y)!;
             if (ct.mark !== MarkType.Claim) {
@@ -9316,7 +9347,8 @@ export class Game {
         if (shop) {
           c.job = JobType.Craft;
           c.jobTarget = shop;
-          c.workTimer = 0;
+          c.workTimer = c.kitProgress;
+          c.kitProgress = 0;
           c.setPath(this.pathFor(c, shop.x, shop.y));
           this.mentioneOnce('forgeWork', MENTOR_LINES.forgeWork);
           continue;
@@ -10614,7 +10646,7 @@ export class Game {
         c.goldCarried -= deposited;
         if (deposited > 0) {
           this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.6, c.wz), 0xffd040, 0.55);
-          this.floatWorld(c.wx, c.wz, `+${Math.floor(deposited)}g`, '#ffd24a');
+          this.floatWorld(c.wx, c.wz, `+${Number(deposited.toFixed(2))}g`, '#ffd24a');
           this.audio.play('gold');
           this.mentioneOnce('firstGold', MENTOR_LINES.firstGold);
         }
@@ -12012,7 +12044,7 @@ export class Game {
       return;
     }
     c.ransomPaid += got;
-    this.floatWorld(c.wx, c.wz, `+${got}g`, '#ffd24a');
+    this.floatWorld(c.wx, c.wz, `+${Number(got.toFixed(2))}g`, '#ffd24a');
     if (c.ransomPaid >= cap) {
       this.hud.sayNow(MENTOR_LINES.ransomPaid.replace('%g', String(cap)));
       this.audio.play('gold');

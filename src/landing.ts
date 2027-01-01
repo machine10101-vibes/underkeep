@@ -13,6 +13,7 @@ let audio = new KeeperAudio();
 const installed = location.hostname === 'appassets.androidplatform.net';
 if (installed) {
   find('.apk').hidden = true;
+  find('#app-icon').hidden = !navigator.userAgent.includes('UnderkeepIcon/1');
   const version = navigator.userAgent.match(/UnderkeepAPK\/([\d.]+)/)?.[1];
   const eyebrow = find('.eyebrow');
   const pass = eyebrow.textContent?.split('·').pop()?.trim();

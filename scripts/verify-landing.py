@@ -34,11 +34,12 @@ with sync_playwright() as pw:
     page.add_init_script("if (location.pathname.endsWith('/game.html')) window.requestAnimationFrame = () => 1")
     def check_brand():
         assert page.locator('link[rel="icon"]').get_attribute('href') == '/underkeep/art/brand/favicon.png'
-        assert page.locator('link[rel="apple-touch-icon"]').get_attribute('href') == '/underkeep/art/brand/launcher-180.png'
+        assert page.locator('link[rel="apple-touch-icon"]').get_attribute('href') == '/underkeep/art/brand/stacked-180.png'
         assert page.locator('link[rel="manifest"]').get_attribute('href') == '/underkeep/art/underkeep.webmanifest'
         assert page.locator('meta[property="og:image"]').get_attribute('content').endswith('/underkeep/underkeep-share.jpg')
     page.goto(HOME)
     check_brand()
+    assert page.locator("#app-icon").is_hidden()
     assert page.locator('h1 img').evaluate("img => img.naturalWidth && img.alt === 'Underkeep'")
     assert page.locator('.brand img').evaluate("img => img.naturalWidth > 0")
     page.evaluate('document.fonts.ready')
@@ -54,7 +55,7 @@ with sync_playwright() as pw:
         rect = apk.bounding_box()
         assert rect and rect['x'] >= 0 and rect['x'] + rect['width'] <= width
         assert rect['y'] >= 0 and rect['y'] + rect['height'] <= height, rect
-        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.2.apk')
+        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.3.apk')
     # Browser-managed downloads bypass Playwright's request interception.
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, 'underkeep').symlink_to(DIST, target_is_directory=True)
@@ -66,7 +67,7 @@ with sync_playwright() as pw:
                 phone.goto(f'http://127.0.0.1:{server.server_port}/underkeep/')
                 with phone.expect_download() as download:
                     phone.tap('.apk')
-                assert download.value.suggested_filename == 'Underkeep-1.1.2.apk'
+                assert download.value.suggested_filename == 'Underkeep-1.1.3.apk'
                 assert download.value.path().read_bytes() == (DIST / 'downloads' / 'Underkeep.apk').read_bytes()
                 phone.close()
             finally:

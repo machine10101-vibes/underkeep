@@ -13,7 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 
-public final class KeepActivity extends Activity {
+public final class UnderkeepLauncher extends Activity {
     private static final String ROOT = "https://appassets.androidplatform.net/underkeep/";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
@@ -38,6 +38,11 @@ public final class KeepActivity extends Activity {
         });
         immersive();
         WebSettings settings = web.getSettings();
+        // Make the installed APK version independent of the downloaded HTML release.
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version);
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
@@ -122,14 +127,24 @@ public final class KeepActivity extends Activity {
         if (!foreground || active == null || polling != null) return;
         polling = IO.scheduleWithFixedDelay(() -> {
             try {
-                if (updates.ready()) notifyReady();
-                JSONObject info = updates.release();
+                JSONObject info;
+                try {
+                    info = updates.release();
+                } catch (Exception offline) {
+                    if (updates.ready()) notifyReady();
+                    throw offline;
+                }
+                // Prefer the latest release over an older APK waiting in the cache.
+                try {
+                    if (updates.checkApk(info)) notifyReady();
+                } catch (Exception e) {
+                    android.util.Log.i("Underkeep", "APK update deferred", e);
+                }
                 GamePack next = updates.checkGame(info);
                 if (next != null) {
                     staged = next;
-                    runOnUiThread(() -> toast("Game updated. The next game or home screen will use it."));
+                    runOnUiThread(() -> toast("Game content downloaded. App icons change only after Android installs an APK."));
                 }
-                if (updates.checkApk(info)) notifyReady();
             } catch (Exception e) {
                 // The complete local game remains available while offline or during a deployment.
                 android.util.Log.i("Underkeep", "Update deferred", e);

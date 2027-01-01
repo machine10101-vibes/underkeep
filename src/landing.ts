@@ -11,7 +11,13 @@ if (['q', 'pass', 'shot', 'studio', 'smoke', 'audit'].some(key => params.has(key
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 let audio = new KeeperAudio();
 const installed = location.hostname === 'appassets.androidplatform.net';
-if (installed) find('.apk').hidden = true;
+if (installed) {
+  find('.apk').hidden = true;
+  const version = navigator.userAgent.match(/UnderkeepAPK\/([\d.]+)/)?.[1];
+  const eyebrow = find('.eyebrow');
+  const pass = eyebrow.textContent?.split('·').pop()?.trim();
+  eyebrow.textContent = version ? `APK ${version} · ${pass}` : `Older APK · ${pass}`;
+}
 const sound = find('#audio');
 function showSound() {
   sound.setAttribute('aria-pressed', String(!audio.isMuted()));

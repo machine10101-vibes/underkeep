@@ -791,6 +791,9 @@ export class Game {
   }
 
   private buildSave(): SaveData {
+    // Runtime IDs change on load. Index only the creatures actually written.
+    const roster = this.creatures.filter(c => c.alive);
+    const slots = new Map(roster.map((c,i) => [c.id,i]));
     return {
       v: 1,
       width: this.grid.width,
@@ -813,8 +816,7 @@ export class Game {
             spikeIn: Math.max(0, (this.spikeReady.get(key) ?? 0) - this.time) || undefined,
           };
         }),
-      creatures: this.creatures
-        .filter((c) => c.alive)
+      creatures: roster
         .map((c) => ({
           kind: c.kind,
           look: c.look,
@@ -831,8 +833,10 @@ export class Game {
           trainNeed: c.trainNeed,
           trainingProgress: c.trainingProgress,
           orderedTraining: c.job === JobType.Train && c.orderedTraining,
-          // Haulers use a temporary creature ID as their drag target.
-          workTimer: c.job === JobType.DragWounded || c.job === JobType.DragPrisoner ? undefined : c.workTimer,
+          ...(this.isTransport(c) ? {
+            rescueIndex: slots.get(c.rescueId),
+            carrying: c.workTimer > 0,
+          } : { workTimer: c.workTimer }),
           kitProgress: c.kitProgress || undefined,
           rivalAngered: c.rivalAngered || undefined,
           attackCooldown: c.attackCooldown,
@@ -1122,6 +1126,30 @@ export class Game {
       c.clampStats();
       c.syncMesh(this.time);
     }
+    // Resolve passengers only after all bodies and bed owners exist. Old
+    // checkpoints without passenger references fall back to normal dispatch.
+    const assigned = new Set<number>();
+    data.creatures.forEach((sc,i) => {
+      if (sc.job !== JobType.DragWounded && sc.job !== JobType.DragPrisoner) return;
+      const w = this.creatures[i], dest = sc.jobTarget;
+      const ko = sc.rescueIndex === undefined ? undefined : this.creatures[sc.rescueIndex];
+      const captive = sc.job === JobType.DragPrisoner;
+      if (!w.isWorker || !ko?.knockedOut || ko.isPrisoner || ko.isWorker || ko.isHero !== captive ||
+          assigned.has(ko.id) || !dest || !Number.isInteger(dest.x) || !Number.isInteger(dest.y)) return;
+      if (sc.carrying) {
+        const room = this.grid.get(dest.x,dest.y)?.room;
+        if (ko.x !== w.x || ko.y !== w.y || room !== (captive ? RoomType.Prison : RoomType.Lair)) return;
+        if (!captive && this.bedOwners.get(this.doorKey(dest.x,dest.y)) !== ko.id) return;
+      } else if (dest.x !== ko.x || dest.y !== ko.y) return;
+      const path = this.grid.findPath(w.x,w.y,dest.x,dest.y,this.pathOptsFor(w));
+      if (!path) return;
+      w.job = sc.job;
+      w.jobTarget = { x:dest.x, y:dest.y };
+      w.rescueId = ko.id;
+      w.workTimer = sc.carrying ? ko.id : 0;
+      w.setPath(path);
+      assigned.add(ko.id);
+    });
     // Earlier saves used the same clock for unattended decay and raising.
     const legacyDecay = !this.grid.countRoom(RoomType.Graveyard);
     this.corpses = (data.corpses ?? [])
@@ -3963,16 +3991,7 @@ export class Game {
       if (c.isHero && !c.knockedOut && !c.isPrisoner) return;
       // A pickup and drop can happen between simulation ticks. Interrupt
       // transport immediately so the old hauler cannot pull the unit back.
-      if (c.knockedOut) {
-        for (const worker of this.creatures) {
-          if ((worker.job !== JobType.DragPrisoner && worker.job !== JobType.DragWounded) ||
-              (worker.rescueId !== c.id && worker.workTimer !== c.id)) continue;
-          worker.job = JobType.Idle;
-          worker.jobTarget = null;
-          worker.workTimer = worker.rescueId = 0;
-          worker.setPath(null);
-        }
-      }
+      if (c.knockedOut) this.cancelPickup(c);
       // Release bed if carried off
       if (c.bedKey && this.bedOwners.get(c.bedKey) === c.id) {
         this.bedOwners.delete(c.bedKey);
@@ -4563,10 +4582,10 @@ export class Game {
 
   /** Bank a payout. A full vault keeps the rest out and says so once. */
   private depositGold(amount: number, wx: number, wz: number, label: string): number {
-    const n = Math.max(0, Math.floor(amount));
+    const n = Math.max(0, amount);
     const got = this.addGold(n);
     if (got > 0) {
-      this.floatWorld(wx, wz, label.replace('%g', String(got)), '#ffd24a');
+      this.floatWorld(wx, wz, label.replace('%g', String(Number(got.toFixed(2)))), '#ffd24a');
       this.audio.play('gold');
     }
     if (got < n) this.mentioneOnce('treasuryFull', MENTOR_LINES.treasuryFull);
@@ -4649,6 +4668,12 @@ export class Game {
     const refund = Math.floor(ROOM_COST[tile.room] * 0.5);
     if (tile.room === RoomType.Lair) {
       for (const c of this.creatures) if (c.bedKey === `${x},${y}`) this.releaseBed(c);
+    }
+    if (tile.room === RoomType.Lair || tile.room === RoomType.Prison) {
+      for (const worker of this.creatures) {
+        if (this.isTransport(worker) && worker.workTimer > 0 &&
+            worker.jobTarget?.x === x && worker.jobTarget.y === y) this.stopTransport(worker);
+      }
     }
     const soldHatchery = tile.room === RoomType.Hatchery;
     tile.room = RoomType.None;
@@ -5058,6 +5083,7 @@ export class Game {
         const lair = floor?.kind === TileKind.Claimed && floor.room === RoomType.Lair;
         c.hp = Math.min(c.maxHp, c.hp + 35 + this.researchRank * 8 + (emergency ? 12 : 0) + (lair ? 15 : 0));
         if (c.knockedOut) {
+          this.cancelPickup(c);
           this.releaseBed(c);
           c.knockedOut = false;
           c.job = JobType.Idle;
@@ -8217,12 +8243,6 @@ export class Game {
         this.creatures.filter((c) => c.alive && !c.isHero && !c.held).map((c) => ({ x: c.wx, z: c.wz }))
       );
       this.hud.update(dt);
-      // Count active worshippers for the next mana tick.
-      this.templePrayCount = 0;
-      for (const c of this.creatures) {
-        if (!c.alive) continue;
-        if (c.job === JobType.Pray && !c.isHero && this.atWorkRoom(c)) this.templePrayCount++;
-      }
       this.rosterAcc += dt;
       if (this.rosterAcc >= 0.45) {
         this.rosterAcc = 0;
@@ -8688,6 +8708,7 @@ export class Game {
   private regenMana(dt: number): void {
     const claimed = this.grid.countClaimed();
     const templeTiles = this.grid.countRoom(RoomType.Temple);
+    this.templePrayCount = this.roomStaff(RoomType.Temple, JobType.Pray).length;
     const prayBonus = this.templePrayCount * 0.55 + templeTiles * 0.12;
     const rate = 2 + claimed * 0.08 + prayBonus;
     const m = Number.isFinite(this.mana) ? this.mana : 0;
@@ -8792,6 +8813,23 @@ export class Game {
     return false;
   }
 
+  private isTransport(w: Creature): boolean {
+    return w.job === JobType.DragWounded || w.job === JobType.DragPrisoner;
+  }
+
+  private cancelPickup(patient: Creature): void {
+    for (const w of this.creatures) {
+      if (this.isTransport(w) && w.rescueId === patient.id) this.stopTransport(w);
+    }
+  }
+
+  private stopTransport(w: Creature): void {
+    w.job = JobType.Idle;
+    w.jobTarget = null;
+    w.workTimer = w.rescueId = 0;
+    w.setPath(null);
+  }
+
   private assignRescue(w: Creature, captive: boolean): boolean {
     const job = captive ? JobType.DragPrisoner : JobType.DragWounded;
     const candidates = this.creatures.filter(c => c.alive && c.knockedOut && !c.held &&
@@ -8808,11 +8846,19 @@ export class Game {
     for (const ko of candidates.sort((a,b) => distance(a)-distance(b))) {
       if (!reachable.has(this.grid.get(ko.x,ko.y)!)) continue;
       if (!captive && !seats.some(t => {
-        const owner = this.bedOwners.get(`${t.x},${t.y}`);
+        const owner = this.bedOwners.get(this.doorKey(t.x,t.y));
         return owner === undefined || owner === ko.id;
       })) continue;
       const path = this.grid.findPath(w.x,w.y,ko.x,ko.y,opts);
       if (!path) continue;
+      // Reserve the bed at dispatch, before another worker or sleeper
+      // can claim the last slot. The patient keeps it during interruptions.
+      if (!captive) {
+        const bed = this.findFreeOrOwnedBed(ko,w);
+        if (!bed) continue;
+        ko.bedKey = this.doorKey(bed.x,bed.y);
+        this.bedOwners.set(ko.bedKey,ko.id);
+      }
       w.job = job;
       w.rescueId = ko.id;
       w.jobTarget = { x: ko.x, y: ko.y };
@@ -8969,8 +9015,10 @@ export class Game {
         this.grid.get(w.jobTarget.x,w.jobTarget.y)?.claimOrder === 'auto'));
       if (digMarks.length || claimMarks.length)
         idle.push(...workers.filter(w => w.job === JobType.Fortify));
-      idle.push(...workers.filter(w => w.job === JobType.Craft));
     }
+    const casualties = this.creatures.some(c => c.alive && c.knockedOut && !c.held && !c.isPrisoner);
+    if (casualties || digMarks.length || claimMarks.length || fortMarks.length)
+      idle.push(...workers.filter(w => w.job === JobType.Craft));
     for (const w of idle) {
       const background = w.job === JobType.Craft || w.job === JobType.Claim || w.job === JobType.Fortify;
       if (!background) {
@@ -8985,7 +9033,8 @@ export class Game {
       if (!background && w.goldCarried >= haulNeed && this.vaultRoom() > 0 && this.assignHaul(w)) continue;
 
       // Do not tie up every idle worker with the same unreachable casualty.
-      if (!background && (this.assignRescue(w,true) || this.assignRescue(w,false))) continue;
+      if (casualties && (!background || w.job === JobType.Craft) &&
+          (this.assignRescue(w,true) || this.assignRescue(w,false))) continue;
 
       // Prefer nearest reachable dig marks (edge of cavern first)
       // Infinite seams are background work. A new tunnel must get a turn.
@@ -9063,6 +9112,9 @@ export class Game {
         claimedTargets.add(`${seam.face.x},${seam.face.y}`);
         continue;
       }
+      // When no marked work is available, finish even a partial deposit
+      // before starting a long workshop shift or automatic expansion.
+      if (w.goldCarried > 0 && this.vaultRoom() > 0 && this.assignHaul(w)) continue;
       if (background) continue;
       // Unreachable and already assigned marks leave spare hands for kits.
       if (
@@ -9137,7 +9189,6 @@ export class Game {
           }
         }
       }
-      if (!assigned && w.goldCarried > 0 && this.vaultRoom() > 0) this.assignHaul(w);
     }
 
     // Scrabblers never eat or sleep — they are forged, not born.
@@ -9861,7 +9912,12 @@ export class Game {
       const stunned = Math.min(frame, Math.max(0,c.stunTimer));
       const dt = frame - stunned;
       c.stunTimer = Math.max(0,c.stunTimer - stunned);
-      c.attackCooldown = Math.max(0,c.attackCooldown - frame);
+      // Recover the part of this tick after a swing became ready, only
+      // if another strike actually lands. Idle ticks never store credit.
+      const previousCooldown = c.attackCooldown;
+      c.attackCooldown = previousCooldown > frame + 1e-9 ? previousCooldown - frame : 0;
+      const swingCredit = previousCooldown > 0 && c.attackCooldown === 0
+        ? Math.max(0, Math.min(dt, frame - previousCooldown)) : 0;
       if (stunned > 0) {
         c.moving = false;
         c.slowTimer = Math.max(0,c.slowTimer - stunned);
@@ -9870,10 +9926,12 @@ export class Game {
       }
       if (dt <= 1e-9) continue;
       const hasteSeconds = Math.min(c.hasteFor, dt);
-      const workDt = dt + 0.5 * hasteSeconds;
       c.hasteFor = Math.max(0, c.hasteFor - dt);
       if (c.fleeTimer > 0) c.fleeTimer -= dt;
       const arrived = this.stepOrSidestep(c, dt);
+      const active = arrived ? Math.max(0, dt - c.travelSeconds) : 0;
+      const haste = Math.min(active, Math.max(0, hasteSeconds - c.travelSeconds));
+      const workDt = active + 0.5 * haste;
       c.slowTimer = Math.max(0,c.slowTimer - dt);
       c.speedBuff = Math.max(0,c.speedBuff - dt);
 
@@ -9897,20 +9955,19 @@ export class Game {
 
       if (c === this.possessed) {
         this.doCombat(c, dt);
-        continue;
-      }
-      if (c.isWorker) {
+      } else if (c.isWorker) {
         this.updateWorkerJob(c, workDt, arrived);
       } else if (!c.isHero) {
         if (c.job === JobType.Research && arrived && this.atWorkRoom(c)) {
-          scholars.push({ c, active: dt, haste: hasteSeconds });
-          studyUsed = Math.max(studyUsed, dt);
+          scholars.push({ c, active, haste });
+          studyUsed = Math.max(studyUsed, active);
         } else {
-          this.updateMinionJob(c, c.job === JobType.Craft ? workDt : dt, arrived);
+          this.updateMinionJob(c, c.job === JobType.Craft ? workDt : active, arrived);
         }
       } else {
         this.updateHeroJob(c, dt);
       }
+      if (swingCredit && c.attackCooldown > 0) c.attackCooldown = Math.max(0, c.attackCooldown - swingCredit);
       if (this.heartHp <= 0 || this.gold >= GOLD_WIN_THRESHOLD) break;
     }
     // Stuns end partway through a frame. Study starts when the first
@@ -11207,10 +11264,14 @@ export class Game {
       }
     }
     if (!door) return false;
-    if (h.attackCooldown > 0 || !h.alive || h.knockedOut) {
+    if (h.attackCooldown > 0 || !h.alive || h.knockedOut || h.stunTimer > 0 || h.held || h.isPrisoner) {
       h.setPath(null);
       return true;
     }
+    // Door attacks happen during path selection, before the movement
+    // tick. A plate under the attacker must resolve before the blow.
+    this.triggerTrapsForHero(h);
+    if (!h.alive || h.knockedOut || h.isPrisoner) return true;
     const key = this.doorKey(door.x, door.y);
     if (this.wards.delete(key)) {
       h.setPath(null);
@@ -11322,7 +11383,7 @@ export class Game {
     let best: Creature | null = null;
     let bestD = Infinity;
     for (const c of this.creatures) {
-      if (!c.alive || c.isHero || c.isWorker || c.knockedOut || c.isPrisoner) continue;
+      if (!c.alive || c.isHero || c.isWorker || c.held || c.knockedOut || c.isPrisoner) continue;
       const d = Math.hypot(c.x - x, c.y - y);
       if (d < bestD) {
         bestD = d;
@@ -11443,7 +11504,7 @@ export class Game {
     if (this.possessed === target) this.exitPossession(true);
     this.releaseBed(target);
     if (target.goldCarried > 0) {
-      const sack = Math.floor(target.goldCarried);
+      const sack = target.goldCarried;
       target.goldCarried = 0;
       const got = this.depositGold(sack, target.wx, target.wz, target.isHero ? 'RECOVERED +%gg' : '+%gg');
       if (target.isHero && got > 0) this.hud.sayNow(MENTOR_LINES.lootRecover);

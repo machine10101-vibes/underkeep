@@ -592,7 +592,11 @@ export class Creature {
     }
   }
 
+  /** Time spent travelling before reaching the final waypoint this tick. */
+  travelSeconds = 0;
+
   moveAlongPath(dt: number, grid: Grid): boolean {
+    this.travelSeconds = 0;
     if (this.stunTimer > 0 || this.held || this.knockedOut || this.isPrisoner) {
       this.moving = false;
       return false;
@@ -613,7 +617,8 @@ export class Creature {
     const fast = Math.min(dt, Math.max(0, this.speedBuff));
     const slow = Math.min(dt, Math.max(0, this.slowTimer));
     const travel = dt + 0.8 * fast - 0.45 * slow - 0.8 * 0.45 * Math.min(fast, slow);
-    let remaining = this.speed * TILE_SIZE * travel;
+    const pace = this.speed * TILE_SIZE;
+    let remaining = pace * travel;
     let guard = 0;
     while (this.pathIndex < this.path.length && guard++ < 6) {
       const target = this.path[this.pathIndex]!;
@@ -646,6 +651,16 @@ export class Creature {
       this.pathIndex++;
     }
     if (this.pathIndex >= this.path.length) {
+      // Invert the same piecewise speed curve used above. A boost that
+      // expired on the walk cannot also speed up work at the destination.
+      const overlap = Math.min(fast, slow);
+      const middle = Math.abs(fast - slow);
+      const multiplier = fast > slow ? 1.8 : 0.55;
+      let distance = pace > 0 ? Math.max(0, travel - remaining / pace) : 0;
+      const both = Math.min(overlap, distance / (1.8 * 0.55));
+      distance = Math.max(0, distance - both * 1.8 * 0.55);
+      const single = Math.min(middle, distance / multiplier);
+      this.travelSeconds = Math.min(dt, both + single + Math.max(0, distance - single * multiplier));
       this.moving = false;
       return true;
     }

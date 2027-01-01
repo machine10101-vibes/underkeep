@@ -81,10 +81,21 @@ export interface InspectorData {
   actions?: InspectorAction[];
 }
 
+export interface RoomRow {
+  id: number;
+  name: string;
+  icon: string;
+  tiles: number;
+  detail: string;
+  fill?: number;
+  order?: InspectorAction;
+}
+
 export interface RosterRow {
   level: number;
   skill?: string;
   skillTime: number;
+  cast?: { icon: string; cost: string; hint: string; ready: boolean; recovery: number };
   id: number;
   name: string;
   job: string;
@@ -210,6 +221,7 @@ export class HUD {
   onSave: (() => boolean) | null = null;
   onNewGame: (() => void) | null = null;
   onInspectorClose: (() => void) | null = null;
+  onRoomSelect: ((id: number) => void) | null = null;
   onRosterSelect: ((creatureId: number) => void) | null = null;
   onToggleMute: (() => void) | null = null;
   onSpeed: ((speed: Speed) => void) | null = null;
@@ -498,6 +510,26 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
+    for (const id of ['rooms-ready','rooms-largest']) {
+      const button = byId(id)!;
+      button.onclick = () => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        this.onRosterOpen?.();
+        byId('room-list')!.scrollTop = 0;
+      };
+    }
+    byId('room-list')!.onclick = e => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-room-id]');
+      if (row) this.onRoomSelect?.(Number(row.dataset.roomId));
+    };
+    for (const id of ['skill-ready','skill-soon']) {
+      const button = byId(id)!;
+      button.onclick = () => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        this.onRosterOpen?.();
+        if (this.rosterList) this.rosterList.scrollTop = 0;
+      };
+    }
     byId('roster-order')?.addEventListener('click', e => {
       const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-order]');
       if (!choice) return;
@@ -547,7 +579,7 @@ export class HUD {
       }
       const tab = t.closest<HTMLElement>('.tab[data-tab]');
       if (tab) {
-        this.setRosterTab(tab.dataset.tab === 'portal' ? 'portal' : 'roster');
+        this.setRosterTab(tab.dataset.tab === 'portal' ? 'portal' : tab.dataset.tab === 'rooms' ? 'rooms' : 'roster');
         return;
       }
       const row = t.closest<HTMLElement>('.roster-row');
@@ -911,15 +943,57 @@ export class HUD {
     return this.openSheet === 'roster';
   }
 
-  private setRosterTab(tab: 'roster' | 'portal'): void {
+  isRoomDirectoryOpen(): boolean {
+    return this.isRosterOpen() && !byId('room-directory')!.hidden;
+  }
+
+  updateRooms(all: RoomRow[]): void {
+    const list = byId('room-list')!;
+    const ready = (r: RoomRow) => !!r.order && !r.order.disabled;
+    const only = byId('rooms-ready')!.getAttribute('aria-pressed') === 'true';
+    const rows = only ? all.filter(ready) : all;
+    if (byId('rooms-largest')!.getAttribute('aria-pressed') === 'true')
+      rows.sort((a,b) => b.tiles-a.tiles || a.id-b.id);
+    setText(byId('room-count'), `${all.length} types · ${all.filter(ready).length} ready`);
+    if (!rows.length) {
+      list.innerHTML = '<div class="roster-empty">' + (only ? 'No orders ready. Turn off Ready only to see every room.' :
+        'Build your first room on claimed ground.') + '</div>';
+      return;
+    }
+    // Keep the same button under a finger as meters or costs change.
+    if (list.dataset.ids !== rows.map(r=>r.id).join(',') || !list.querySelector('button')) {
+      list.dataset.ids = rows.map(r=>r.id).join(',');
+      list.innerHTML = rows.map(r =>
+        `<button type="button" class="room-entry" data-room-id="${r.id}">` +
+        `<span class="rm-icon">${icon(r.icon)}</span><span class="rm-body"><b>${esc(r.name)}</b> <small></small>` +
+        '<span class="rm-detail"></span><span class="rm-track" aria-hidden="true"><i></i></span></span>' +
+        '<span class="rm-order"></span><span class="rm-arrow" aria-hidden="true">›</span></button>'
+      ).join('');
+    }
+    rows.forEach((r,i) => {
+      const b = list.children[i] as HTMLElement;
+      b.classList.toggle('ready', ready(r));
+      setText(b.querySelector('small'), r.tiles + (r.tiles===1 ? ' tile' : ' tiles'));
+      setText(b.querySelector('.rm-detail'), r.detail);
+      setText(b.querySelector('.rm-order'), r.order?.label ?? 'Inspect');
+      b.querySelector<HTMLElement>('.rm-track')!.hidden = r.fill === undefined;
+      b.querySelector<HTMLElement>('i')!.style.width = 100*Math.min(1,Math.max(0,r.fill ?? 0)) + '%';
+      b.setAttribute('aria-label', `Find ${r.name}, ${r.tiles} tiles, ${r.detail}. ${ready(r) ? 'Ready' : 'Inspect'} ${r.order?.label ?? ''}`);
+    });
+  }
+
+  private setRosterTab(tab: 'roster' | 'portal' | 'rooms'): void {
     document.querySelectorAll<HTMLElement>('#roster-sheet .tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     });
+    byId('skill-options')!.hidden = tab !== 'roster' || this.rosterFilter !== 'skills';
     byId('roster-order')?.toggleAttribute('hidden', tab !== 'roster');
     byId('roster-filters')?.toggleAttribute('hidden', tab !== 'roster');
     if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
     if (this.attractList) this.attractList.hidden = tab !== 'portal';
+    byId('room-directory')!.hidden = tab !== 'rooms';
+    this.onRosterOpen?.();
   }
 
   /* -------------------------------------------------------------- modals */
@@ -1455,6 +1529,10 @@ export class HUD {
   private rosterFilter = 'all';
   private rosterOrder = 'normal';
 
+  showingSkills(): boolean {
+    return this.isRosterOpen() && this.rosterFilter === 'skills' && !this.rosterList?.hidden;
+  }
+
   updateRoster(all: RosterRow[]): void {
     const list = this.rosterList;
     if (!list) return;
@@ -1471,12 +1549,24 @@ export class HUD {
       b.setAttribute('aria-pressed', String(key === this.rosterFilter));
       setText(b.querySelector('b'), String(groups[key].length));
     });
-    const rows = groups[this.rosterFilter];
+    let rows = groups[this.rosterFilter];
+    const skills = this.showingSkills();
+    byId('skill-options')!.hidden = !skills;
+    const only = skills && byId('skill-ready')!.getAttribute('aria-pressed') === 'true';
+    if (skills) {
+      const ready = rows.filter(r => r.cast?.ready);
+      setText(byId('skill-count'), ready.length + ' of ' + rows.length + ' ready');
+      if (only) rows = ready;
+    }
     if (this.rosterOrder === 'level') rows.sort((a,b) => b.level-a.level);
     if (this.rosterOrder === 'health') rows.sort((a,b) => a.hp/a.maxHp-b.hp/b.maxHp);
     if (this.rosterOrder === 'mood') rows.sort((a,b) => Number(a.worker)-Number(b.worker) || a.mood-b.mood);
+    if (skills && byId('skill-soon')!.getAttribute('aria-pressed') === 'true') {
+      const wait = (r: RosterRow) => r.cast?.ready ? 0 : r.skillTime || Number.MAX_SAFE_INTEGER;
+      rows.sort((a,b) => wait(a)-wait(b));
+    }
     if (!rows.length) {
-      const message = this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
+      const message = only ? 'No skills ready. Turn off Ready only to check requirements.' : this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
         this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
         this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
       if (this.rosterKey !== message) {
@@ -1485,13 +1575,18 @@ export class HUD {
       }
       return;
     }
-    const idKey = rows.map((r) => r.id).join(',');
+    const idKey = (skills ? 'casts:' : '') + rows.map((r) => r.id).join(',');
     if (idKey !== this.rosterKey) {
       // Membership changed: rebuild the rows once, then only patch values (keeps hover and focus).
       this.rosterKey = idKey;
       list.innerHTML = rows
         .map(
-          (r) =>
+          (r) => skills && r.cast ?
+            `<button type="button" class="roster-row cast-row" data-id="${r.id}">` +
+            `<span class="r-ic">${icon(r.cast.icon)}</span>` +
+            '<span class="cast-info"><b class="r-skill"></b><span class="r-name"></span></span>' +
+            '<span class="cast-state"><b class="cast-cost"></b><span class="cast-hint"></span></span>' +
+            '<span class="cast-meter" aria-hidden="true"><i></i></span></button>' :
             `<button type="button" class="roster-row" data-id="${r.id}">` +
             `<span class="r-ic">${icon(r.worker ? 'dig' : 'minions')}</span>` +
             `<span class="r-main"><span class="r-name"></span><span class="r-job"></span><span class="r-skill"></span></span>` +
@@ -1507,6 +1602,17 @@ export class HUD {
       el.classList.toggle('ko', !!r.knockedOut);
       el.classList.toggle('hurt', r.hp < r.maxHp * 0.4);
       el.classList.toggle('sel', !!r.selected);
+      if (skills && r.cast) {
+        const plan = r.cast;
+        setText(el.querySelector('.r-name'), r.name + ' · ' + Math.ceil(r.hp) + ' HP');
+        setText(el.querySelector('.r-skill'), r.skill || '');
+        setText(el.querySelector('.cast-cost'), (plan.ready ? 'Ready · ' : '') + plan.cost);
+        setText(el.querySelector('.cast-hint'), plan.hint);
+        el.classList.toggle('available',plan.ready);
+        el.classList.toggle('charging',r.skillTime > 0);
+        setWidth(el.querySelector('.cast-meter i'), plan.recovery);
+        continue;
+      }
       setText(el.querySelector<HTMLElement>('.r-name'), r.name);
       setText(el.querySelector<HTMLElement>('.r-skill'), r.skill ? r.skill + (r.skillTime ? ' · ' + r.skillTime + 's' : '') : '');
       const moodLabel = r.worker ? '' : ' · Mood ' + Math.floor(r.mood);

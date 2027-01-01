@@ -64,7 +64,9 @@
   const use=c=>{ g.selectCreature(c); click('[data-insp=skill]'); };
   for(const tile of grid.tiles) if(tile.kind===2 || tile.kind===11) tile.explored=true;
   g.mana=60;
-  use(worker);
+  g.selectCreature(worker);
+  check(document.querySelector('[data-insp=skill]').disabled,'empty Prospect preview');
+  g.inspectorAction('skill');
   check(!worker.skillCooldown && g.mana===60,'empty Prospect is free');
   Object.assign(t(-4,-1),{kind:2,goldAmount:120,explored:false});
   Object.assign(t(-6,-1),{kind:11,explored:false});
@@ -106,7 +108,9 @@
   enemy.alive=false;
   blocked.alive=false;
   g.mana=50;
-  use(fire);
+  g.selectCreature(fire);
+  check(document.querySelector('[data-insp=skill]').disabled,'empty Flare preview');
+  g.inspectorAction('skill');
   check(!fire.skillCooldown && g.mana===50,'empty Flare is free');
   fire.stunTimer=1;
   g.selectCreature(fire);

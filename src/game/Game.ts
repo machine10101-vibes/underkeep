@@ -4,7 +4,7 @@ import { Creature } from '../entities/Creature';
 import { DungeonRenderer } from '../rendering/DungeonRenderer';
 import { combatHitColor } from '../rendering/creatureMotion';
 import { HUD, MENTOR_LINES } from '../ui/HUD';
-import type { CameraAction, HoverInfo, InspectorAction, MinimapDot, SpellState } from '../ui/HUD';
+import type { CameraAction, HoverInfo, InspectorAction, RoomRow, MinimapDot, SpellState } from '../ui/HUD';
 import { BUILD_TOOLS, toolDef } from '../ui/catalog';
 import { ModelStudio } from '../ui/ModelStudio';
 import { Grid } from './Grid';
@@ -326,6 +326,7 @@ export class Game {
   private pendingStructuralRebuild = false;
   /** Research progress 0–100 per rank; unlocks spell potency. */
   private studySeconds = 0;
+  private studyInUse = false;
   private wagersClosed = false;
   private researchProgress = 0;
   private researchRank = 0;
@@ -395,6 +396,20 @@ export class Game {
     this.hud.onSave = () => this.saveNow();
     this.hud.onNewGame = () => this.confirmNewGame();
     this.hud.onInspectorClose = () => this.clearSelection();
+    this.hud.onRoomSelect = id => {
+      if (this.gameOver || this.hud.isModalOpen() || this.possessed || this.held) {
+        if (this.held || this.possessed) this.deny('Release the creature to inspect a room.');
+        return;
+      }
+      const tile = this.grid.tiles.find(t => t.room === id && t.explored && t.kind === TileKind.Claimed);
+      if (!tile || !tile.room) { this.refreshRosterUi(true); return; }
+      this.hud.closePanels();
+      this.disarmSpells();
+      this.setTool('select');
+      this.clearSelection();
+      this.focusTile(tile.x,tile.y);
+      this.inspectTileAt(tile.x,tile.y);
+    };
     this.hud.onRosterSelect = (id) => this.focusCreatureById(id);
     this.hud.setMuted(this.audio.isMuted());
     this.hud.onToggleMute = () => {
@@ -2193,9 +2208,11 @@ export class Game {
         note = room === RoomType.Training
           ? 'Drop two trainees on adjacent tiles for 20% faster training. Combat interrupts drills.'
           : 'Drop a minion here to train for one level. Combat interrupts training.';
+        if (room === RoomType.Training) facts.push(['Per adjacent trainee', '+20% · up to 40%']);
         facts.push(['Training', room === RoomType.Training ? 'Levels 1–4' : 'Levels 4–10'], ['Cost', TRAINING_GOLD_PER_SEC + 'g per second']);
       }
       if (room === RoomType.Workshop) {
+        facts.push(['Adjacent crafters', '+25% speed']);
         facts.push(['Kits', `door ${this.doorKits} · sentry ${this.sentryKits} · spike ${this.spikeKits}`],
           ['Priority', this.kitPriority === 'auto' ? 'Rotate' : this.kitPriority],
           ['Next worker kit', this.nextCraft(false) ?? 'Full'],
@@ -2401,12 +2418,106 @@ export class Game {
     }
   }
 
+  /** All orders use keep-wide staffing, including remote wings of the same room type. */
+  private roomStaff(room: RoomType, job: JobType): Creature[] {
+    return this.creatures.filter(c => c.alive && !c.isHero && !c.isPrisoner && !c.knockedOut &&
+      !c.held && c !== this.possessed && c.stunTimer <= 0 && c.job === job &&
+      c.jobTarget?.x === c.x && c.jobTarget.y === c.y && this.grid.get(c.x,c.y)?.room === room &&
+      this.grid.get(c.x,c.y)?.kind === TileKind.Claimed);
+  }
+
   /** Recompute the quote on click. Room ownership, targets and available funds can change mid-tap. */
   private roomOrder(x: number, y: number): { action: InspectorAction; note: string; run: () => string } | undefined {
     const tile = this.grid.get(x,y);
     if (!tile?.explored || tile.kind !== TileKind.Claimed || this.gameOver) return;
     const icon = ROOM_ICONS[tile.room];
     switch (tile.room) {
+      case RoomType.Lair: {
+        const patient = this.roomStaff(tile.room, JobType.Sleep)
+          .filter(c => c.hp < c.maxHp && this.bedOwners.get(this.doorKey(c.x,c.y)) === c.id)
+          .sort((a,b) => a.hp/a.maxHp - b.hp/b.maxHp)[0];
+        const heal = patient ? Math.min(30, patient.maxHp-patient.hp) : 0;
+        const cost = Math.ceil(heal / 2);
+        return {
+          action: { id:'triage', icon, label: patient ? `Triage · ${cost} mana` : 'No injured sleepers',
+            disabled: !patient || this.mana < cost },
+          note: 'Heal the sleeper with the lowest health percentage for up to 30 HP. Each mana restores up to 2 HP.',
+          run: () => {
+            this.mana -= cost;
+            patient.hp += heal;
+            this.renderer.spawnCareSparks(patient.wx,patient.wz,'heal',true);
+            return 'Triage · +' + Math.ceil(heal) + ' HP';
+          }
+        };
+      }
+      case RoomType.Training: {
+        const student = this.roomStaff(tile.room, JobType.Train)
+          .filter(c => c.level < 4 && c.trainingProgress <= 6)
+          .sort((a,b) => a.trainingProgress - b.trainingProgress)[0];
+        return {
+          action: { id:'drill', icon, label: !student ? 'No eligible trainee' : 'Drill · 2 food',
+            disabled: !student || this.hatcheryFood < 2 },
+          note: 'Give the least advanced active trainee 2 of 8 progress points. Requires at least 2 points left. Normal training finishes the level.',
+          run: () => {
+            this.hatcheryFood -= 2;
+            student.trainingProgress += 2;
+            this.floatWorld(student.wx, student.wz, '+2 DRILL', '#ffd880');
+            return 'Drill · ' + (KIND_NAMES[student.kind] ?? 'Minion') + ' gained 2 training points.';
+          }
+        };
+      }
+      case RoomType.Guard: {
+        const watch = this.roomStaff(tile.room, JobType.Guard).filter(c => c.bulwarkFor <= 0);
+        return {
+          action: { id:'shieldwall', icon, label: watch.length ? 'Shield wall · 18 mana' : 'No unshielded guards',
+            disabled: !watch.length || this.mana < 18 },
+          note: 'All unshielded guards at their posts take 40% less damage for 6 seconds. Existing shields keep their duration.',
+          run: () => {
+            this.mana -= 18;
+            for (const guard of watch) {
+              guard.bulwarkFor = 6;
+              this.renderer.spawnFx(new THREE.Vector3(guard.wx,0.7,guard.wz),0x61d8ff,0.52);
+            }
+            return 'Shield wall · ' + watch.length + ' protected';
+          }
+        };
+      }
+      case RoomType.Workshop: {
+        const staff = this.roomStaff(tile.room, JobType.Craft);
+        const smith = staff.some(c => c.kind === CreatureKind.Forgebrute);
+        const kit = staff.length && this.nextCraft(smith);
+        return {
+          action: { id:'commission', icon, label: !staff.length ? 'No active crafter' :
+            kit ? `Forge ${kit} · 24 mana` : 'Kit storage full', disabled: !kit || this.mana < 24 },
+          note: 'Forge an extra kit immediately without interrupting work. Priority and stock limits apply. Spike kits require a Forgebrute.',
+          run: () => {
+            const made = this.finishCraft(smith);
+            if (!made) return 'No kit space.';
+            this.mana -= 24;
+            return 'Commission complete · +1 ' + made + ' kit';
+          }
+        };
+      }
+      case RoomType.Graveyard: {
+        let corpse: Game['corpses'][number] | undefined;
+        let longest = -Infinity;
+        for (const remains of this.corpses) {
+          const wait = (8 - remains.timer) / this.revivalRate(remains.x,remains.y);
+          if (wait > longest) { corpse = remains; longest = wait; }
+        }
+        return {
+          action: { id:'awaken', icon, label: corpse ? 'Awaken · 22 mana' : 'No remains',
+            disabled: !corpse || this.mana < 22 },
+          note: 'Raise the remains with the longest wait immediately. A hero can become a Nightleech if the yard has capacity.',
+          run: () => {
+            if (!corpse) return 'No remains.';
+            this.corpses.splice(this.corpses.indexOf(corpse),1);
+            this.mana -= 22;
+            this.raiseFromYard(corpse.x,corpse.y,corpse.fromHero);
+            return 'Graveyard · one ally raised';
+          }
+        };
+      }
       case RoomType.Hatchery: {
         const hungry = this.creatures.filter(c => c.alive && !c.isWorker && !c.isHero && !c.isPrisoner &&
           !c.knockedOut && !c.held && c.hunger >= 35).sort((a,b) => b.hunger - a.hunger);
@@ -2414,11 +2525,12 @@ export class Game {
         const cost = guests.length * 2;
         return {
           action: { id: 'banquet', icon, label: cost ? 'Feast · ' + cost + ' food' : hungry.length ? 'Need 2 food' : 'All fed', disabled: !cost },
-          note: 'Feed up to three of the hungriest minions. Each meal costs 2 food for −35 hunger and +8 mood.',
+          note: 'Feed up to three of the hungriest minions. Each meal costs 2 food for −35 hunger, +8 mood and up to 10 HP.',
           run: () => {
             this.hatcheryFood -= cost;
             for (const guest of guests) {
               guest.hunger -= 35;
+              guest.hp = Math.min(guest.maxHp, guest.hp + 10);
               this.safeMood(guest, guest.mood + 8);
               this.renderer.spawnCareSparks(guest.wx, guest.wz, 'feast', true);
             }
@@ -2440,7 +2552,7 @@ export class Game {
         return {
           action: { id: 'study', icon, label: done ? 'Complete' : this.studySeconds > 0 ? 'Studying' : 'Study · 30 mana',
             disabled: done || this.studySeconds > 0 || this.mana < 30 },
-          note: done ? 'All research complete.' : 'Gravemages research 50% faster for 20 seconds. Assign a researcher first for the full benefit.',
+          note: done ? 'All research complete.' : 'Research runs 50% faster for 20 seconds of active study. The timer pauses when nobody is researching.',
           run: () => {
             this.mana -= 30;
             this.studySeconds = 20;
@@ -2450,16 +2562,17 @@ export class Game {
       }
       case RoomType.Temple: {
         const repair = Math.min(40, HEART_MAX_HP - this.heartHp);
-        const cost = Math.ceil(repair);
+        const prayer = this.roomStaff(RoomType.Temple, JobType.Pray).length > 0;
+        const cost = Math.ceil(repair * (prayer ? 0.8 : 1));
         return {
           action: { id: 'mend', icon, label: cost ? 'Mend · ' + cost + ' mana' : 'Full health',
             disabled: !cost || this.heartHp <= 0 || this.mana < cost },
-          note: 'Restore up to 40 Heart HP at 1 mana per point. The cost falls as the Heart fills.',
+          note: 'Restore up to 40 Heart HP. ' + (prayer ? 'Prayer saves 20% mana, rounded up.' : 'Assign a worshipper for a 20% mana discount.'),
           run: () => {
             this.heartHp += repair;
             this.mana -= cost;
             this.renderer.setHeartHealth(this.heartHp / HEART_MAX_HP);
-            return 'Dungeon Heart restored · +' + cost + ' HP';
+            return 'Dungeon Heart restored · +' + Math.ceil(repair) + ' HP';
           }
         };
       }
@@ -2481,85 +2594,157 @@ export class Game {
     }
   }
 
-  private skillBlocked(c: Creature): string {
-    const skill = SKILLS[c.kind];
-    if (!skill || !c.alive || c.isHero || c.isPrisoner || this.gameOver) return 'Unavailable';
-    if (c.knockedOut || c.held || c.stunTimer > 0) return 'Unable to act';
-    if (c.skillCooldown > 0) return 'Recovering';
-    if (this.mana < skill.mana) return 'Need more mana';
-    if (c.kind === CreatureKind.Gravemage) {
-      if (c.hp <= 12) return 'Need 13 HP';
-      if (this.maxMana() - this.mana < 18) return 'Need 18 free mana';
-    }
-    return '';
-  }
-
   private withinSight(a: Creature, b: Creature, range: number): boolean {
     return b.alive && !b.held && !b.knockedOut && !b.isPrisoner &&
       Math.hypot(a.x - b.x, a.y - b.y) <= range && this.grid.hasLineOfSight(a.x,a.y,b.x,b.y);
   }
 
-  private useSkill(c: Creature): void {
+  /** A preview is read-only. Recompute it on cast so a stale selection never spends resources. */
+  private skillPlan(c: Creature): { cost: string; hint: string; run?: () => string } {
     const skill = SKILLS[c.kind];
-    if (!skill || this.skillBlocked(c) || this.hud.isOverlayOpen()) return;
-    let message: string;
+    if (!skill) return {cost:'', hint:'No skill'};
+    const here = this.grid.get(c.x,c.y);
+    const library = here?.room === RoomType.Library && here.kind === TileKind.Claimed;
+    const hp = c.kind === CreatureKind.Bonewretch ? 10 : library ? 8 : 12;
+    const cost = skill.mana ? skill.mana + ' mana' : hp + ' HP';
+    if (!c.alive || c.isHero || c.isPrisoner || this.gameOver) return {cost,hint:'Unavailable'};
+    if (c.knockedOut || c.held || c.stunTimer > 0) return {cost,hint:'Unable to act'};
+    if (c.skillCooldown > 0) return {cost,hint:Math.ceil(c.skillCooldown) + 's left'};
+    if (this.mana < skill.mana) return {cost,hint:'Need ' + Math.ceil(skill.mana-this.mana) + ' more mana'};
+    if (!skill.mana && c.hp < hp+1) return {cost,hint:'Need ' + (hp+1) + ' HP'};
+    const count = (n:number, noun:string) => n + ' ' + noun + (n === 1 ? '' : 's');
     switch (c.kind) {
       case CreatureKind.Scrabbler: {
+        const range = c.hasteFor > 0 ? 10 : 7;
         let found: Vec2 | undefined;
         let best = Infinity;
-        for (let dx = -7; dx <= 7; dx++) for (let dy = -7; dy <= 7; dy++) {
+        for (let dx = -range; dx <= range; dx++) for (let dy = -range; dy <= range; dy++) {
           const distance = dx*dx + dy*dy;
-          if (distance > 49 || distance >= best) continue;
-          const t = this.grid.get(c.x+dx, c.y+dy);
+          if (distance > range*range || distance >= best) continue;
+          const t = this.grid.get(c.x+dx,c.y+dy);
           if (!t || t.explored || t.fortified || (t.kind !== TileKind.Gold && t.kind !== TileKind.Gem)) continue;
           found = t;
           best = distance;
         }
-        if (!found) return this.deny('No hidden seam within 7 tiles. Move your Scrabbler closer.');
-        this.grid.revealAround(found.x,found.y,1);
-        this.fogDirty = true;
-        this.focusTile(found.x,found.y);
-        const w = this.grid.tileToWorld(found.x,found.y);
-        this.renderer.spawnFx(new THREE.Vector3(w.x,2,w.z),0xffce59,1.2);
-        message = 'Seam discovered at ' + found.x + ', ' + found.y + '.';
-        break;
+        if (!found) return {cost,hint:'No seam within ' + range};
+        const {x,y} = found;
+        return {cost,hint:'Seam in range',run:() => {
+          this.grid.revealAround(x,y,1);
+          this.fogDirty = true;
+          this.focusTile(x,y);
+          const w = this.grid.tileToWorld(x,y);
+          this.renderer.spawnFx(new THREE.Vector3(w.x,2,w.z),0xffce59,1.2);
+          return 'Seam discovered at ' + x + ', ' + y + '.';
+        }};
       }
       case CreatureKind.Gravemage:
-        c.hp -= 12;
-        this.mana += 18;
-        this.floatWorld(c.wx,c.wz,'+18 mana','#a7d8ff');
-        message = 'Soul draw · 12 HP converted to 18 mana.';
-        break;
-      case CreatureKind.Emberling: {
-        const enemies = this.creatures.filter(o => o.isHero && this.withinSight(c,o,2.5));
-        if (!enemies.length) return this.deny('Flare needs a visible enemy within 2.5 tiles.');
-        for (const o of enemies) {
-          this.renderer.spawnFx(new THREE.Vector3(o.wx,0.7,o.wz),0xff7134,0.75);
-          this.applyDamage(o,24);
+        if (this.maxMana()-this.mana < 18) return {cost,hint:'Need 18 free mana'};
+        return {cost,hint:library ? 'Library · +18 mana' : '+18 mana',run:() => {
+          c.hp -= hp;
+          this.mana += 18;
+          this.floatWorld(c.wx,c.wz,'+18 mana','#a7d8ff');
+          return 'Soul draw · ' + hp + ' HP converted to 18 mana.';
+        }};
+      case CreatureKind.Forgebrute: {
+        let door: Vec2 | undefined;
+        let lowest = DOOR_HP_CAP;
+        for (let dx=-4;dx<=4;dx++) for (let dy=-4;dy<=4;dy++) {
+          if (dx*dx+dy*dy > 16) continue;
+          const t = this.grid.get(c.x+dx,c.y+dy);
+          if (!t?.explored || t.door !== DoorState.Closed || t.kind !== TileKind.Claimed ||
+              !this.grid.hasLineOfSight(c.x,c.y,t.x,t.y)) continue;
+          const integrity = this.doorIntegrity(t.x,t.y);
+          if (integrity < lowest) { lowest = integrity; door = t; }
         }
-        message = 'Flare · raiders burned ' + enemies.length;
-        break;
+        if (!door) return {cost,hint:'No door to weld'};
+        const {x,y} = door;
+        const gain = Math.min(70,DOOR_HP_CAP-lowest);
+        return {cost,hint:'+' + gain + ' integrity',run:() => {
+          this.doorHp.set(this.doorKey(x,y),lowest+gain);
+          const w = this.grid.tileToWorld(x,y);
+          this.renderer.spawnFx(new THREE.Vector3(w.x,.8,w.z),0xff9a28,.7);
+          this.floatWorld(w.x,w.z,'+' + gain,'#ffd572');
+          return 'Field weld · +' + gain + ' integrity';
+        }};
+      }
+      case CreatureKind.Bonewretch: {
+        const target = this.creatures.filter(o => o !== c && !o.isHero && o.hp < o.maxHp &&
+          this.withinSight(c,o,3)).sort((a,b) => a.hp/a.maxHp - b.hp/b.maxHp)[0];
+        if (!target) return {cost,hint:'No wounded ally'};
+        const gain = Math.min(32,target.maxHp-target.hp);
+        return {cost,hint:'Heal ' + target.kind + ' +' + Math.ceil(gain),run:() => {
+          c.hp -= hp;
+          target.hp += gain;
+          this.renderer.spawnCareSparks(target.wx,target.wz,'heal',true);
+          this.floatWorld(target.wx,target.wz,'+' + Math.ceil(gain),'#76ffcd');
+          return 'Bone graft · restored ' + Math.ceil(gain) + ' HP';
+        }};
+      }
+      case CreatureKind.Nightleech: {
+        const distance = (o: Creature) => Math.hypot(c.x-o.x,c.y-o.y);
+        const target = this.creatures.filter(o => o.isHero && this.withinSight(c,o,3))
+          .sort((a,b) => distance(a)-distance(b))[0];
+        if (!target) return {cost,hint:'No raider nearby'};
+        const drain = Math.min(target.hp,Math.max(0,26-(target.isChampion ? target.ward : 0)));
+        const gain = Math.min(c.maxHp-c.hp,drain);
+        return {cost,hint:'Drain ' + Math.ceil(drain) + ' HP',run:() => {
+          this.applyDamage(target,26);
+          c.hp += gain;
+          this.renderer.spawnFx(new THREE.Vector3(target.wx,.85,target.wz),0xe32a68,.8);
+          if (gain) this.renderer.spawnCareSparks(c.wx,c.wz,'heal',true);
+          return 'Blood siphon · recovered ' + Math.ceil(gain) + ' HP';
+        }};
+      }
+      case CreatureKind.Emberling:
+      case CreatureKind.Thornwitch:
+      case CreatureKind.Skitterwing: {
+        const slow = c.kind === CreatureKind.Thornwitch, stun = c.kind === CreatureKind.Skitterwing;
+        const range = slow ? 4 : stun ? 3 : 2.5;
+        const enemies = this.creatures.filter(o => o.isHero && this.withinSight(c,o,range) &&
+          (!slow || o.slowTimer < 5) && (!stun || o.stunTimer < 1.5));
+        if (!enemies.length) return {cost,hint:'No eligible raider'};
+        const hint = count(enemies.length,'raider');
+        return {cost,hint,run:() => {
+          for (const o of enemies) {
+            this.renderer.spawnFx(new THREE.Vector3(o.wx,.7,o.wz),slow ? 0x76db4c : stun ? 0x68e9ff : 0xff7134,.75);
+            if (slow) o.slowTimer = 5;
+            else if (stun) o.stunTimer = 1.5;
+            else this.applyDamage(o,o.slowTimer > 0 ? 32 : 24);
+          }
+          return skill.name + ' · ' + hint;
+        }};
       }
       case CreatureKind.Rattlekin:
       case CreatureKind.Ironhide: {
         const guard = c.kind === CreatureKind.Ironhide;
         const allies = this.creatures.filter(o => !o.isHero && this.withinSight(c,o,3));
-        for (const o of allies) {
-          if (guard) o.bulwarkFor = 6;
-          else o.warCryFor = 8;
-          this.renderer.spawnFx(new THREE.Vector3(o.wx,0.7,o.wz),guard ? 0x61d8ff : 0xffb845,0.52);
-        }
-        message = skill.name + ' · allies affected ' + allies.length;
-        break;
+        const hint = count(allies.length,'defender');
+        return {cost,hint,run:() => {
+          for (const o of allies) {
+            if (guard) { o.bulwarkFor = 6; o.stunTimer = 0; }
+            else { o.warCryFor = 8; o.slowTimer = 0; }
+            this.renderer.spawnFx(new THREE.Vector3(o.wx,.7,o.wz), guard ? 0x61d8ff : 0xffb845,.52);
+          }
+          return skill.name + ' · ' + hint;
+        }};
       }
-      default: return;
+      default: return {cost,hint:'Unavailable'};
     }
+  }
+
+  private useSkill(c: Creature): void {
+    const skill = SKILLS[c.kind];
+    if (!skill || this.hud.isOverlayOpen()) return;
+    const plan = this.skillPlan(c);
+    if (!plan.run) { this.refreshInspector(); return; }
+    const message = plan.run();
     this.mana -= skill.mana;
     c.skillCooldown = skill.cooldown;
     c.pulseTint('feast',1.2);
     this.audio.play('spell');
     this.hud.sayNow(message);
     this.refreshInspector();
+    this.refreshRosterUi();
     this.syncSpellHud();
     this.saveNow();
   }
@@ -2572,6 +2757,11 @@ export class Game {
         case 'skill':
           if (c && c === this.selected) this.useSkill(c);
           break;
+        case 'triage':
+        case 'drill':
+        case 'shieldwall':
+        case 'commission':
+        case 'awaken':
         case 'banquet':
         case 'tables':
         case 'study':
@@ -3481,8 +3671,10 @@ export class Game {
       if (!c.isHero) {
         const skill = SKILLS[c.kind];
         if (skill && !c.held && !c.knockedOut) {
-          const blocked = this.skillBlocked(c);
-          const cost = skill.mana ? skill.mana + ' mana' : '12 HP';
+          const plan = this.skillPlan(c);
+          const blocked = plan.run ? '' : plan.hint;
+          const cost = plan.cost;
+          if (!blocked) facts.push(['Cast preview',plan.hint]);
           facts.push(['Skill', c.skillCooldown > 0 ? Math.ceil(c.skillCooldown) + 's remaining' : skill.cooldown + 's cooldown']);
           note = skill.description;
           actions.push({id:'skill', label: skill.name + ' · ' + (blocked || cost),
@@ -5969,9 +6161,53 @@ export class Game {
     }
   }
 
+  private roomDirectory(): RoomRow[] {
+    const rooms = new Map<RoomType, { tile: Tile; tiles: number }>();
+    for (const tile of this.grid.tiles) {
+      if (!tile.explored || tile.kind !== TileKind.Claimed || !tile.room) continue;
+      const entry = rooms.get(tile.room);
+      if (entry) entry.tiles++;
+      else rooms.set(tile.room, {tile,tiles:1});
+    }
+    return Array.from(rooms, ([id,{tile,tiles}]) => {
+      let detail = 'Claimed', fill: number | undefined;
+      const meter = (label: string, value: number, cap: number) => {
+        detail = `${label} ${Math.floor(value)}/${cap}`;
+        fill = value / Math.max(1,cap);
+      };
+      switch (id) {
+        case RoomType.Treasury: meter('Gold', this.gold, this.vaultCap()); break;
+        case RoomType.Lair: meter('Beds', this.countOccupiedBeds(), tiles); break;
+        case RoomType.Hatchery: meter('Food', this.hatcheryFood, this.foodCapacity(tiles)); break;
+        case RoomType.Library:
+          meter('Rank ' + this.researchRank, this.researchRank >= RESEARCH_CAP ? 100 : this.researchProgress, 100);
+          if (this.studySeconds > 0) detail += ' · ' + Math.ceil(this.studySeconds) + 's';
+          break;
+        case RoomType.Temple: meter('Heart', this.heartHp, HEART_MAX_HP); break;
+        case RoomType.Workshop: meter('Kits', this.doorKits + this.sentryKits + this.spikeKits, KIT_CAP * 3); break;
+        case RoomType.Training:
+        case RoomType.CombatPit: meter('Trainees', this.roomStaff(id,JobType.Train).length, tiles); break;
+        case RoomType.Guard: meter('On duty', this.roomStaff(id,JobType.Guard).length, tiles); break;
+        case RoomType.Graveyard: detail = 'Awaiting return · ' + this.corpses.length; break;
+        case RoomType.Portal: meter('Minions', this.attractedCount(), this.portalCap()); break;
+        case RoomType.Casino: detail = this.wagersClosed ? 'Closed' : 'Open'; break;
+        case RoomType.Prison:
+        case RoomType.Torture:
+          detail = 'Captives · ' + this.creatures.filter(c => c.alive && c.isPrisoner && this.grid.get(c.x,c.y)?.room === id).length;
+          break;
+      }
+      return { id, name: ROOM_NAMES[id], icon: ROOM_ICONS[id], tiles, detail, fill,
+        order: this.roomOrder(tile.x,tile.y)?.action };
+    }).sort((a,b) => a.name.localeCompare(b.name));
+  }
+
   private refreshRosterUi(force = false): void {
     try {
       if (!force && !this.hud.isRosterOpen()) return;
+      if (this.hud.isRoomDirectoryOpen()) {
+        this.hud.updateRooms(this.roomDirectory());
+        return;
+      }
       const kindNames: Record<string, string> = {
         scrabbler: 'Scrabbler',
         skitterwing: 'Skitterwing',
@@ -6003,11 +6239,17 @@ export class Game {
                       ? 'Hauling'
                       : jobRaw.charAt(0).toUpperCase() + jobRaw.slice(1);
           if (c.hasTalisman) job += ' ✦';
+          const skill = SKILLS[c.kind];
+          const plan = skill && this.hud.showingSkills() ? this.skillPlan(c) : undefined;
           return {
             id: c.id,
             name: `${kindNames[c.kind] ?? c.kind} Lv${c.level}`,
             level: c.level,
-            skill: SKILLS[c.kind]?.name,
+            skill: skill?.name,
+            cast: skill && plan ? {
+              cost:plan.cost, hint:plan.hint, icon:skill.icon, ready:!!plan.run,
+              recovery:100 * (1 - c.skillCooldown/skill.cooldown)
+            } : undefined,
             skillTime: Math.ceil(c.skillCooldown),
             job,
             hp: c.hp,
@@ -7735,8 +7977,9 @@ export class Game {
         try { this.regenHatcheryFood(sim); } catch (e) { console.warn('[underkeep] food', e); }
         try { this.assignJobs(sim); } catch (e) { console.warn('[underkeep] assignJobs', e); }
         try { this.updateMoods(sim); } catch (e) { console.warn('[underkeep] moods', e); }
+        this.studyInUse = false;
         try { this.updateCreatures(sim); } catch (e) { console.warn('[underkeep] creatures', e); }
-        this.studySeconds = Math.max(0, this.studySeconds - sim);
+        if (this.studyInUse) this.studySeconds = Math.max(0, this.studySeconds - sim);
         try { this.updateFearAura(); } catch (e) { console.warn('[underkeep] fear', e); }
         if (this.ashreaverCd > 0) this.ashreaverCd = Math.max(0, this.ashreaverCd - sim);
         try { this.updatePortal(sim); } catch (e) { console.warn('[underkeep] portal', e); }
@@ -10212,7 +10455,10 @@ export class Game {
       }
     } else if (c.job === JobType.Craft) {
       c.setPath(null);
-      c.workTimer += dt * c.workEfficiency() * (c.kind === CreatureKind.Forgebrute ? 1.7 : 1);
+      const team = this.atWorkRoom(c) && this.creatures.some(o => o !== c && o.alive && !o.isHero &&
+        !o.isPrisoner && o !== this.possessed && o.job === JobType.Craft && this.atWorkRoom(o) &&
+        Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1);
+      c.workTimer += dt * c.workEfficiency() * (c.kind === CreatureKind.Forgebrute ? 1.7 : 1) * (team ? 1.25 : 1);
       if (Math.random() < dt * 0.5) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.7, c.wz), 0xffaa44, 0.3);
       }
@@ -10241,7 +10487,9 @@ export class Game {
       }
       // Gravemage (and library researchers) unlock/improve spells over time
       const libBonus = roomSizeEfficiencyBonus(this.grid.largestContiguousRoom(RoomType.Library));
-      this.researchProgress += 12 * dt * (1 + libBonus) * (this.studySeconds > 0 ? 1.5 : 1);
+      // All researchers share one clock. Trips and breaks no longer consume the boost.
+      this.studyInUse = true;
+      this.researchProgress += 12 * (dt + 0.5 * Math.min(dt, this.studySeconds)) * (1 + libBonus);
       if (Math.random() < dt * 0.35) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.9, c.wz), 0x8866ff, 0.35);
       }
@@ -10291,10 +10539,10 @@ export class Game {
             !o.isHero && o.level >= 4 && o.level < 10 &&
             o.job === JobType.Train && this.atWorkRoom(o)
         );
-      const paired = !onPit && this.atWorkRoom(c) && this.creatures.some(o =>
-        o !== c && o.alive && !o.isHero && !o.isPrisoner && o.level < 4 &&
-        o.job === JobType.Train && this.atWorkRoom(o) && Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1);
-      const rate = sparring ? PIT_SPAR_MULT : paired ? 1.2 : 1;
+      const partners = !onPit && this.atWorkRoom(c) ? this.creatures.filter(o =>
+        o !== c && o.alive && !o.isHero && !o.isPrisoner && o !== this.possessed && o.level < 4 &&
+        o.job === JobType.Train && this.atWorkRoom(o) && Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1).length : 0;
+      const rate = sparring ? PIT_SPAR_MULT : 1 + 0.2 * Math.min(2,partners);
       const threshold = onPit ? 12 : 8;
       const paidTime = Math.min(dt, Math.max(0, threshold - c.trainingProgress) / rate);
       const trainCost = TRAINING_GOLD_PER_SEC * paidTime;
@@ -11358,6 +11606,10 @@ export class Game {
   }
 
 
+  private revivalRate(x: number, y: number): number {
+    return this.grid.get(x,y)?.room === RoomType.Graveyard ? 1.6 : 1;
+  }
+
   private spawnCorpse(x: number, y: number, fromHero: boolean): void {
     this.corpses.push({ x, y, timer: 0, fromHero });
     // Cap corpse pile
@@ -11585,9 +11837,7 @@ export class Game {
     if (hasGrave && this.corpses.length) {
       const remain: typeof this.corpses = [];
       for (const corpse of this.corpses) {
-        // Accelerate if corpse sits on/near Graveyard
-        const onGy = this.grid.get(corpse.x, corpse.y)?.room === RoomType.Graveyard;
-        corpse.timer += dt * (onGy ? 1.6 : 1);
+        corpse.timer += dt * this.revivalRate(corpse.x,corpse.y);
         if (corpse.timer >= 8) {
           this.raiseFromYard(corpse.x, corpse.y, corpse.fromHero);
         } else {

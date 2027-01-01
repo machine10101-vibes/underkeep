@@ -1259,6 +1259,24 @@ function buildSkitterwing(): Blueprint {
     B.add(wing, 'azure', tor(0.028, 0.003, TAU, 16, 4), side * 0.47, 0.009, 0.042, PI / 2, 0, side * 0.42, 1.25, 0.8, 1);
   }
 
+  // Sensory fans sit behind the eyes. Their filaments move with the skull.
+  B.mat('amber', {color:0xffcd54, emissive:0xeb640d, ei:1.25});
+  for (const s of SIDES) {
+    B.add('head','chitinD',ext([0,0, .06,.17, .18,.21, .13,.086, .18,.08, .066,.01],.012),
+      s*.093,.019,.025, -.42,s*.42,0, s,1,1);
+    for (let i=0;i<3;i++) {
+      const x=s*(.15+i*.043), y=.2-i*.044;
+      B.add('head','azure',rod(s*.097,.044,.05,x,y,-.105,.009,6));
+      B.add('head','amber',sph(.017,7,5),x,y,-.105);
+    }
+    const w='wingF'+sn(s);
+    B.add(w,'azure',tube([s*.02,.006,.046,s*.31,.006,.128,s*.68,.006,.10],.009,10,5));
+    for (const [x,z] of [[.68,.1],[.5,-.12],[.33,-.2]]) {
+      B.add(w,'chitinD',rod(s*x,0,z,s*(x+.078),0,z-.035,.014,6));
+      B.add(w,'azure',new THREE.OctahedronGeometry(.041),s*(x+.072),0,z-.034,0,s*.45,0,1.65,.48,.64);
+    }
+    B.add(w,'amber',tor(.066,.008,TAU,16,4),s*.47,.009,.042,PI/2,0,s*.42,1.35,.85,1);
+  }
   return B.finish(baseStyle({ height: 1.5, ring: 0.42, lieY: 0.2, attack: 'dive', hover: 1.08, atkDur: 0.42 }));
 }
 
@@ -2148,6 +2166,30 @@ function buildThornwitch(): Blueprint {
       0.233 * Math.sin(a + 0.09), -0.35, 0.233 * Math.cos(a + 0.09)], 0.005, 8, 4));
   }
 
+  // Arched flowering trellis rooted behind the shoulder blades.
+  B.mat('pollen',{color:0xffcc76,emissive:0xff8022,ei:1.1});
+  B.mat('leaf',{color:0x62ae72, double:true});
+  for (const s of SIDES) {
+    B.add('torso','vine',tube([s*.1,.29,-.07,s*.3,.5,-.14,s*.315,.73,-.14,
+      s*.16,.895,-.11,0,.92,-.08],.018,18,6));
+    for(let i=0;i<6;i++) {
+      const a=i*.28, x=.319*Math.cos(a), y=.60+.32*Math.sin(a);
+      B.add('torso','leaf',ext([0,0,.048,.067,.029,.139,-.018,.075],.007),s*x,y,-.136,
+        .04,0,-s*(1.48-a),s,1,1);
+      if (i%2) continue;
+      for(let j=0;j<5;j++) {
+        const f=j*TAU/5;
+        B.add('torso','rose',sph(.032,7,5),s*x+Math.sin(f)*.032,y+Math.cos(f)*.032,-.106,
+          -.15,0,-f,.79,1.25,.54);
+      }
+      B.add('torso','pollen',sph(.021,7,5),s*x,y,-.083);
+    }
+  }
+  for (let i=0;i<12;i++) {
+    const a=i*TAU/12;
+    B.add('skirt','leaf',ext([0,.11,.051,.004,0,-.125,-.051,.004],.008),
+      .315*Math.sin(a),-.594,.315*Math.cos(a),0,a,0);
+  }
   return B.finish(baseStyle({
     height: 1.55, ring: 0.58, hipY: 0.78, legU: 0.3, hunch: 0, stride: 0.3, swing: 0.2, bob: 0.02,
     cadence: 6, maxRate: 10, lean: 0.05, lieY: 0.15, attack: 'whip', atkDur: 0.5,
@@ -2364,6 +2406,25 @@ function buildBonewretch(): Blueprint {
     B.add('armR', 'rope', tor(0.019, 0.004, TAU, 9, 4), -0.115, -0.016, 0.035 * (i - 2), PI / 2);
   }
 
+  // A reliquary clasp and paired articulated lamellar guards.
+  B.mat('verdigris',{color:0x27606b, metal:.5, rough:.48});
+  B.mat('relic',{color:0xffca7e,metal:.68,rough:.38});
+  B.mat('soul',{color:0x6cffe8,emissive:0x16d1bd,ei:1.6});
+  for(const s of SIDES) {
+    const arm='arm'+sn(s);
+    for(let i=0;i<3;i++) {
+      const r=.109-i*.008, y=.026-.059*i;
+      B.add(arm,'verdigris',shell(r,PI/2,TAU,.32,.49*PI,12,5),s*.025,y,0,0,0,-s*.19);
+      B.add(arm,'relic',tor(r,.009,TAU,14,4),s*.025,y-.027,0,PI/2,-s*.19);
+    }
+    B.add('torso','relic',tube([s*.176,.375,.045,s*.114,.302,.104,0,.245,.15],.012,8,5));
+    B.add('shin'+sn(s),'verdigris',ext([-.041,0,0,.045,.041,0,.023,-.155,0,-.19,-.023,-.155],.018),
+      0,-.032,.033);
+    B.add('shin'+sn(s),'relic',rod(0,0,.055,0,-.21,.055,.007));
+  }
+  B.add('torso','verdigris',cyl(.081,.081,.026,8),0,.245,.146,PI/2);
+  B.add('torso','relic',tor(.066,.009,TAU,8,5),0,.245,.163);
+  B.add('torso','soul',new THREE.OctahedronGeometry(.05),0,.245,.167,0,0,0,.67,1,.52);
   return B.finish(baseStyle({
     height: 1.4, ring: 0.5, hipY: 0.6, legU: 0.28, hunch: 0.22, stride: 0.42, swing: 0.2, bob: 0.03,
     cadence: 5.6, maxRate: 11, lean: 0.12, lieY: 0.1, attack: 'chop',
@@ -3026,6 +3087,20 @@ function buildNightleech(): Blueprint {
   for (const [y, z] of [[0.1, 0.098], [0.17, 0.106], [0.24, 0.12], [0.31, 0.134]])
     B.add('torso', 'gem', new THREE.OctahedronGeometry(0.008), 0, y, z + 0.011);
 
+  // Fan-shaped bat wings, with silver leading edges and scalloped membranes.
+  for(const s of SIDES) {
+    const edge=[.135,.46,.30,.755,.565,.855,.505,.55,.42,.61,.395,.37,.306,.51,.238,.315];
+    B.add('torso','cloak',ext(edge,.02,.004),0,0,-.18,0,s*.28,0,s,1,1);
+    B.add('torso','lining',ext([.193,.488,.322,.735,.538,.823,.488,.60,.421,.66,.387,.44,.31,.57,.238,.38],.007),
+      0,0,-.16,0,s*.28,0,s,1,1);
+    for(const [x,y] of [[.565,.855],[.505,.55],[.395,.37],[.238,.315]]) {
+      B.add('torso','silver',rod(.30,.755,0,x,y,0,.009,6),0,0,-.149,0,s*.28,0,s,1,1);
+      B.add('torso','gem',new THREE.OctahedronGeometry(.026),s*x*.96,y,-.149-x*.276,0,0,0,.74,1.5,.74);
+    }
+    B.add('torso','silver',rod(.135,.46,0,.30,.755,0,.014),0,0,-.149,0,s*.28,0,s,1,1);
+    B.add('torso','silver',tube([s*.195,.425,.042,s*.104,.335,.135,0,.316,.155],.009,9,5));
+  }
+  B.add('torso','gem',new THREE.OctahedronGeometry(.049),0,.31,.161,0,0,0,.69,1.45,.6);
   return B.finish(baseStyle({
     height: 1.72, ring: 0.52, hipY: 0.68, legU: 0.33, hunch: 0.16, stride: 0.5, swing: 0.25, bob: 0.025,
     cadence: 5.2, lean: 0.14, attack: 'claw',
@@ -3209,6 +3284,23 @@ function buildForgebrute(): Blueprint {
     B.add('hips', 'ironD', rod(0.131 * side, -0.251, 0.215, 0.131 * side, 0.03, 0.193, 0.005));
   }
 
+  // Each arm carries a separate twin-shell furnace with a slotted faceplate.
+  for (const s of SIDES) {
+    const a='arm'+sn(s);
+    B.add(a,'ironD',shell(.187,0,TAU,0,PI*.61,16,8),s*.021,.01,0,0,0,-s*.16,1.15,.96,1.08);
+    B.add(a,'brass',tor(.193,.017,TAU,18,5),s*.017,-.042,0,PI/2,-s*.16,0,1.09,1,1);
+    B.add(a,'iron',rbox(.248,.142,.062),s*.035,.041,.159);
+    for(let i=-2;i<=2;i++) {
+      const h=.112-.014*Math.abs(i);
+      B.add(a,'magma',rbox(.023,h,.014),s*.035+i*.04,.042,.193);
+    }
+    for(const side of SIDES)
+      B.add(a,'brass',sph(.022,7,5),s*.036+side*.101,.096,.183);
+    B.add(a,'brass',cyl(.075,.086,.04,12),s*.082,.166,0);
+    B.add(a,'magma',cyl(.055,.055,.017,12),s*.082,.189,0);
+    B.add('fore'+sn(s),'ironD',cyl(.104,.092,.148,10),0,-.149,0);
+    for(let i=0;i<3;i++) B.add('fore'+sn(s),i===1?'magma':'brass',tor(.101,.009,TAU,12,4),0,-.10-i*.052,0,PI/2);
+  }
   return B.finish(baseStyle({
     height: 1.55, ring: 0.66, hipY: 0.46, legU: 0.22, hunch: 0.34, stride: 0.45, swing: 0.3, bob: 0.035,
     cadence: 5, maxRate: 10, lean: 0.1, attack: 'chop', atkDur: 0.5,

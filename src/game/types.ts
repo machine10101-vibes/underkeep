@@ -105,6 +105,7 @@ export interface Tile {
   kind: TileKind;
   room: RoomType;
   mark: MarkType;
+  claimOrder?: 'auto' | 'canceled';
   fortified: boolean;
   goldAmount: number;
   claimedProgress: number;

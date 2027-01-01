@@ -44,6 +44,8 @@ export class Creature {
   /** Seconds spent waiting on a creature in the next tile. */
   stall = 0;
   workTimer = 0;
+  /** Stable target during the approach to a casualty. Reassigned on load. */
+  rescueId = 0;
   /** Paid training seconds carry over between visits and interruptions. */
   trainingProgress = 0;
   /** A Keeper drop requests one level, even if natural training need runs out. */

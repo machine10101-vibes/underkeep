@@ -557,30 +557,31 @@ export class Grid {
     this.portalPos = { x: Math.round((minX + maxX) / 2), y: Math.round((minY + maxY) / 2) };
   }
 
-  /** Largest 4-connected contiguous block of a room type. */
-  largestContiguousRoom(room: RoomType): number {
-    if (room === RoomType.None) return 0;
-    const seen = new Set<string>();
-    let best = 0;
-    for (const start of this.tiles) {
-      if (start.room !== room) continue;
-      const key0 = `${start.x},${start.y}`;
-      if (seen.has(key0)) continue;
-      let size = 0;
-      const stack = [start];
-      seen.add(key0);
-      while (stack.length) {
-        const t = stack.pop()!;
-        size++;
-        for (const n of this.neighbors4(t.x, t.y)) {
-          const k = `${n.x},${n.y}`;
-          if (n.room === room && !seen.has(k)) {
-            seen.add(k);
-            stack.push(n);
-          }
+  /** Only orthogonally joined tiles share staff and local room bonuses. */
+  roomTiles(start: Tile, seen = new Set<Tile>()): Set<Tile> {
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const t = stack.pop()!;
+      for (const n of this.neighbors4(t.x, t.y)) {
+        if (n.room === start.room && !seen.has(n)) {
+          seen.add(n);
+          stack.push(n);
         }
       }
-      if (size > best) best = size;
+    }
+    return seen;
+  }
+
+  largestContiguousRoom(room: RoomType): number {
+    if (room === RoomType.None) return 0;
+    const seen = new Set<Tile>();
+    let best = 0;
+    for (const t of this.tiles) {
+      if (t.room !== room || seen.has(t)) continue;
+      const before = seen.size;
+      this.roomTiles(t,seen);
+      best = Math.max(best,seen.size-before);
     }
     return best;
   }
@@ -668,16 +669,30 @@ export class Grid {
     );
   }
 
-  /** False when solid rock, earth or a fortified wall stands between two tiles. */
+  /** Trace cell boundaries in order. At an exact corner both sides must
+   * be blocked to stop a shot. Endpoints themselves are valid targets. */
   hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
-    const steps = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 4);
-    for (let i = 1; i < steps; i++) {
-      const x = Math.round(x0 + ((x1 - x0) * i) / steps);
-      const y = Math.round(y0 + ((y1 - y0) * i) / steps);
-      if ((x === Math.round(x0) && y === Math.round(y0)) || (x === Math.round(x1) && y === Math.round(y1))) continue;
-      const t = this.get(x, y);
-      if (t && (t.fortified || t.kind === TileKind.Rock || t.kind === TileKind.Wall ||
-          t.door === DoorState.Closed || isDiggableKind(t.kind))) return false;
+    let x = Math.round(x0), y = Math.round(y0);
+    const tx = Math.round(x1), ty = Math.round(y1);
+    if (!this.inBounds(x,y) || !this.inBounds(tx,ty)) return false;
+    const dx = Math.abs(tx-x), dy = Math.abs(ty-y);
+    const sx = Math.sign(tx-x), sy = Math.sign(ty-y);
+    const solid = (i: number,j: number) => {
+      const t = this.get(i,j);
+      return !t || t.fortified || t.kind === TileKind.Rock || t.kind === TileKind.Wall ||
+        t.door === DoorState.Closed || isDiggableKind(t.kind);
+    };
+    let crossX = dy, crossY = dx;
+    while (x !== tx || y !== ty) {
+      if (crossX === crossY) {
+        if (solid(x+sx,y) && solid(x,y+sy)) return false;
+        x += sx; y += sy; crossX += 2*dy; crossY += 2*dx;
+      } else if (crossX < crossY) {
+        x += sx; crossX += 2*dy;
+      } else {
+        y += sy; crossY += 2*dx;
+      }
+      if ((x !== tx || y !== ty) && solid(x,y)) return false;
     }
     return true;
   }

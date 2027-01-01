@@ -85,6 +85,7 @@ export interface SaveData {
     kind: TileKind;
     room: RoomType;
     mark: MarkType;
+    claimOrder?: 'auto' | 'canceled';
     fortified: boolean;
     goldAmount: number;
     claimedProgress: number;
@@ -144,6 +145,7 @@ export interface SaveData {
   ashreaverCd?: number;
   /** Session tallies so a reload does not zero the end card. */
   heroesDown?: number;
+  heroDownTimes?: number[];
   digFinds?: number;
   doorsBroken?: number;
   /** Gold heroes carried out of the dungeon. */
@@ -310,6 +312,7 @@ export function packTiles(tiles: Tile[]): SaveData['tiles'] {
     kind: t.kind,
     room: t.room,
     mark: t.mark,
+    claimOrder: t.claimOrder,
     fortified: t.fortified,
     goldAmount: t.goldAmount,
     claimedProgress: t.claimedProgress,
@@ -330,6 +333,7 @@ export function unpackTiles(gridTiles: Tile[], packed: SaveData['tiles']): void 
     t.kind = p.kind;
     t.room = p.room;
     t.mark = p.mark;
+    t.claimOrder = p.claimOrder === 'auto' || p.claimOrder === 'canceled' ? p.claimOrder : undefined;
     t.fortified = !!p.fortified;
     t.goldAmount = p.goldAmount ?? 0;
     t.claimedProgress = p.claimedProgress ?? 0;

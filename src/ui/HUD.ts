@@ -95,6 +95,7 @@ export interface RosterRow {
   level: number;
   skill?: string;
   skillTime: number;
+  cast?: { icon: string; cost: string; hint: string; ready: boolean; recovery: number };
   id: number;
   name: string;
   job: string;
@@ -521,6 +522,14 @@ export class HUD {
       const row = (e.target as HTMLElement).closest<HTMLElement>('[data-room-id]');
       if (row) this.onRoomSelect?.(Number(row.dataset.roomId));
     };
+    for (const id of ['skill-ready','skill-soon']) {
+      const button = byId(id)!;
+      button.onclick = () => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        this.onRosterOpen?.();
+        if (this.rosterList) this.rosterList.scrollTop = 0;
+      };
+    }
     byId('roster-order')?.addEventListener('click', e => {
       const choice = (e.target as HTMLElement).closest<HTMLElement>('[data-order]');
       if (!choice) return;
@@ -978,6 +987,7 @@ export class HUD {
       b.classList.toggle('active', b.dataset.tab === tab);
       b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     });
+    byId('skill-options')!.hidden = tab !== 'roster' || this.rosterFilter !== 'skills';
     byId('roster-order')?.toggleAttribute('hidden', tab !== 'roster');
     byId('roster-filters')?.toggleAttribute('hidden', tab !== 'roster');
     if (this.rosterList) this.rosterList.hidden = tab !== 'roster';
@@ -1519,6 +1529,10 @@ export class HUD {
   private rosterFilter = 'all';
   private rosterOrder = 'normal';
 
+  showingSkills(): boolean {
+    return this.isRosterOpen() && this.rosterFilter === 'skills' && !this.rosterList?.hidden;
+  }
+
   updateRoster(all: RosterRow[]): void {
     const list = this.rosterList;
     if (!list) return;
@@ -1535,12 +1549,24 @@ export class HUD {
       b.setAttribute('aria-pressed', String(key === this.rosterFilter));
       setText(b.querySelector('b'), String(groups[key].length));
     });
-    const rows = groups[this.rosterFilter];
+    let rows = groups[this.rosterFilter];
+    const skills = this.showingSkills();
+    byId('skill-options')!.hidden = !skills;
+    const only = skills && byId('skill-ready')!.getAttribute('aria-pressed') === 'true';
+    if (skills) {
+      const ready = rows.filter(r => r.cast?.ready);
+      setText(byId('skill-count'), ready.length + ' of ' + rows.length + ' ready');
+      if (only) rows = ready;
+    }
     if (this.rosterOrder === 'level') rows.sort((a,b) => b.level-a.level);
     if (this.rosterOrder === 'health') rows.sort((a,b) => a.hp/a.maxHp-b.hp/b.maxHp);
     if (this.rosterOrder === 'mood') rows.sort((a,b) => Number(a.worker)-Number(b.worker) || a.mood-b.mood);
+    if (skills && byId('skill-soon')!.getAttribute('aria-pressed') === 'true') {
+      const wait = (r: RosterRow) => r.cast?.ready ? 0 : r.skillTime || Number.MAX_SAFE_INTEGER;
+      rows.sort((a,b) => wait(a)-wait(b));
+    }
     if (!rows.length) {
-      const message = this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
+      const message = only ? 'No skills ready. Turn off Ready only to check requirements.' : this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
         this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
         this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
       if (this.rosterKey !== message) {
@@ -1549,13 +1575,18 @@ export class HUD {
       }
       return;
     }
-    const idKey = rows.map((r) => r.id).join(',');
+    const idKey = (skills ? 'casts:' : '') + rows.map((r) => r.id).join(',');
     if (idKey !== this.rosterKey) {
       // Membership changed: rebuild the rows once, then only patch values (keeps hover and focus).
       this.rosterKey = idKey;
       list.innerHTML = rows
         .map(
-          (r) =>
+          (r) => skills && r.cast ?
+            `<button type="button" class="roster-row cast-row" data-id="${r.id}">` +
+            `<span class="r-ic">${icon(r.cast.icon)}</span>` +
+            '<span class="cast-info"><b class="r-skill"></b><span class="r-name"></span></span>' +
+            '<span class="cast-state"><b class="cast-cost"></b><span class="cast-hint"></span></span>' +
+            '<span class="cast-meter" aria-hidden="true"><i></i></span></button>' :
             `<button type="button" class="roster-row" data-id="${r.id}">` +
             `<span class="r-ic">${icon(r.worker ? 'dig' : 'minions')}</span>` +
             `<span class="r-main"><span class="r-name"></span><span class="r-job"></span><span class="r-skill"></span></span>` +
@@ -1571,6 +1602,17 @@ export class HUD {
       el.classList.toggle('ko', !!r.knockedOut);
       el.classList.toggle('hurt', r.hp < r.maxHp * 0.4);
       el.classList.toggle('sel', !!r.selected);
+      if (skills && r.cast) {
+        const plan = r.cast;
+        setText(el.querySelector('.r-name'), r.name + ' · ' + Math.ceil(r.hp) + ' HP');
+        setText(el.querySelector('.r-skill'), r.skill || '');
+        setText(el.querySelector('.cast-cost'), (plan.ready ? 'Ready · ' : '') + plan.cost);
+        setText(el.querySelector('.cast-hint'), plan.hint);
+        el.classList.toggle('available',plan.ready);
+        el.classList.toggle('charging',r.skillTime > 0);
+        setWidth(el.querySelector('.cast-meter i'), plan.recovery);
+        continue;
+      }
       setText(el.querySelector<HTMLElement>('.r-name'), r.name);
       setText(el.querySelector<HTMLElement>('.r-skill'), r.skill ? r.skill + (r.skillTime ? ' · ' + r.skillTime + 's' : '') : '');
       const moodLabel = r.worker ? '' : ' · Mood ' + Math.floor(r.mood);

@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Underkeep</title>
     <link rel="icon" href="/art/heart.svg" />
-    <meta name="underkeep-build" content="pass51" />
+    <meta name="underkeep-build" content="pass52" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="booting">
@@ -146,6 +146,11 @@
             <button type="button" data-order="level" aria-pressed="false">High level</button>
             <button type="button" data-order="mood" aria-pressed="false">Low mood</button>
           </div>
+          <div id="skill-options" hidden>
+            <span id="skill-count"></span>
+            <button type="button" id="skill-ready" aria-pressed="false">Ready only</button>
+            <button type="button" id="skill-soon" aria-pressed="false" title="Ready first, then shortest cooldown">Next up</button>
+          </div>
           <div id="roster-list" class="roster-list" role="list"></div>
           <div id="room-directory" hidden>
             <div id="room-options">
@@ -230,7 +235,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2>Paused <span class="release">Pass 51</span></h2>
+          <h2>Paused <span class="release">Pass 52</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

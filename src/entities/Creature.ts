@@ -300,7 +300,7 @@ export class Creature {
           this.selectRing.rotation.z = time * 1.2;
         }
         if (this.pickaxe) this.pickaxe.visible = false;
-        if (this.goldBag) this.goldBag.visible = this.goldCarried > 8 || this.purseVisible;
+        if (this.goldBag) this.goldBag.visible = this.goldCarried > 0 || this.purseVisible;
         this.updateHpBar();
         return;
       }
@@ -378,7 +378,7 @@ export class Creature {
       this.selectRing.visible = digging || this.held || this.selected;
       this.selectRing.rotation.z = time * 1.5;
     }
-    if (this.goldBag) this.goldBag.visible = this.goldCarried > 8 || this.purseVisible;
+    if (this.goldBag) this.goldBag.visible = this.goldCarried > 0 || this.purseVisible;
     this.updateHealthFlower(time);
     if (this.tintPulse > 0) {
       this.tintPulse = Math.max(0, this.tintPulse - dt);
@@ -469,7 +469,7 @@ export class Creature {
       hpFrac: this.hp / this.maxHp,
       level: this.level,
       tint: this.tintPulse > 0 && this.tintMode !== 'hit' ? this.tintMode : null,
-      carrying: this.goldCarried > 8 || this.purseVisible,
+      carrying: this.goldCarried > 0 || this.purseVisible,
       hostile: this.isHero && !this.isPrisoner,
       champion: this.isChampion,
     });

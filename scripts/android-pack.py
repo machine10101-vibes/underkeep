@@ -1,6 +1,7 @@
 """Publish a reproducible offline game snapshot alongside every Pages release."""
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -27,5 +28,7 @@ meta = dict(format=1, game=digest(pack), code=int(manifest.get(android+'versionC
             version=manifest.get(android+'versionName'))
 if apk.is_file():
     meta['apk'] = digest(apk)
+    # Keep the stable path for older auto-updaters and a unique URL for manual installs.
+    shutil.copyfile(apk, apk.with_name("Underkeep-" + meta["version"] + ".apk"))
 (dist / 'android.json').write_text(json.dumps(meta, indent=2)+'\n')
 print('Android release', meta)

@@ -1,21 +1,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="online.underkeep.game" android:versionCode="3" android:versionName="1.1.1">
+    package="online.underkeep.game" android:versionCode="4" android:versionName="1.1.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
-    <application android:label="Underkeep" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+    <application android:label="Underkeep" android:icon="@mipmap/underkeep_logo" android:roundIcon="@mipmap/underkeep_logo"
         android:theme="@style/KeepTheme" android:hardwareAccelerated="true"
         android:allowBackup="false" android:usesCleartextTraffic="false">
-        <activity android:name=".KeepActivity" android:exported="true"
-            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+        <activity android:name=".UnderkeepLauncher" android:exported="true"
+            android:icon="@mipmap/underkeep_logo" android:roundIcon="@mipmap/underkeep_logo"
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:launchMode="singleTop">
-            <intent-filter>
+            <intent-filter android:icon="@mipmap/underkeep_logo">
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Existing explicit shortcuts still open the same activity. Only the new
+             component has a launcher filter, so there is one app drawer entry. -->
+        <activity-alias android:name=".KeepActivity" android:targetActivity=".UnderkeepLauncher"
+            android:exported="true" android:icon="@mipmap/underkeep_logo" android:roundIcon="@mipmap/underkeep_logo"/>
         <receiver android:name=".InstallResult" android:exported="false"/>
     </application>
 </manifest>

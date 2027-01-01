@@ -9,9 +9,10 @@ dist = root / 'dist'
 info = json.loads((dist/'android.json').read_text())
 apk = dist/'downloads/Underkeep.apk'
 assert hashlib.sha256(apk.read_bytes()).hexdigest() == info['apk']
+assert apk.read_bytes() == apk.with_name(f"Underkeep-{info['version']}.apk").read_bytes()
 with zipfile.ZipFile(apk) as z:
     assert z.testzip() is None and 'classes.dex' in z.namelist()
-    assert {'res/mipmap-anydpi-v26/ic_launcher.xml', 'res/mipmap-anydpi-v33/ic_launcher.xml',
+    assert {'res/mipmap-anydpi-v26/underkeep_logo.xml', 'res/mipmap-anydpi-v33/underkeep_logo.xml',
             'res/drawable/keep_background.xml'} <= set(z.namelist())
     # aapt2 can add version qualifiers and recompress the PNGs.
     def check_icon(prefix, filename, size):
@@ -19,18 +20,24 @@ with zipfile.ZipFile(apk) as z:
         assert len(paths) == 1, paths
         png = z.read(paths[0])
         assert png.startswith(bytes.fromhex('89504e470d0a1a0a')) and png[16:24] == size.to_bytes(4, 'big') * 2, paths
-    for layer in ('keep_foreground.png', 'keep_mono.png'):
+    for layer in ('keep_foreground.png', 'keep_mono.png', 'underkeep_badge.png'):
         check_icon('drawable-xxxhdpi', layer, 432)
     for density, size in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
-        check_icon('mipmap-' + density, 'ic_launcher.png', size)
+        check_icon('mipmap-' + density, 'underkeep_logo.png', size)
     bundled = z.read('assets/underkeep-game.zip')
 if os.getenv('BUILD_TOOLS'):
     tool = Path(os.environ['BUILD_TOOLS']) / 'aapt2'
     badging = subprocess.check_output([tool, 'dump', 'badging', apk], text=True)
     assert f"versionCode='{info['code']}' versionName='{info['version']}'" in badging
+    assert badging.count("launchable-activity:") == 1
+    assert "launchable-activity: name='online.underkeep.game.UnderkeepLauncher'" in badging
+    compiled = subprocess.check_output([tool, 'dump', 'xmltree', apk, '--file', 'AndroidManifest.xml'], text=True)
+    assert compiled.count('android.intent.category.LAUNCHER" (Raw:') == 1
+    assert 'activity-alias' in compiled and '".KeepActivity"' in compiled
+    assert 'targetActivity' in compiled and '".UnderkeepLauncher"' in compiled
     for label in ('application:', 'launchable-activity:'):
         line = next(line for line in badging.splitlines() if line.startswith(label))
-        assert 'ic_launcher' in line, line
+        assert 'underkeep_logo' in line, line
 download = (dist/'underkeep-game.zip').read_bytes()
 assert hashlib.sha256(download).hexdigest() == info['game']
 with tempfile.TemporaryDirectory() as tmp:
@@ -42,13 +49,14 @@ HOME = 'https://appassets.androidplatform.net/underkeep/'
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                  args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
-    page = browser.new_page(has_touch=True, viewport={'width':844, 'height':390})
+    previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
+    agent = 'Mobile WebView' if previous else 'Mobile WebView UnderkeepAPK/' + info['version']
+    page = browser.new_page(user_agent=agent, has_touch=True, viewport={'width':844, 'height':390})
     page.set_default_timeout(120000)
     failures = []
     page.on('pageerror', lambda error: failures.append(str(error)))
     page.add_init_script("window.requestAnimationFrame = () => 1")
     # Can also simulate a device already running a previously downloaded game pack.
-    previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
     snapshot = zipfile.ZipFile(previous if previous else io.BytesIO(bundled))
     def serve(route):
         url = route.request.url
@@ -71,7 +79,9 @@ with sync_playwright() as pw:
     page.wait_for_url(HOME)
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
-    assert 'pass 64' in page.locator('.eyebrow').inner_text().lower()
+    label = page.locator('.eyebrow').inner_text().lower()
+    assert 'pass 65' in label
+    assert ('older apk' if previous else 'apk ' + info['version']) in label, label
     assert page.locator('.apk').is_hidden()
     assert page.locator('.launch').inner_text().lower() == 'continue'
     assert page.locator('.brand img').evaluate('img => img.naturalWidth === 512')
@@ -79,7 +89,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 64'
+    assert page.locator('#menu .release').text_content() == 'Pass 65'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

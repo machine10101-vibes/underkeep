@@ -20,6 +20,19 @@ export type SheetId = 'build' | 'spells' | 'roster';
 export type CameraAction = 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
 export type QualityId = 'low' | 'medium' | 'high';
 
+export interface WatchRow {
+  location: string;
+  id: string;
+  name: string;
+  icon: string;
+  status: string;
+  threats: number;
+  action: string;
+  effect: string;
+  price: string;
+  blocked: string;
+}
+
 export interface HoverInfo {
   title: string;
   tags?: string[];
@@ -395,7 +408,73 @@ export class HUD {
     bar.innerHTML = html;
   }
 
+  onWatchOpen?: () => void;
+  onWatchSelect?: (id: string, focus: boolean) => void;
+
+  isWatchOpen(): boolean {
+    return this.openSheet === 'build' && !byId('watch-panel')!.hidden;
+  }
+
+  private toggleWatch(open: boolean): void {
+    byId('watch-toggle')!.textContent = open ? 'Back to build' : 'Defense watch';
+    byId('build-title')!.textContent = open ? 'Defense watch' : 'Build';
+    byId('watch-toggle')!.setAttribute('aria-pressed', String(open));
+    byId('build-sheet')!.classList.toggle('watching', open);
+    byId('watch-panel')!.hidden = !open;
+    if (open) this.onWatchOpen?.();
+  }
+
+  setWatch(rows: WatchRow[], mana: number): void {
+    const list = byId('watch-list')!;
+    const danger = byId('watch-danger')!.getAttribute('aria-pressed') === 'true';
+    const ready = byId('watch-ready')!.getAttribute('aria-pressed') === 'true';
+    const visible = rows.filter(r => (!danger || r.threats) && (!ready || !r.blocked));
+    byId('watch-summary')!.textContent = visible.length + '/' + rows.length + ' • ' + Math.floor(mana) + ' mana';
+    byId('watch-empty')!.hidden = !!visible.length;
+    // Keep buttons attached during live updates so a pressed order cannot jump to another tile.
+    const previous = new Map(Array.from(list.children, el => [(el as HTMLElement).dataset.watch, el as HTMLElement]));
+    for (const r of visible) {
+      let row = previous.get(r.id);
+      if (!row) {
+        row = document.createElement('div');
+        row.dataset.watch = r.id;
+        row.innerHTML = '<button type="button" class="watch-find">' + icon(r.icon) +
+          '<b>' + esc(r.name) + '</b><span>Find ' + esc(r.location) + '</span></button>' +
+          '<div class="watch-detail"><b></b><span></span></div>' +
+          '<button type="button" class="watch-act"><b></b><span></span></button>';
+        list.append(row);
+      }
+      previous.delete(r.id);
+      row.classList.toggle('danger', r.threats > 0);
+      const detail = row.querySelector('.watch-detail')!;
+      const order = row.querySelector<HTMLButtonElement>('.watch-act')!;
+      const set = (el: Element, label: string) => { if (el.textContent !== label) el.textContent = label; };
+      set(detail.firstElementChild!, r.status + (r.threats ? ' • ' + r.threats + ' nearby' : ''));
+      set(detail.lastElementChild!, r.effect);
+      set(order.firstElementChild!, r.action);
+      set(order.lastElementChild!, r.blocked || r.price);
+      order.disabled = !!r.blocked;
+      order.setAttribute('aria-label', r.action + ' at ' + r.location + ', ' + r.price + (r.blocked ? ', ' + r.blocked : ''));
+      order.title = r.action + ' • ' + r.price + ' • ' + r.effect;
+    }
+    previous.forEach(el => el.remove());
+  }
+
   private buildBuildPanel(): void {
+    byId('watch-toggle')!.onclick = () => this.toggleWatch(!this.isWatchOpen());
+    for (const id of ['watch-danger', 'watch-ready']) {
+      const button = byId(id)!;
+      button.onclick = () => {
+        button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        this.onWatchOpen?.();
+        byId('watch-list')!.scrollTop = 0;
+      };
+    }
+    byId('watch-list')!.onclick = e => {
+      const b = (e.target as Element).closest('button');
+      const id = b?.closest<HTMLElement>('[data-watch]')?.dataset.watch;
+      if (id && b && !b.disabled) this.onWatchSelect?.(id, b.classList.contains('watch-find'));
+    };
     const body = byId('build-body');
     if (!body) return;
     let html = '';
@@ -961,6 +1040,7 @@ export class HUD {
       btn?.classList.toggle('open', on);
       btn?.setAttribute('aria-expanded', on ? 'true' : 'false');
     }
+    if (which === 'build') this.toggleWatch(false);
     this.openSheet = which;
     document.body.classList.add('sheet-open');
     if (which === 'roster') this.onRosterOpen?.();

@@ -1564,3 +1564,51 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
 @media (max-height:460px) and (min-width:600px) {
   #spells-body { grid-template-columns:repeat(4,minmax(0,1fr)) }
 }
+
+/* Defense watch shares the builder's space and remains scrollable on phones. */
+#watch-toggle, #watch-controls button {
+  background:#22344a; color:#dae8f7; border:1px solid #576d84; border-radius:6px;
+  font:600 12px/1.15 system-ui; min-height:34px; padding:5px 10px; flex-shrink:0;
+}
+#watch-toggle { color:#ffdc96; border-color:#b38851; background:#382b22 }
+#build-sheet.watching :is(#build-planner,#build-estimate,#build-body,#build-empty,#build-kits) { display:none }
+#watch-toggle[aria-pressed=true], #watch-controls button[aria-pressed=true] { background:#185350; border-color:#87dfcb; color:#dafff7 }
+#watch-panel { min-height:0; display:flex; flex-direction:column; padding:0 10px 10px }
+#watch-controls { display:flex; align-items:center; gap:6px; padding:8px 0 }
+#watch-summary { margin-right:auto; color:#9fe9db; font:600 13px system-ui }
+#watch-list { display:grid; gap:6px; overflow-y:auto; min-height:0; scrollbar-width:thin; scrollbar-color:#9b7b53 #121e2f }
+#watch-empty { padding:16px; color:var(--muted); font-size:13px }
+#watch-list [data-watch] {
+  display:grid; grid-template-columns:112px 1fr 128px; align-items:stretch; gap:9px; padding:6px;
+  background:linear-gradient(102deg,#23334a,#142032); border-radius:8px; border:1px solid #40516a;
+}
+#watch-list, #watch-list button { touch-action:pan-y }
+#watch-list .danger { border-left:3px solid #ff886d; padding-left:4px }
+#watch-list button { color:#f6e6c4; background:#19283b; border:1px solid #52667e; border-radius:5px }
+#watch-list .watch-find { display:grid; grid-template-columns:28px 1fr; align-items:center; padding:5px; text-align:left }
+.watch-find>.ic { grid-row:span 2; width:22px; height:22px; color:#ffce7d }
+.watch-find span { color:#a3d7ff }
+#watch-list .watch-find span { font-size:11px; white-space:nowrap }
+#watch-list .watch-act { background:linear-gradient(#20524d,#173937); border-color:#63b6a3; color:#cafff0 }
+#watch-list button:disabled { background:#192537; border-color:#394e64; color:#a9b7c8; opacity:1 }
+#watch-list button:enabled:hover { border-color:#ffdd95 }
+.watch-detail,.watch-act { display:flex; flex-direction:column; justify-content:center; gap:3px }
+#watch-list b { font:650 13px/1.3 system-ui }
+#watch-list span { font:500 12px/1.35 system-ui }
+.watch-detail span { color:#c4d2e3 }
+.danger .watch-detail b { color:#ffaf97 }
+@media (max-width:600px) {
+  #build-sheet .sheet-head { gap:5px; padding-inline:7px }
+  #build-kits { font-size:10px; line-height:1.1 }
+  #watch-panel { padding:0 5px 6px }
+  #watch-controls { gap:4px }
+  #watch-controls button, #watch-summary { padding-inline:5px; font-size:11px }
+  #watch-list [data-watch] { grid-template-columns:74px 1fr 83px; gap:5px; padding:5px }
+  #watch-list .watch-find { display:flex; flex-direction:column; justify-content:center; gap:3px }
+  #watch-list b { font-size:12px }
+  #watch-list span { font-size:11px }
+}
+@media (max-height:500px) {
+  #watch-controls { padding:4px 0 }
+  #watch-list { gap:4px }
+}

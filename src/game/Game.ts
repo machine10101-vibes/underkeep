@@ -4,7 +4,7 @@ import { Creature } from '../entities/Creature';
 import { DungeonRenderer } from '../rendering/DungeonRenderer';
 import { combatHitColor } from '../rendering/creatureMotion';
 import { HUD, MENTOR_LINES } from '../ui/HUD';
-import type { CameraAction, HoverInfo, InspectorAction, RoomRow, MinimapDot, SpellState } from '../ui/HUD';
+import type { CameraAction, HoverInfo, InspectorAction, WatchRow, RoomRow, MinimapDot, SpellState } from '../ui/HUD';
 import { BUILD_TOOLS, toolDef } from '../ui/catalog';
 import { ModelStudio } from '../ui/ModelStudio';
 import { Grid } from './Grid';
@@ -402,6 +402,8 @@ export class Game {
     this.hud.onSave = () => this.saveNow();
     this.hud.onNewGame = () => this.confirmNewGame();
     this.hud.onInspectorClose = () => this.clearSelection();
+    this.hud.onWatchOpen = () => this.syncWatch();
+    this.hud.onWatchSelect = (id, focus) => this.watchAction(id, focus);
     this.hud.onRoomSelect = id => {
       if (this.gameOver || this.hud.isModalOpen() || this.possessed || this.held) {
         if (this.held || this.possessed) this.deny('Release the creature to inspect a room.');
@@ -2276,7 +2278,7 @@ export class Game {
       if (!room) { title = 'Reinforced door'; icon = 'door'; }
       facts.push(['Integrity', this.doorIntegrity(x,y) + ' / ' + DOOR_HP_CAP]);
       if (this.wards.has(key)) facts.push(['Ward', 'Armed · one bash']);
-      if (!room) note = 'A ward stops one bash, stuns for 1.5s and slows for 4s. Refit uses a door kit to restore full integrity.';
+      if (!room) note = 'Above 100 integrity, bashes deal 25% less damage. Wards block one bash, stun for 1.5s, slow for 4s and slow nearby raiders for 2s.';
     }
     if (tile.door === DoorState.Closed) {
       facts.push(['Door', 'Closed']);
@@ -2290,7 +2292,7 @@ export class Game {
       if (!room && !tile.door) { title = 'Sentry'; icon = 'sentry'; }
       facts.push(['Sentry', this.boltDamage() + ' damage · one shot']);
       if (this.chargedTraps.has(key)) facts.push(['Shrapnel', 'Armed']);
-      note = 'Fire at the nearest visible raider within 3 tiles. Champions take +' + CHAMPION_BONUS +
+      note = 'Fire within 3 tiles, prioritizing stolen gold, then distance. Champions take +' + CHAMPION_BONUS +
         ' damage. Shrapnel hits adjacent enemies for ' + FRAGMENT_DAMAGE + ' and stuns for 0.8s.';
       sellable = true;
     }
@@ -2299,7 +2301,7 @@ export class Game {
       facts.push(['Strike', (18 + this.researchRank * 3) + ' damage'],
         ['Reset', this.spikeDelay().toFixed(1) + 's']);
       if (this.chargedTraps.has(key)) facts.push(['Snare', 'Armed']);
-      note = 'Snare slows the target for 4s and adjacent raiders for 2s. Reset skips rearming time.';
+      note = 'Champions take 12 extra damage. Snare slows the target for 4s and adjacent raiders for 2s. Reset skips rearming time.';
       const remaining = (this.spikeReady.get(key) ?? 0) - this.time;
       facts.push(['Spikes', remaining > 0 ? 'Rearming · ' + Math.ceil(remaining) + 's' : 'Ready']);
       sellable = true;
@@ -2309,7 +2311,7 @@ export class Game {
       if (!tile.door && !tile.trap && !room) {
         title = 'Rally flag';
         icon = 'rally';
-        note = 'Sound the horn to clear stun and slow from visible allies within 3 tiles.';
+        note = 'The horn clears stun and slow within 3 tiles and gives each cleansed ally 10 morale.';
       }
       facts.push(['Horn', this.hornTargets(tile).length + ' to cleanse']);
       if (!this.spellRally) sellable = true;
@@ -2356,7 +2358,7 @@ export class Game {
     if (tile.trap === TrapType.Sentry) {
       const target = this.sentryTarget(tile);
       actions.push({ id: 'fire', label: target ? 'Fire · ' + this.boltDamage(target) + ' dmg' : 'No target',
-        icon: 'sentry', disabled: !target, title: 'Spend the bolt on the nearest visible raider within 3 tiles' });
+        icon: 'sentry', disabled: !target, title: 'Fire within 3 tiles. Prioritize stolen gold, then distance.' });
     }
     if (tile.trap === TrapType.Spike && (this.spikeReady.get(key) ?? 0) > this.time) {
       actions.push({ id: 'reset', label: `Reset · ${RESET_MANA} mana`, icon: 'spike', disabled: this.mana < RESET_MANA });
@@ -2916,6 +2918,7 @@ export class Game {
   /** Mission checklist, build prices and the "who will come" list — a few times a second is plenty. */
   private syncSlowHud(): void {
     if (this.hud.isSpellbookOpen()) this.syncRituals();
+    if (this.hud.isWatchOpen()) this.syncWatch();
     const g = this.grid;
     this.templeSummonReady = g.countRoom(RoomType.Temple) >= 3;
     const lair = g.countRoom(RoomType.Lair);
@@ -9866,9 +9869,119 @@ export class Game {
       (c.stunTimer > 0 || c.slowTimer > 0) && this.inReach(tile,c));
   }
 
-  private sentryTarget(tile: Vec2): Creature | undefined {
+  private sentryTargets(tile: Vec2, raiders: Creature[]): Creature[] {
     const distance = (c: Creature) => Math.hypot(tile.x-c.x,tile.y-c.y);
-    return this.activeRaiders().filter(c => this.inReach(tile,c)).sort((a,b) => distance(a)-distance(b))[0];
+    return raiders.filter(c => this.inReach(tile,c))
+      .sort((a,b) => b.goldCarried-a.goldCarried || distance(a)-distance(b));
+  }
+
+  private sentryTarget(tile: Vec2): Creature | undefined {
+    return this.sentryTargets(tile,this.activeRaiders())[0];
+  }
+
+  /** Plans are short-lived. Never execute a target list retained by the HUD. */
+  private watchPlans() {
+    const plans = new Map<string, { row: WatchRow; tile: Tile; run: () => void }>();
+    const enemies = this.activeRaiders();
+    for (const tile of this.grid.tiles) {
+      const heart = tile.kind === TileKind.Heart;
+      if (!tile.explored || !(heart || tile.door || tile.trap || tile.rally)) continue;
+      const {x,y} = tile;
+      const key = this.doorKey(x,y);
+      const near = this.sentryTargets(tile,enemies);
+      const add = (icon: string, name: string, status: string, action: string, effect: string,
+                   cost: number, reason: string, execute: () => void) => {
+        const id = icon + '-' + key;
+        const price = cost ? cost + ' mana' : '1 ward';
+        const blocked = reason || (this.mana < cost ? 'Need ' + Math.ceil(cost-this.mana) + ' more' : '');
+        const row = {id,icon,name,location:key,status,threats:near.length,action,effect,price,blocked};
+        plans.set(id, {row, tile, run: () => {
+          if (blocked) return;
+          this.mana -= cost;
+          execute();
+          const w = this.grid.tileToWorld(x,y);
+          this.renderer.spawnFx(new THREE.Vector3(w.x,0.7,w.z),0x6ce9e5,0.8);
+        }});
+      };
+      if (heart) {
+        const targets = near.filter(c => c.stunTimer <= 0);
+        add('heart','Heart',Math.ceil(this.heartHp) + ' / ' + HEART_MAX_HP + ' HP','Pulse',
+          'Stun active raiders within 3 tiles for 2s.',30,targets.length ? '' : 'No targets',() => {
+            for (const c of targets) c.stunTimer = 2;
+          });
+      }
+      if (tile.door) {
+        const closed = tile.door === DoorState.Closed;
+        const ward = this.wards.has(key);
+        const status = this.doorIntegrity(x,y) + ' HP • ' + (!closed ? 'Open' : ward ? 'Warded' : 'Closed');
+        const targets = near.filter(c => Math.hypot(c.x-x,c.y-y) <= 2);
+        add('door','Door',status,'Ward burst','Spend the ward to hit raiders within 2 tiles for 34 damage.',
+          0,!closed ? 'Close door' : !ward ? 'Need ward' : !targets.length ? 'No targets' : '',() => {
+            this.wards.delete(key);
+            for (const c of targets) this.applyDamage(c,34);
+          });
+      }
+      if (tile.trap === TrapType.Sentry) {
+        add('sentry','Sentry',this.chargedTraps.has(key) ? 'Shrapnel' : 'Loaded','Split shot',
+          'Spend one bolt to hit two raiders within 3 tiles.',16,near.length < 2 ? 'Need 2 foes' : '',() => {
+            // Both bolts leave together. Resolve the second after the original shrapnel.
+            const other = near[1];
+            this.fireSentry(tile,near[0]);
+            if (!other.alive || other.knockedOut) return;
+            const w = this.grid.tileToWorld(x,y);
+            this.renderer.spawnProjectile(new THREE.Vector3(w.x,1.6,w.z),
+              new THREE.Vector3(other.wx,0.9,other.wz),0x6ce9e5,22,0.2);
+            this.applyDamage(other,this.boltDamage(other));
+          });
+      }
+      if (tile.trap === TrapType.Spike) {
+        const wait = Math.ceil((this.spikeReady.get(key) ?? 0) - this.time);
+        const status = wait > 0 ? 'Reset in ' + wait + 's' : this.chargedTraps.has(key) ? 'Snare ready' : 'Armed';
+        const targets = near.filter(c => Math.hypot(c.x-x,c.y-y) <= 2 && c.slowTimer < 1);
+        add('spike','Spikes',status,'Frost ring','Slow raiders within 2 tiles for 5s. Starts reset.',14,
+          wait > 0 ? 'Resetting' : !targets.length ? 'No targets' : '',() => {
+            this.spikeReady.set(key,this.time + this.spikeDelay());
+            for (const c of targets) c.slowTimer = 5;
+          });
+      }
+      if (tile.rally) {
+        const targets = this.creatures.filter(c => c.alive && !c.isHero && !c.held && !c.isPrisoner &&
+          !c.knockedOut && c.speedBuff < 1 && this.inReach(tile,c));
+        add('rally','Banner',targets.length + ' ready','March','Speed up allies within 3 tiles for 6s.',12,
+          targets.length ? '' : 'None ready',() => {
+            for (const c of targets) c.speedBuff = 6;
+          });
+      }
+    }
+    return plans;
+  }
+
+  private syncWatch(): void {
+    this.hud.setWatch(Array.from(this.watchPlans().values(), p => p.row),this.mana);
+  }
+
+  private watchAction(id: string, focus: boolean): void {
+    if (!this.hud.isWatchOpen() || this.gameOver || this.hud.isModalOpen()) return;
+    const plan = this.watchPlans().get(id);
+    if (!plan || (!focus && plan.row.blocked)) return this.syncWatch();
+    if (focus) {
+      if (this.held || this.possessed) return this.deny('Release the creature before scouting.');
+      this.hud.closePanels();
+      this.disarmSpells();
+      this.setTool('select');
+      this.clearSelection();
+      this.focusTile(plan.tile.x,plan.tile.y);
+      this.inspectTileAt(plan.tile.x,plan.tile.y);
+      return;
+    }
+    plan.run();
+    this.hud.sayNow(plan.row.name + ' • ' + plan.row.action);
+    this.audio.play('spell');
+    this.refreshInspector();
+    this.syncMissionHud();
+    this.syncSpellHud();
+    this.syncWatch();
+    this.saveNow();
   }
 
   private boltDamage(c?: Creature): number {
@@ -9926,6 +10039,7 @@ export class Game {
         if (!targets.length) return;
         for (const ally of targets) {
           ally.stunTimer = ally.slowTimer = 0;
+          this.safeMood(ally, ally.mood + 10);
           this.floatWorld(ally.wx, ally.wz, 'RALLIED', '#99ffda');
         }
         this.mana -= HORN_MANA;
@@ -10026,7 +10140,7 @@ export class Game {
       this.renderer.addShake(0.18);
       this.audio.play('trap');
       this.mentioneOnce('spikeFire', MENTOR_LINES.spikeFire);
-      this.applyDamage(c, 18 + this.researchRank * 3);
+      this.applyDamage(c, 18 + this.researchRank * 3 + (c.isChampion ? CHAMPION_BONUS : 0));
     }
   }
 
@@ -10997,6 +11111,10 @@ export class Game {
       h.setPath(null);
       h.stunTimer = Math.max(h.stunTimer, 1.5);
       h.slowTimer = Math.max(h.slowTimer, 4);
+      for (const raider of this.activeRaiders()) {
+        if (Math.hypot(raider.x-door.x,raider.y-door.y) <= 2 && this.inReach(door,raider))
+          raider.slowTimer = Math.max(raider.slowTimer, 2);
+      }
       const w = this.grid.tileToWorld(door.x,door.y);
       this.floatWorld(w.x, w.z, 'BLOCK', '#80ebff');
       this.renderer.spawnFx(new THREE.Vector3(w.x,1,w.z), 0x80ebff, 0.6);
@@ -11004,7 +11122,8 @@ export class Game {
       return true;
     }
     const hp = this.doorHp.get(key) ?? DOOR_HP;
-    const chip = Math.max(6, Math.round(h.damage * (h.kind === CreatureKind.HeroArcher ? 0.4 : 0.7)));
+    const base = Math.max(6, Math.round(h.damage * (h.kind === CreatureKind.HeroArcher ? 0.4 : 0.7)));
+    const chip = hp > DOOR_HP ? Math.round(base * 0.75) : base;
     const next = hp - chip;
     h.attackCooldown = h.isChampion ? 0.85 : 1.15;
     h.setPath(null);

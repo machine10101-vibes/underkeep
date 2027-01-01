@@ -52,13 +52,13 @@ with sync_playwright() as pw:
     page.wait_for_url(HOME)
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
-    assert 'pass 56' in page.locator('.eyebrow').inner_text().lower()
+    assert 'pass 57' in page.locator('.eyebrow').inner_text().lower()
     assert page.locator('.apk').is_hidden()
     assert page.locator('.launch').inner_text().lower() == 'continue'
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 56'
+    assert page.locator('#menu .release').text_content() == 'Pass 57'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

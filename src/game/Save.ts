@@ -37,6 +37,8 @@ export interface SavedCreature {
   trainingProgress?: number;
   orderedTraining?: boolean;
   workTimer?: number;
+  kitProgress?: number;
+  rivalAngered?: boolean;
   attackCooldown?: number;
   prayerBuff?: number;
   bloodedFor?: number;
@@ -140,7 +142,7 @@ export interface SaveData {
   goldEver?: number;
   heartHp?: number;
   /** Pass 10.25 — Graveyard corpses waiting to raise. */
-  corpses?: Array<{ x: number; y: number; timer: number; fromHero: boolean }>;
+  corpses?: Array<{ x: number; y: number; timer: number; decay?: number; fromHero: boolean }>;
   /** Pass 8 — Ashreaver summon cooldown remaining (seconds). */
   ashreaverCd?: number;
   /** Session tallies so a reload does not zero the end card. */

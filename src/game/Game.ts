@@ -225,7 +225,7 @@ export class Game {
   private wards = new Set<string>();
   private chargedTraps = new Set<string>();
   /** Pass 7.3 — corpses awaiting Graveyard raise. */
-  private corpses: Array<{ x: number; y: number; timer: number; fromHero: boolean }> = [];
+  private corpses: Array<{ x: number; y: number; timer: number; decay?: number; fromHero: boolean }> = [];
   /** Pass 7.4 — roster UI refresh accumulator. */
   private rosterAcc = 0;
   /** Pass 8 — Cave-In waits for a tile click. */
@@ -574,6 +574,20 @@ export class Game {
       }
     }
     this.creatures = [];
+    // Also used between a rejected checkpoint and the next restore attempt.
+    // No remains, confirmation window or input should survive that boundary.
+    this.corpses = [];
+    this.graveRiteAcc = 0;
+    this.raidConfirmUntil = 0;
+    this.templePrayCount = 0;
+    this.templeSummonReady = this.studyInUse = false;
+    this.resumeSpeed = 1;
+    this.saveAcc = 0;
+    this.keys.clear();
+    this.clearLongPress();
+    this.touchMode = 'none';
+    this.paint = this.paintMoved = false;
+    this.paintStartClient = this.lastPaint = this.paintStroke = null;
     this.gold = 600;
     this.mana = 50;
     this.tool = 'select';
@@ -822,6 +836,8 @@ export class Game {
           orderedTraining: c.job === JobType.Train && c.orderedTraining,
           // Haulers use a temporary creature ID as their drag target.
           workTimer: c.job === JobType.DragWounded || c.job === JobType.DragPrisoner ? undefined : c.workTimer,
+          kitProgress: c.kitProgress || undefined,
+          rivalAngered: c.rivalAngered || undefined,
           attackCooldown: c.attackCooldown,
           prayerBuff: c.prayerBuff,
           bloodedFor: c.bloodedFor,
@@ -880,7 +896,7 @@ export class Game {
       spikeKits: this.spikeKits,
       goldEver: this.goldEver,
       heartHp: this.heartHp,
-      corpses: this.corpses.map((c) => ({ x: c.x, y: c.y, timer: c.timer, fromHero: c.fromHero })),
+      corpses: this.corpses.map((c) => ({ x: c.x, y: c.y, timer: c.timer, decay: c.decay ?? 0, fromHero: c.fromHero })),
       ashreaverCd: this.ashreaverCd,
       heroesDown: this.heroesDown,
       heroDownTimes: this.heroDownTimes.filter(t => this.time - t <= 8),
@@ -1045,6 +1061,8 @@ export class Game {
         'slapWorkBuff', 'slowTimer', 'stunTimer', 'fleeTimer', 'ransomAcc', 'confessAcc',
       ] as const) c[key] = savedSeconds(sc[key]);
       c.orderedTraining = !!sc.orderedTraining;
+      c.kitProgress = Math.min(6, savedSeconds(sc.kitProgress));
+      c.rivalAngered = sc.rivalAngered === true;
       c.hasTalisman = !!sc.hasTalisman;
       c.bountyPaid = !!sc.bountyPaid;
       c.mood = Number.isFinite(sc.mood) ? (sc.mood as number) : 72;
@@ -1106,12 +1124,15 @@ export class Game {
       c.clampStats();
       c.syncMesh(this.time);
     }
+    // Earlier saves used the same clock for unattended decay and raising.
+    const legacyDecay = !this.grid.countRoom(RoomType.Graveyard);
     this.corpses = (data.corpses ?? [])
       .filter((c) => c && Number.isFinite(c.x) && Number.isFinite(c.y))
       .map((c) => ({
         x: c.x,
         y: c.y,
-        timer: Number.isFinite(c.timer) ? c.timer : 0,
+        timer: legacyDecay && c.decay === undefined ? 0 : savedSeconds(c.timer),
+        decay: legacyDecay && c.decay === undefined ? savedSeconds(c.timer) * 4 : savedSeconds(c.decay),
         fromHero: !!c.fromHero,
       }));
 
@@ -2921,10 +2942,7 @@ export class Game {
     this.templeSummonReady = g.countRoom(RoomType.Temple) >= 3;
     const lair = g.countRoom(RoomType.Lair);
     const hatch = g.countRoom(RoomType.Hatchery);
-    const training = g.countRoom(RoomType.Training);
-    const library = g.countRoom(RoomType.Library);
     const workshop = g.countRoom(RoomType.Workshop);
-    const pit = g.countRoom(RoomType.CombatPit);
     const claimed = g.countClaimed();
     const portal = g.hasClaimedPortal();
     const portalSeen = portal || g.tiles.some((t) => t.room === RoomType.Portal && t.explored);
@@ -2970,20 +2988,11 @@ export class Game {
       kits: { door: this.doorKits, sentry: this.sentryKits, spike: this.spikeKits },
     });
 
-    const count = (k: CreatureKind) => this.creatures.reduce((n, c) => n + (c.alive && c.kind === k ? 1 : 0), 0);
-    const hasBed = this.attractedCount() < Math.max(1,lair);
-    const row = (key: keyof Game['attracted'], kind: CreatureKind, ready: boolean) => {
-      const here = count(kind);
-      return { key, here, arrived: here > 0, ready: portal && ready, needsBed: portal && ready && !hasBed };
-    };
-    this.hud.setAttraction([
-      row('skitterwing', CreatureKind.Skitterwing, true),
-      row('rattlekin', CreatureKind.Rattlekin, lair >= 2 && hatch >= 1),
-      row('emberling', CreatureKind.Emberling, training >= 2 && lair >= 3 && this.gold >= 200),
-      row('gravemage', CreatureKind.Gravemage, library >= 2 && lair >= 2),
-      row('forgebrute', CreatureKind.Forgebrute, workshop >= 4 && lair >= 3),
-      row('ironhide', CreatureKind.Ironhide, lair >= 4 && hatch >= 4 && (training >= 2 || pit >= 1)),
-    ], this.attractedCount(), this.portalCap());
+    const used = this.attractedCount();
+    const hasBed = used < Math.max(1,lair);
+    this.hud.setAttraction(this.recruitment(lair,hatch,workshop).map(({key,here,ready}) => ({
+      key, here, arrived: here > 0, ready: portal && ready, needsBed: portal && ready && !hasBed,
+    })), used, this.portalCap());
 
     // A full vault wastes every load the Scrabblers bring home
     if (this.gold >= this.vaultCap() - 0.5 && this.time - this.vaultAlertAt > 60 && !this.gameOver && this.time > 5) {
@@ -8329,7 +8338,7 @@ export class Game {
   }
 
   private isSulking(c: Creature): boolean {
-    return c.sulkFor > 0;
+    return c.missedPay || c.sulkFor > 0;
   }
 
   /** A minion leaves the keep. Mesh cleanup matches the low-mood desertion. */
@@ -8980,6 +8989,7 @@ export class Game {
         if (tile.kind === TileKind.Gem && w.goldCarried >= GEM_LOAD) continue;
         const path = this.pathAdjacentFor(w, face.x, face.y);
         if (!path) continue;
+        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
         w.job = tile.kind === TileKind.Gold || tile.kind === TileKind.Gem ? JobType.Mine : JobType.Dig;
         w.jobTarget = face;
         w.setPath(path);
@@ -8998,6 +9008,7 @@ export class Game {
         if (claimedTargets.has(key)) continue;
         const path = this.pathFor(w, m.x, m.y);
         if (!path) continue;
+        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
         w.job = JobType.Claim;
         w.jobTarget = m;
         w.setPath(path);
@@ -9014,6 +9025,7 @@ export class Game {
         if (!this.grid.isReachableSolid(m.x, m.y)) continue;
         const path = this.pathAdjacentFor(w, m.x, m.y);
         if (!path) continue;
+        if (w.job === JobType.Craft) w.kitProgress = w.workTimer;
         w.job = JobType.Fortify;
         w.jobTarget = m;
         w.setPath(path);
@@ -9029,7 +9041,9 @@ export class Game {
       if (
         this.grid.countRoom(RoomType.Workshop) > 0 &&
         this.workshopNeedsKits(false) &&
-        !this.creatures.some((c) => c.alive && c.kind === CreatureKind.Forgebrute)
+        !this.creatures.some(c => c.alive && c.kind === CreatureKind.Forgebrute &&
+          !c.held && !c.knockedOut && c.stunTimer <= 0 && c !== this.possessed &&
+          this.findRoomTile(RoomType.Workshop,c.x,c.y,c))
       ) {
         const shop = this.findRoomTile(RoomType.Workshop, w.x, w.y, w);
         if (shop) {
@@ -9040,7 +9054,8 @@ export class Game {
               w.job = JobType.Craft;
               w.jobTarget = shop;
               w.setPath(path);
-              w.workTimer = 0;
+              w.workTimer = w.kitProgress;
+              w.kitProgress = 0;
               assigned = true;
               this.mentioneOnce('craftBusy', MENTOR_LINES.craftBusy);
             }
@@ -9169,6 +9184,12 @@ export class Game {
       c.sleepNeed = Math.min(100, c.sleepNeed + (hasLair ? 0.95 : 0.55) * dt);
       c.trainNeed = Math.min(100, c.trainNeed + 1.1 * dt);
 
+      // Take a break only if the destination can actually be used. This
+      // prevents researchers cycling in and out of work for a sealed room.
+      if (c.job === JobType.Research || c.job === JobType.Gamble || c.job === JobType.Pray) {
+        if (hasHatch && c.hunger > 75 && this.assignEat(c)) continue;
+        if (hasLair && c.sleepNeed > 78 && this.assignSleep(c)) continue;
+      }
       // Already committed to eat/sleep/train/research — keep path
       // (Guard is re-asserted below so hunger/sleep can interrupt)
       if (
@@ -9211,7 +9232,7 @@ export class Game {
         const torment =
           c.kind === CreatureKind.Thornwitch &&
           post?.room === RoomType.Torture &&
-          this.prisonerNeedsTorment();
+          this.chamberOccupied(post);
         if (!torment) c.job = JobType.Idle;
       }
       // Never idle-wipe AttackMove here — handled as sticky above
@@ -9261,7 +9282,7 @@ export class Game {
         this.prisonerNeedsTorment() &&
         this.grid.countRoom(RoomType.Torture) > 0
       ) {
-        const chamber = this.findRoomTile(RoomType.Torture, c.x, c.y, c);
+        const chamber = this.occupiedChamberFor(c);
         if (chamber) {
           c.job = JobType.Guard;
           c.jobTarget = chamber;
@@ -9391,6 +9412,7 @@ export class Game {
       }
       if (
         !isResearcher &&
+        !this.isSulking(c) &&
         canTrain && c.trainNeed > 40 &&
         c.level >= 4 &&
         c.level < 10 &&
@@ -9788,24 +9810,30 @@ export class Game {
     return false;
   }
 
-  private updateCreatures(dt: number): void {
+  private updateCreatures(frame: number): void {
     for (const c of this.creatures) {
       if (!c.alive || c.held) continue;
       // Captives are handled by updatePrisonEconomy (no fight / path AI)
       if (c.knockedOut || c.isPrisoner) continue;
-      if (c.slowTimer > 0) c.slowTimer = Math.max(0, c.slowTimer - dt);
-      if (c.stunTimer > 0) {
-        c.stunTimer -= dt;
-        continue;
+      // Let timers run during a stun. Only the free part of a frame can
+      // advance a path or a job, including the last fraction of Haste.
+      const stunned = Math.min(frame, Math.max(0,c.stunTimer));
+      const dt = frame - stunned;
+      c.stunTimer = Math.max(0,c.stunTimer - stunned);
+      c.attackCooldown = Math.max(0,c.attackCooldown - frame);
+      if (stunned > 0) {
+        c.moving = false;
+        c.slowTimer = Math.max(0,c.slowTimer - stunned);
+        c.speedBuff = Math.max(0,c.speedBuff - stunned);
+        c.hasteFor = Math.max(0,c.hasteFor - stunned);
       }
-      if (c.speedBuff > 0) c.speedBuff = Math.max(0, c.speedBuff - dt);
-      // Apply the bonus only to the portion of this step covered by Haste.
+      if (dt <= 1e-9) continue;
       const workDt = dt + 0.5 * Math.min(c.hasteFor, dt);
       c.hasteFor = Math.max(0, c.hasteFor - dt);
       if (c.fleeTimer > 0) c.fleeTimer -= dt;
-      if (c.attackCooldown > 0) c.attackCooldown -= dt;
-
       const arrived = this.stepOrSidestep(c, dt);
+      c.slowTimer = Math.max(0,c.slowTimer - dt);
+      c.speedBuff = Math.max(0,c.speedBuff - dt);
 
       // Friendlies shoulder a closed door. It shuts once they leave. A latched-open door stays open.
       if (!c.isHero) {
@@ -10757,13 +10785,6 @@ export class Game {
         }
       }
     } else if (c.job === JobType.Research && arrived) {
-      const starving = c.hunger > 75 && this.grid.countRoom(RoomType.Hatchery) > 0;
-      const spent = c.sleepNeed > 78 && this.grid.countRoom(RoomType.Lair) > 0;
-      if (starving || spent) {
-        c.job = JobType.Idle;
-        c.jobTarget = null;
-        return;
-      }
       // Gravemage (and library researchers) unlock/improve spells over time
       const libBonus = roomSizeEfficiencyBonus(this.grid.roomTiles(this.grid.get(c.x,c.y)!).size);
       // All researchers share one clock. Trips and breaks no longer consume the boost.
@@ -11739,6 +11760,23 @@ export class Game {
     this.hud.say(mentorLine);
   }
 
+  /** The roster, first arrivals and replacements use the same requirements. */
+  private recruitment(lair: number, hatch: number, workshop: number) {
+    const training = this.grid.countRoom(RoomType.Training);
+    const library = this.grid.countRoom(RoomType.Library);
+    const pit = this.grid.countRoom(RoomType.CombatPit);
+    const entry = (key: keyof Game['attracted'], kind: CreatureKind, ready: boolean, cooldown: number) =>
+      ({key, kind, ready, cooldown, here: this.creatures.filter(c => c.alive && c.kind === kind).length});
+    return [
+      entry('skitterwing',CreatureKind.Skitterwing,true,8),
+      entry('rattlekin',CreatureKind.Rattlekin,lair >= 2 && hatch >= 1,10),
+      entry('emberling',CreatureKind.Emberling,training >= 2 && lair >= 3 && this.gold >= 200,12),
+      entry('gravemage',CreatureKind.Gravemage,library >= 2 && lair >= 2,12),
+      entry('forgebrute',CreatureKind.Forgebrute,workshop >= 4 && lair >= 3,14),
+      entry('ironhide',CreatureKind.Ironhide,lair >= 4 && hatch >= 4 && (training >= 2 || pit >= 1),16),
+    ];
+  }
+
   private updatePortal(dt: number): void {
     this.portalCooldown -= dt;
     if (this.portalCooldown > 0) return;
@@ -11782,55 +11820,15 @@ export class Game {
       }
     }
 
-    // Skitterwing — claimed Portal is enough (DK2: Firefly/Goblin scout)
-    if (!this.attracted.skitterwing && portals >= 1) {
-      this.admitThroughPortal(CreatureKind.Skitterwing, sx, sy, MENTOR_LINES.skitterwing);
-      this.attracted.skitterwing = true;
-      this.portalCooldown = 8;
-      return;
-    }
-    // Rattlekin — a small Lair + Hatchery is enough for the first fighter
-    if (!this.attracted.rattlekin && lair >= 2 && hatch >= 1) {
-      this.admitThroughPortal(CreatureKind.Rattlekin, sx, sy, MENTOR_LINES.rattlekin);
-      this.attracted.rattlekin = true;
-      this.portalCooldown = 10;
-      return;
-    }
-    // Emberling — Training + Lair + gold reserves
-    if (!this.attracted.emberling && train >= 2 && lair >= 3 && this.gold >= 200) {
-      this.admitThroughPortal(CreatureKind.Emberling, sx, sy, MENTOR_LINES.emberling);
-      this.attracted.emberling = true;
-      this.portalCooldown = 12;
-      return;
-    }
-    // Gravemage — Library + Lair (researchers)
-    if (!this.attracted.gravemage && library >= 2 && lair >= 2) {
-      this.admitThroughPortal(CreatureKind.Gravemage, sx, sy, MENTOR_LINES.gravemage);
-      this.attracted.gravemage = true;
-      this.portalCooldown = 12;
-      return;
-    }
+    // A lost last member should not require the larger rooms for *extra*
+    // recruits. Give eligible first arrivals priority before replacing anyone.
     const workshop = this.grid.countRoom(RoomType.Workshop);
-    const pit = this.grid.countRoom(RoomType.CombatPit);
-    if (!this.attracted.forgebrute && workshop >= 4 && lair >= 3) {
-      this.admitThroughPortal(CreatureKind.Forgebrute, sx, sy, MENTOR_LINES.forgebrute);
-      this.attracted.forgebrute = true;
-      this.portalCooldown = 14;
-      return;
-    }
-    if (!this.attracted.ironhide && lair >= 4 && hatch >= 4 && (train >= 2 || pit >= 1)) {
-      this.admitThroughPortal(CreatureKind.Ironhide, sx, sy, MENTOR_LINES.ironhide);
-      this.attracted.ironhide = true;
-      this.portalCooldown = 16;
-      return;
-    }
-
-    // The scout has no repeat roll. Replace a lost scout after first-time
-    // recruits have had priority, subject to the same Portal and Lair caps.
-    if (!this.creatures.some(c => c.alive && c.kind === CreatureKind.Skitterwing)) {
-      this.seatNewMinion(this.spawnCreature(CreatureKind.Skitterwing,sx,sy));
-      this.hud.sayNow(MENTOR_LINES.skitterwing);
-      this.portalCooldown = 8;
+    const missing = this.recruitment(lair,hatch,workshop).filter(r => r.ready && !r.here);
+    const arrival = missing.find(r => !this.attracted[r.key]) ?? missing[0];
+    if (arrival) {
+      this.admitThroughPortal(arrival.kind,sx,sy,MENTOR_LINES[arrival.key]);
+      this.attracted[arrival.key] = true;
+      this.portalCooldown = arrival.cooldown;
       return;
     }
 
@@ -11963,18 +11961,35 @@ export class Game {
   }
 
   private prisonerNeedsTorment(): boolean {
-    return this.creatures.some((c) => c.alive && c.isPrisoner && c.convertProgress < 100);
+    return this.creatures.some(c => c.alive && !c.held && c.isPrisoner && c.convertProgress < 100);
   }
 
-  private thornwitchInTorture(): boolean {
-    return this.creatures.some(
-      (c) =>
-        c.alive &&
-        c.kind === CreatureKind.Thornwitch &&
-        !c.held &&
-        !c.knockedOut &&
-        this.grid.get(Math.round(c.x), Math.round(c.y))?.room === RoomType.Torture
-    );
+  private chamberOccupied(tile: Tile): boolean {
+    const room = this.grid.roomTiles(tile);
+    return this.creatures.some(c => c.alive && !c.held && c.isPrisoner && room.has(this.grid.get(c.x,c.y)!));
+  }
+
+  private occupiedChamberFor(c: Creature): Vec2 | null {
+    const occupied = this.creatures.filter(p => p.alive && !p.held && p.isPrisoner &&
+      this.grid.get(p.x,p.y)?.room === RoomType.Torture);
+    if (!occupied.length) return null;
+    const seats = new Set<Tile>();
+    for (const p of occupied) {
+      const tile = this.grid.get(p.x,p.y)!;
+      if (!seats.has(tile)) this.grid.roomTiles(tile,seats);
+    }
+    for (const t of this.grid.reachableTiles(c.x,c.y,this.pathOptsFor(c))) {
+      if (seats.has(t)) return {x:t.x,y:t.y};
+    }
+    return null;
+  }
+
+  private chamberStaffed(x: number,y: number): boolean {
+    const t = this.grid.get(x,y);
+    if (!t || t.room !== RoomType.Torture) return false;
+    const room = this.grid.roomTiles(t);
+    return this.creatures.some(c => c.alive && c.kind === CreatureKind.Thornwitch &&
+      !c.held && !c.knockedOut && c.stunTimer <= 0 && room.has(this.grid.get(c.x,c.y)!));
   }
 
   private ransomCap(c: Creature): number {
@@ -12076,13 +12091,13 @@ export class Game {
         }
       }
       if (onPrison && !onTorture) this.dripRansom(c, dt);
-      if (onTorture && !c.confessed && this.thornwitchInTorture()) {
+      const witch = onTorture && this.chamberStaffed(c.x,c.y);
+      if (witch && !c.confessed) {
         c.confessAcc += dt;
         if (c.confessAcc >= CONFESS_SEC) this.grantConfession(c);
       }
       // Conversion when Torture exists
-      if (hasTorture) {
-        const witch = onTorture && this.thornwitchInTorture();
+      if (hasTorture && (onPrison || onTorture)) {
         const rate = witch ? TORTURE_WITCH_RATE : onTorture ? 9 : 4.5;
         const before = c.convertProgress;
         c.convertProgress = Math.min(100, c.convertProgress + rate * dt);
@@ -12124,8 +12139,8 @@ export class Game {
     } else if (!hasGrave) {
       // Corpses slowly despawn without Graveyard
       this.corpses = this.corpses.filter((c) => {
-        c.timer += dt * 0.25;
-        return c.timer < 40;
+        c.decay = (c.decay ?? 0) + dt;
+        return c.decay < 160;
       });
     }
     this.applyRaidDelay();
@@ -12279,11 +12294,14 @@ export class Game {
       return h;
     };
     const taken = new Set<string>();
+    // Every slot must be reachable from the breach without walking through
+    // a closed door. Stack at the gate if there is no free entrance square.
+    const entrance = {x:sx,y:sy};
     const knightSlots = [...pattern.knight];
     const archerSlots = [...pattern.archer];
     const place = (kind: CreatureKind, ox: number, oy: number) => {
       const at = this.formationTile(sx, sy, ox, oy);
-      const spot = this.nearestWaveTile(at.x, at.y, taken);
+      const spot = this.nearestWaveTile(at.x, at.y, taken, entrance);
       spawnHero(kind, spot.x, spot.y);
     };
     for (const kind of party) {
@@ -12371,7 +12389,7 @@ export class Game {
   }
 
   /** A formation slot, or the nearest free walkable tile if that square is walled. */
-  private nearestWaveTile(x: number, y: number, taken: Set<string>): { x: number; y: number } {
+  private nearestWaveTile(x: number, y: number, taken: Set<string>, entrance: Vec2): Vec2 {
     for (let r = 0; r < 4; r++) {
       for (let oy = -r; oy <= r; oy++) {
         for (let ox = -r; ox <= r; ox++) {
@@ -12380,15 +12398,14 @@ export class Game {
           const ty = y + oy;
           const key = `${tx},${ty}`;
           if (taken.has(key)) continue;
-          if (!this.grid.isWalkable(tx, ty)) continue;
+          if (!this.grid.isWalkable(tx, ty) || this.grid.blocksHero(tx,ty)) continue;
+          if (!this.grid.findPath(entrance.x,entrance.y,tx,ty,{forHero:true})) continue;
           taken.add(key);
           return { x: tx, y: ty };
         }
       }
     }
-    const fallback = { x, y };
-    taken.add(`${x},${y}`);
-    return fallback;
+    return entrance;
   }
 
   private checkHeart(): void {

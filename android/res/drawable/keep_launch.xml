@@ -1,5 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/keep_black"/>
     <item android:width="212dp" android:height="212dp" android:gravity="center"
-        android:drawable="@drawable/keep_foreground"/>
+        android:drawable="@mipmap/icon_foreground"/>
 </layer-list>

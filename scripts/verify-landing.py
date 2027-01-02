@@ -39,7 +39,7 @@ with sync_playwright() as pw:
         assert page.locator('meta[property="og:image"]').get_attribute('content').endswith('/underkeep/underkeep-share.jpg')
     page.goto(HOME)
     check_brand()
-    assert page.locator("#app-icon").is_hidden()
+    assert page.locator("#app-icon").count() == 0
     assert page.locator('h1 img').evaluate("img => img.naturalWidth && img.alt === 'Underkeep'")
     assert page.locator('.brand img').evaluate("img => img.naturalWidth > 0")
     page.evaluate('document.fonts.ready')
@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         rect = apk.bounding_box()
         assert rect and rect['x'] >= 0 and rect['x'] + rect['width'] <= width
         assert rect['y'] >= 0 and rect['y'] + rect['height'] <= height, rect
-        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.5.apk')
+        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.6.apk')
     # Browser-managed downloads bypass Playwright's request interception.
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, 'underkeep').symlink_to(DIST, target_is_directory=True)
@@ -67,7 +67,7 @@ with sync_playwright() as pw:
                 phone.goto(f'http://127.0.0.1:{server.server_port}/underkeep/')
                 with phone.expect_download() as download:
                     phone.tap('.apk')
-                assert download.value.suggested_filename == 'Underkeep-1.1.5.apk'
+                assert download.value.suggested_filename == 'Underkeep-1.1.6.apk'
                 assert download.value.path().read_bytes() == (DIST / 'downloads' / 'Underkeep.apk').read_bytes()
                 phone.close()
             finally:

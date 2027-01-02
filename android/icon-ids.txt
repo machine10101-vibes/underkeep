@@ -1,0 +1,4 @@
+online.underkeep.game:mipmap/icon = 0x7f030010
+online.underkeep.game:mipmap/icon_background = 0x7f030011
+online.underkeep.game:mipmap/icon_foreground = 0x7f030012
+online.underkeep.game:mipmap/icon_monochrome = 0x7f030013

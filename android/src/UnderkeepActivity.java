@@ -13,7 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 
-public final class UnderkeepLauncher extends Activity {
+public final class UnderkeepActivity extends Activity {
     private static final String ROOT = "https://appassets.androidplatform.net/underkeep/";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
@@ -41,7 +41,7 @@ public final class UnderkeepLauncher extends Activity {
         // Make the installed APK version independent of the downloaded HTML release.
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version + " UnderkeepIcon/1");
+            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version);
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -52,11 +52,6 @@ public final class UnderkeepLauncher extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
-                if ((ROOT + "app-icon").equals(r.getUrl().toString())) {
-                    if (r.isForMainFrame() && r.hasGesture() && home() && foreground && !isFinishing())
-                        LauncherIcon.show(UnderkeepLauncher.this);
-                    return true;
-                }
                 return !r.getUrl().toString().startsWith(ROOT);
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
@@ -148,7 +143,7 @@ public final class UnderkeepLauncher extends Activity {
                 GamePack next = updates.checkGame(info);
                 if (next != null) {
                     staged = next;
-                    runOnUiThread(() -> toast("Game content downloaded. App icons change only after Android installs an APK."));
+                    runOnUiThread(() -> toast("Game update ready for your next launch."));
                 }
             } catch (Exception e) {
                 // The complete local game remains available while offline or during a deployment.

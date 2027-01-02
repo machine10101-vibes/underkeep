@@ -21,10 +21,10 @@
     <meta name="theme-color" content="#08080b" />
     <meta property="og:title" content="Play Underkeep" />
     <meta property="og:description" content="Carve out your dungeon and defend the Dungeon Heart." />
-    <meta name="underkeep-build" content="pass66" />
-    <script type="module" crossorigin src="/underkeep/assets/game-B__82kGa.js"></script>
-    <link rel="modulepreload" crossorigin href="/underkeep/assets/Save-C6GxVau1.js">
-    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-CFzk-2ak.css">
+    <meta name="underkeep-build" content="pass73" />
+    <script type="module" crossorigin src="/underkeep/assets/game-CMbma2zp.js"></script>
+    <link rel="modulepreload" crossorigin href="/underkeep/assets/Save-D0moXeEj.js">
+    <link rel="stylesheet" crossorigin href="/underkeep/assets/game-BvtYchQJ.css">
   </head>
   <body class="booting">
     <div id="boot-splash" aria-live="polite">
@@ -54,13 +54,13 @@
                 <div class="meter"><i id="mana-bar"></i></div>
               </div>
             </div>
-            <div class="chip chip-heart" id="stat-heart" data-tip="heart">
+            <button type="button" class="chip chip-heart" id="stat-heart" data-tip="heart" title="Focus the Dungeon Heart">
               <span class="chip-ic" data-ic="heart"></span>
               <div class="chip-body">
                 <div class="chip-line"><span class="chip-num" id="heart-value">500</span><span class="chip-sub">Heart</span></div>
                 <div class="meter"><i id="heart-bar"></i></div>
               </div>
-            </div>
+            </button>
             <button type="button" class="chip chip-btn chip-payday" id="stat-payday" data-tip="payday" aria-pressed="false" title="Reserve wages from training and wagers">
               <span class="chip-ic" data-ic="payday"></span>
               <div class="chip-body">
@@ -91,7 +91,7 @@
           </div>
         </header>
 
-        <button type="button" id="wave-line" title="Scout the Hero Gate or cycle through active raiders" data-mode="calm" aria-live="polite"><span class="wave-dot"></span><span id="wave-text">The dark is quiet… for now.</span></button>
+        <button type="button" id="wave-line" title="Scout the Hero Gate or cycle through active raiders" data-mode="calm" aria-live="polite"><span class="gate-shield" data-ic="gate" aria-hidden="true"></span><span id="wave-text">The dark is quiet… for now.</span><span id="wave-short"></span></button>
 
         <div id="mentor" role="status">
           <span class="mentor-mark">❝</span>
@@ -144,16 +144,23 @@
         </section>
 
         <section id="spells-sheet" class="sheet" hidden aria-label="Spells">
-          <div class="sheet-head"><span>Spells</span><span id="mana-budget" class="sheet-sub"></span><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
+          <div class="sheet-head"><span>Spells</span><span id="mana-budget" class="sheet-sub"></span><button type="button" id="book-stay" aria-pressed="false" hidden>Keep open</button><button type="button" class="sheet-close" data-close="spells" aria-label="Close"></button></div>
           <div id="book-tools" role="group" aria-label="Spellbook options">
             <button type="button" id="book-core" aria-pressed="true">Spells</button>
             <button type="button" id="book-rituals" aria-pressed="false">Rituals</button>
+            <button type="button" id="book-greater" aria-pressed="false">Greater</button>
             <button type="button" id="book-ready" aria-pressed="false">Ready only</button>
             <button type="button" id="book-sort" aria-pressed="false">Cheapest</button>
             <button type="button" id="book-read" aria-pressed="false">Inspect</button>
           </div>
           <div id="spells-body" class="dock"></div>
-          <div id="book-note" aria-live="polite"></div>
+          <div id="book-footer">
+            <div id="book-note" aria-live="polite"></div>
+            <div id="book-actions" hidden>
+              <button type="button" id="book-pair"></button>
+              <button type="button" id="book-cast"></button>
+            </div>
+          </div>
         </section>
 
         <section id="roster-sheet" class="sheet roster-sheet" hidden aria-label="Creatures">
@@ -181,9 +188,24 @@
             <button type="button" data-order="mood" aria-pressed="false">Low mood</button>
           </div>
           <div id="skill-options" hidden>
-            <span id="skill-count"></span>
-            <button type="button" id="skill-ready" aria-pressed="false">Ready only</button>
-            <button type="button" id="skill-soon" aria-pressed="false" title="Ready first, then shortest cooldown">Next up</button>
+            <div class="skill-mode" role="group" aria-label="Ability type">
+              <button type="button" id="skill-primary" aria-pressed="true">Primary</button>
+              <button type="button" id="skill-tactics" aria-pressed="false">Tactics</button>
+              <button type="button" id="skill-smart" title="Show primary skills, switching to tactics when only they are ready" aria-pressed="false">Smart</button>
+              <span id="skill-count"></span>
+              <b id="skill-mana"></b>
+            </div>
+            <div class="skill-limits">
+              <select id="skill-role" aria-label="Ability role">
+                <option value="all">All roles</option>
+                <option value="combat">Combat</option>
+                <option value="aid">Aid</option>
+                <option value="work">Work</option>
+              </select>
+              <button type="button" id="skill-ready" aria-pressed="false">Ready only</button>
+              <button type="button" id="skill-charging" aria-pressed="false">Recharging</button>
+              <button type="button" id="skill-soon" aria-pressed="false" title="Ready first, then shortest cooldown">Next up</button>
+            </div>
           </div>
           <div id="roster-list" class="roster-list" role="list"></div>
           <div id="room-directory" hidden>
@@ -285,7 +307,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2><img class="menu-crest" src="/underkeep/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 68</span></h2>
+          <h2><img class="menu-crest" src="/underkeep/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 73</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

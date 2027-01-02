@@ -1,25 +1,29 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="online.underkeep.game" android:versionCode="7" android:versionName="1.1.5">
+    package="online.underkeep.game" android:versionCode="8" android:versionName="1.1.6">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
-    <application android:label="Underkeep" android:icon="@mipmap/underkeep_stacked" android:roundIcon="@mipmap/underkeep_stacked"
+    <application android:label="Underkeep" android:icon="@mipmap/icon" android:appCategory="game"
         android:theme="@style/KeepTheme" android:hardwareAccelerated="true"
         android:allowBackup="false" android:usesCleartextTraffic="false">
-        <activity android:name=".UnderkeepLauncher" android:exported="true"
-            android:icon="@mipmap/underkeep_stacked" android:roundIcon="@mipmap/underkeep_stacked"
+        <activity android:name=".UnderkeepActivity" android:exported="false"
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:launchMode="singleTop">
-            <intent-filter android:icon="@mipmap/underkeep_stacked">
+            android:launchMode="singleTop"/>
+        <!-- The launcher inherits the application icon. Keep this component stable across upgrades. -->
+        <activity-alias android:name=".UnderkeepAppLauncher" android:targetActivity=".UnderkeepActivity"
+            android:exported="true">
+            <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
-        <!-- Existing explicit shortcuts still open the same activity. Only the new
-             component has a launcher filter, so there is one app drawer entry. -->
-        <activity-alias android:name=".KeepActivity" android:targetActivity=".UnderkeepLauncher"
-            android:exported="true" android:icon="@mipmap/underkeep_stacked" android:roundIcon="@mipmap/underkeep_stacked"/>
+        </activity-alias>
+        <!-- Support old explicit intents without advertising extra drawer entries. -->
+        <activity-alias android:name=".KeepActivity" android:targetActivity=".UnderkeepActivity"
+            android:exported="true"/>
+        <activity-alias android:name=".UnderkeepLauncher" android:targetActivity=".UnderkeepActivity"
+            android:exported="true"/>
         <receiver android:name=".InstallResult" android:exported="false"/>
     </application>
 </manifest>

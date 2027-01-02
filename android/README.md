@@ -1,6 +1,6 @@
 # Underkeep for Android
 
-[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.5.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
+[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.6.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
 
 The signed APK includes an offline copy of the home screen and game. The app uses its own local save storage, separate from the browser. Keep the app installed when upgrading to retain that save. The Back button opens the game menu. Use **Save & return home** to leave a dungeon.
 

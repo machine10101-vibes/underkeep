@@ -12,7 +12,7 @@ mkdir -p "$out"/{classes,assets,dex}
 npm run build
 cp dist/underkeep-game.zip "$out/assets/"
 "$tools/aapt2" compile --dir android/res -o "$out/res.zip"
-"$tools/aapt2" link --java "$out/generated" -o "$out/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" "$out/res.zip"
+"$tools/aapt2" link --stable-ids android/icon-ids.txt --java "$out/generated" -o "$out/base.apk" -I "$platform" --manifest android/AndroidManifest.xml -A "$out/assets" "$out/res.zip"
 javac --release 8 -classpath "$platform" -d "$out/classes" android/src/*.java "$out"/generated/online/underkeep/game/R.java
 "$tools/d8" --min-api 26 --lib "$platform" --output "$out/dex" "$out"/classes/online/underkeep/game/*.class
 zip -q -j "$out/base.apk" "$out/dex/classes.dex"
@@ -20,7 +20,8 @@ zip -q -j "$out/base.apk" "$out/dex/classes.dex"
 "$tools/apksigner" sign --ks "$UNDERKEEP_KEYSTORE" --ks-key-alias underkeep \
   --ks-pass "file:$UNDERKEEP_PASSWORD_FILE" --v4-signing-enabled false \
   --out "$out/Underkeep.apk" "$out/aligned.apk"
-"$tools/apksigner" verify --verbose --print-certs "$out/Underkeep.apk"
+"$tools/apksigner" verify --verbose --print-certs "$out/Underkeep.apk" | tee "$out/verification.txt"
+grep -Fxq "Signer #1 certificate SHA-256 digest: f793d81bd7b6ac91a40bc3987196823d45065381729481fa4e8b72c9e9836568" "$out/verification.txt"
 mkdir -p public/downloads dist/downloads
 cp "$out/Underkeep.apk" public/downloads/
 cp "$out/Underkeep.apk" dist/downloads/

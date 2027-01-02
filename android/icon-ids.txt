@@ -1,12 +1,1 @@
-online.underkeep.game:mipmap/dungeon_heart = 0x7f030020
-online.underkeep.game:mipmap/icon = 0x7f030010
-online.underkeep.game:mipmap/icon_background = 0x7f030011
-online.underkeep.game:mipmap/icon_foreground = 0x7f030012
-online.underkeep.game:mipmap/icon_monochrome = 0x7f030013
-online.underkeep.game:drawable/heart = 0x7f010000
-online.underkeep.game:drawable/keep_launch = 0x7f010001
-online.underkeep.game:color/keep_black = 0x7f020000
-online.underkeep.game:mipmap/ic_launcher = 0x7f030000
-online.underkeep.game:mipmap/underkeep_stacked = 0x7f030001
-online.underkeep.game:mipmap/underkeep_logo = 0x7f030002
-online.underkeep.game:style/KeepTheme = 0x7f040000
+online.underkeep.game:mipmap/fortress = 0x7f010000

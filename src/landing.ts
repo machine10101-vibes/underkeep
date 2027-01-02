@@ -22,7 +22,8 @@ if (installed) {
     details.href = './launcher-info';
     details.textContent = eyebrow.textContent;
     details.setAttribute('aria-label', eyebrow.textContent + ' · Inspect installed launcher icon');
-    eyebrow.replaceChildren(details);
+    eyebrow.textContent = '';
+    eyebrow.appendChild(details);
   }
 }
 const sound = find('#audio');

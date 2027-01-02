@@ -31,7 +31,13 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=check_hud)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+    # Production recovers from individual tick failures and reports them as
+    # warnings. Fail the test even when the next frame appears to work.
+    def check_console(msg):
+        if msg.type == "error" or (msg.type == "warning" and msg.text.startswith("[underkeep]") and
+            not msg.text.startswith(("[underkeep] could not read checkpoint", "[underkeep] checkpoint failed to restore"))):
+            errors.append(msg.text[:500])
+    page.on("console", check_console)
     page.route("**/*", serve)
     # Advance gameplay explicitly, so the assertions are independent of rendering speed.
     page.add_init_script("""let seed = 41;
@@ -291,6 +297,22 @@ with sync_playwright() as pw:
     results += page.evaluate(Path(__file__).with_name("verify-specialist-support.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-greater.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-keeper-hud.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-checkpoints.js").read_text())
     assert not errors, errors
+    # Preview commands must neither load nor replace either player slot.
+    slots = "() => ['underkeep-save-v1','underkeep-save-v1-previous'].map(k=>localStorage.getItem(k))"
+    page.evaluate("window.__underkeep.saveHold=true")  # Stop the outgoing game saving on pagehide.
+    original = page.evaluate(slots)
+    assert all(original)
+    page.goto(URL + "&shot=1", timeout=120000)
+    assert page.evaluate("""() => {
+      const g=window.__underkeep;
+      g.hud.hideOverlay();
+      g.gold=271;
+      return !g.restoredFromSave && g.saveNow();
+    }""")
+    assert page.evaluate(slots) == original
+    assert not errors, errors
+    results.append("Preview keeps both player slots intact")
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

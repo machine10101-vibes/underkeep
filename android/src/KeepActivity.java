@@ -13,7 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 
-public final class GameActivity extends Activity {
+public final class KeepActivity extends Activity {
     private static final String ROOT = "https://appassets.androidplatform.net/underkeep/";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
@@ -25,7 +25,6 @@ public final class GameActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LauncherIcon.reconcile(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(8,8,11));
         setContentView(web);
@@ -55,7 +54,7 @@ public final class GameActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
                 if (r.getUrl().toString().equals(ROOT + "launcher-info")) {
                     if (r.isForMainFrame() && r.hasGesture() && home())
-                        LauncherIcon.show(GameActivity.this);
+                        LauncherIcon.show(KeepActivity.this);
                     return true;
                 }
                 return !r.getUrl().toString().startsWith(ROOT);
@@ -214,14 +213,14 @@ public final class GameActivity extends Activity {
     @Override protected void onPause() {
         foreground = false;
         if (polling != null) { polling.cancel(false); polling = null; }
-        web.evaluateJavascript("window.__underkeep?.hud?.onSave?.()", null);
+        web.evaluateJavascript("window.__underkeep && window.__underkeep.hud && window.__underkeep.hud.onSave && window.__underkeep.hud.onSave()", null);
         web.onPause();
         super.onPause();
     }
     @Override public void onBackPressed() {
         if (home()) {
             web.evaluateJavascript("!!document.querySelector('dialog[open]')", open -> {
-                if ("true".equals(open)) web.evaluateJavascript("document.querySelector('dialog')?.close()",null);
+                if ("true".equals(open)) web.evaluateJavascript("document.querySelector('dialog[open]').close()",null);
                 else finish();
             });
         } else web.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape'}))",null);

@@ -750,6 +750,7 @@ export class DungeonRenderer {
         this.onContextRestored?.();
       } catch (err) {
         console.error('[underkeep] context restore failed', err);
+        this.contextLost = true;
         this.onContextLost?.();
       }
     }, false);

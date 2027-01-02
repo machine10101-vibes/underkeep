@@ -12,27 +12,18 @@ assert hashlib.sha256(apk.read_bytes()).hexdigest() == info['apk']
 assert apk.read_bytes() == apk.with_name(f"Underkeep-{info['version']}.apk").read_bytes()
 with zipfile.ZipFile(apk) as z:
     assert z.testzip() is None and 'classes.dex' in z.namelist()
-    adaptive = 'res/mipmap-anydpi-v26/dungeon_heart.xml'
-    assert z.read(adaptive) == z.read('res/mipmap-anydpi-v26/icon.xml')
-    logo = z.read('res/mipmap-nodpi-v4/dungeon_heart.png')
-    assert logo == (root/'public/art/brand/stacked.png').read_bytes()
+    icons = {
+        'res/mipmap-xxxhdpi-v4/fortress.png': (root/'public/art/brand/stacked-192.png', 192),
+        'res/drawable-nodpi-v4/fortress_layer.png': (root/'android/res/drawable-nodpi/fortress_layer.png', 432),
+        'res/drawable-nodpi-v4/fortress_theme.png': (root/'android/res/drawable-nodpi/fortress_theme.png', 432),
+    }
+    for name, (source, side) in icons.items():
+        data = z.read(name)
+        assert data == source.read_bytes()
+        assert data[16:24] == side.to_bytes(4, 'big') * 2
+    assert {n for n in z.namelist() if n.startswith('res/') and not n.endswith('.xml')} == set(icons)
     assert b'requestPinShortcut' not in z.read('classes.dex')
-    # Lossless WebP assets should survive aapt2 byte for byte. Cover the fallback
-    # and every adaptive layer in the default folder and all five densities.
-    layers = ('icon', 'icon_background', 'icon_foreground', 'icon_monochrome')
-    for density, size in [('',192), ('-mdpi',48), ('-hdpi',72), ('-xhdpi',96),
-                          ('-xxhdpi',144), ('-xxxhdpi',192)]:
-        folder = 'mipmap' + density
-        for layer in layers:
-            filename = layer + '.webp'
-            paths = [n for n in z.namelist() if n in (f'res/{folder}/{filename}', f'res/{folder}-v4/{filename}')]
-            assert len(paths) == 1, (folder, filename)
-            data = z.read(paths[0])
-            assert data == (root/'android/res'/folder/filename).read_bytes()
-            assert data[8:16] == b'WEBPVP8L' and data[20] == 0x2f
-            dims = int.from_bytes(data[21:25], 'little')
-            side = size if layer == 'icon' else size * 108 // 48
-            assert (dims & 16383) + 1 == ((dims >> 14) & 16383) + 1 == side, paths
+    assert b'setComponentEnabledSetting' not in z.read('classes.dex')
     bundled = z.read('assets/underkeep-game.zip')
     with zipfile.ZipFile(io.BytesIO(bundled)) as pack:
         assert b'app-icon' not in pack.read('index.html')
@@ -42,34 +33,24 @@ if os.getenv('BUILD_TOOLS'):
         return subprocess.check_output([tool, 'dump', kind, apk, *args], text=True)
     badging = dump('badging')
     assert f"name='online.underkeep.game' versionCode='{info['code']}' versionName='{info['version']}'" in badging
-    assert f"application: label='Underkeep' icon='{adaptive}'" in badging
+    assert "launchable-activity: name='online.underkeep.game.KeepActivity'" in badging
     compiled = dump('xmltree', '--file', 'AndroidManifest.xml')
-    aliases = compiled.split('E: activity-alias ')[1:]
-    assert len(aliases) == 4
-    for section, name in zip(aliases[2:], ('KeepActivity', 'UnderkeepLauncher')):
-        assert f'".{name}"' in section and '".GameActivity"' in section
-        assert 'android.intent.category.LAUNCHER' not in section
-
-    for section, name, enabled in zip(aliases, ('UnderkeepAppLauncher','DungeonHeart'), ('true','false')):
-        assert f'".{name}"' in section and '".GameActivity"' in section
-        assert any('android:enabled(' in line and line.endswith('=' + enabled) for line in section.splitlines())
-        assert 'android.intent.category.LAUNCHER"' in section and 'android.intent.action.MAIN"' in section
-    assert 'android.intent.action.MY_PACKAGE_REPLACED' not in compiled
-    resources = dump('resources')
-    icon, = [line.split()[1] for line in resources.splitlines() if ' mipmap/dungeon_heart' in line]
-    assert icon == '0x7f030020'
-    # Verify compiled resource resolution, including original installs and the
-    # icon path used in the 1.1.6 adaptive build.
-    for old in ('0x7f010000 drawable/heart', '0x7f030000 mipmap/ic_launcher',
-                '0x7f030001 mipmap/underkeep_stacked', '0x7f030002 mipmap/underkeep_logo'):
-        assert 'resource ' + old + '\n      () @mipmap/dungeon_heart' in resources
-    assert 'resource 0x7f030010 mipmap/icon' in resources
-    layers = dump('xmltree', '--file', adaptive)
-    for slot in ('0x7f030011', '0x7f030012', '0x7f030013'):
-        assert '=@' + slot in layers
+    assert compiled.count('E: activity (') == 1 and 'activity-alias' not in compiled
+    assert compiled.count('android.intent.category.LAUNCHER" (Raw:') == 1
     refs = [line for line in compiled.splitlines() if 'android:icon(' in line or 'android:roundIcon(' in line]
-    assert len(refs) == 2 and all('=@' + icon in line for line in refs)
-    print('Verified historic icon IDs, adaptive and legacy artwork, exact PNG and launcher registration')
+    assert len(refs) == 2 and all('=@0x7f010000' in line for line in refs)
+    resources = dump('resources')
+    assert 'resource 0x7f010000 mipmap/fortress' in resources
+    assert resources.count(' mipmap/') == 1
+    for api in (26,33):
+        adaptive = f'res/mipmap-anydpi-v{api}/fortress.xml'
+        layers = dump('xmltree', '--file', adaptive)
+        assert 'E: foreground' in layers and 'E: background' in layers
+        assert ('E: monochrome' in layers) == (api == 33)
+        for part in ['color/ember','drawable/fortress_layer'] + (['drawable/fortress_theme'] if api == 33 else []):
+            rid, = [line.split()[1] for line in resources.splitlines() if line.endswith(' ' + part)]
+            assert '=@' + rid in layers
+    print('Verified a single KeepActivity, the original icon ID, three PNGs and both Android icon definitions')
 download = (dist/'underkeep-game.zip').read_bytes()
 assert hashlib.sha256(download).hexdigest() == info['game']
 with tempfile.TemporaryDirectory() as tmp:
@@ -82,9 +63,9 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                  args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
     previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
-    version = os.getenv('UNDERKEEP_PREVIOUS_VERSION', '1.1.7') if previous else info['version']
+    version = os.getenv('UNDERKEEP_PREVIOUS_VERSION', '1.1.9') if previous else info['version']
     agent = 'Mobile WebView UnderkeepAPK/' + version
-    if not previous:
+    if not previous or version in ('1.1.8', '1.1.9', '1.2.0'):
         agent += ' UnderkeepLauncherInfo/1'
     if version in ('1.1.4', '1.1.5'):
         agent += ' UnderkeepIcon/1'
@@ -105,7 +86,7 @@ with sync_playwright() as pw:
     page.route('**/*', serve)
     page.goto(HOME)
     assert page.locator('.apk').is_hidden()
-    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == (0 if previous else 1)
+    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == int('UnderkeepLauncherInfo/1' in agent)
     if not previous:
         assert page.locator('#app-icon').count() == 0
     page.evaluate("document.querySelector('.launch').click()")
@@ -120,8 +101,8 @@ with sync_playwright() as pw:
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
-    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == (0 if previous else 1)
-    assert 'pass 73' in label
+    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == int('UnderkeepLauncherInfo/1' in agent)
+    assert 'pass 74' in label
     assert 'apk ' + version in label, label
     assert page.locator('#app-icon, a[href="./app-icon"]').count() == 0
     assert page.locator('.actions a:visible').count() == 1
@@ -132,7 +113,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 73'
+    assert page.locator('#menu .release').text_content() == 'Pass 74'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

@@ -6,7 +6,9 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
-**Android 1.1.9** preserves the installed launcher entry and supports older Android icon references. Tap the APK version on the title screen to inspect the icon Android supplies to your Home app. Keep the existing installation to preserve saves.
+**Pass 74 · Android 1.2.1** protects the starter gold veins and gem seam on new maps. Back returns a held creature safely. Raid warnings, save recovery, and interrupted dialogs now survive more edge cases. The launcher is unchanged.
+
+**Android 1.2.0** launches through the original KeepActivity and uses the castle and ruby for its standard, round and adaptive icons. Install over your existing copy to preserve the saved dungeon. Tap the APK version to compare the installed artwork with the Android launcher result.
 
 **Android 1.1.6** bundles Pass 73 and uses a single application icon with the Dungeon Heart crest and title. Install over the existing app to keep your save. The home page no longer offers a shortcut.
 
@@ -22,7 +24,7 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 **Pass 63** brings the Dungeon Heart crest to the browser, home screen, launch and briefing. Android 1.1.0 updates the launcher icon. Install the signed update over the current app to keep your saves.
 
-**Pass 47** adds the [Android APK](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.9.apk) with offline play and automatic game updates. Browser and Android saves are separate. See the [Android release guide](android/README.md) for installation, updates and signing.
+**Pass 47** adds the [Android APK](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.2.1.apk) with offline play and automatic game updates. Browser and Android saves are separate. See the [Android release guide](android/README.md) for installation, updates and signing.
 
 **Pass 46** adds five defensive orders. Use the Hand with no creature selected, then tap a fixture to inspect it.
 
@@ -74,6 +76,8 @@ npm run preview
 `vite` `base` is `/underkeep/` for GitHub Pages project hosting.
 
 To verify gameplay after building, install Python Playwright and Chromium. Run `python scripts/verify-gameplay.py` and `python scripts/verify-landing.py` from the repository root. Set `CHROMIUM_PATH` to use an existing Chromium binary. The tests use the local build in an isolated browser context.
+
+Run `node scripts/verify-maps.mjs` for 1,200 repeatable maps and `node scripts/verify-models.mjs` for rigs, actions and prop geometry. Set `UNDERKEEP_HUD=1` for touch layouts or `UNDERKEEP_CAMPAIGN=cleft` for a full three-raid run with mid-battle saves when running `python scripts/verify-gameplay.py`. Repeat with `basin` and `stair` to cover all gate directions.
 
 Publish a finished pass to the live site:
 

@@ -10,7 +10,7 @@ export default defineConfig({
   },
   build: {
     rollupOptions: { input: ["index.html", "game.html"] },
-    target: 'es2022',
+    target: 'chrome66',
     outDir: 'dist',
   },
 });

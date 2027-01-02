@@ -1,4 +1,5 @@
 <resources>
+    <color name="ember">#290C10</color>
     <color name="keep_black">#08080b</color>
     <style name="KeepTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/keep_launch</item>

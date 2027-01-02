@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="online.underkeep.game" android:versionCode="11" android:versionName="1.1.9">
+    package="online.underkeep.game" android:versionCode="13" android:versionName="1.2.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -10,35 +10,18 @@
             <category android:name="android.intent.category.HOME"/>
         </intent>
     </queries>
-    <application android:label="Underkeep" android:icon="@mipmap/dungeon_heart"
-        android:roundIcon="@mipmap/dungeon_heart" android:appCategory="game"
+    <application android:label="Underkeep" android:icon="@mipmap/fortress"
+        android:roundIcon="@mipmap/fortress"
         android:theme="@style/KeepTheme" android:hardwareAccelerated="true"
         android:allowBackup="false" android:usesCleartextTraffic="false">
-        <activity android:name=".GameActivity" android:exported="false"
+        <activity android:name=".KeepActivity" android:exported="true"
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
-            android:launchMode="singleTop"/>
-        <!-- Preserve the installed launcher identity, including migrated 1.1.8 installs. -->
-        <activity-alias android:name=".UnderkeepAppLauncher" android:targetActivity=".GameActivity"
-            android:enabled="true" android:exported="true">
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".DungeonHeart" android:targetActivity=".GameActivity"
-            android:enabled="false" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-        </activity-alias>
-        <!-- Older folder entries can still launch the game. No extra drawer entries. -->
-        <activity-alias android:name=".KeepActivity" android:targetActivity=".GameActivity"
-            android:exported="true"/>
-        <activity-alias android:name=".UnderkeepLauncher" android:targetActivity=".GameActivity"
-            android:exported="true"/>
+        </activity>
         <receiver android:name=".InstallResult" android:exported="false"/>
     </application>
 </manifest>

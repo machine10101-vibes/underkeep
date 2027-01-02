@@ -5,6 +5,10 @@ export class DirectionPad {
   y = 0;
   private owner: number | null = null;
   private sampled = false;
+  private centerTap = false;
+  private startedAt = 0;
+  speed = 1;
+  onHome?: () => void;
   private directions = [
     { name: 'up', x: 0, y: -1 }, { name: 'right', x: 1, y: 0 },
     { name: 'down', x: 0, y: 1 }, { name: 'left', x: -1, y: 0 },
@@ -56,11 +60,15 @@ export class DirectionPad {
       pad.setPointerCapture(e.pointerId);
       this.owner = e.pointerId;
       this.sampled = false;
+      this.centerTap = true;
+      this.startedAt = e.timeStamp;
       this.move(e);
     };
     pad.onpointermove = e => { if (e.pointerId === this.owner) this.move(e); };
     pad.onpointerup = e => {
       if (e.pointerId !== this.owner) return;
+      // Sliding back through the hub brakes without jumping to the Heart.
+      if (this.centerTap && e.timeStamp - this.startedAt <= 300) this.onHome?.();
       // A tap entirely between frames must still move the camera once.
       if (!this.sampled && (this.x || this.y)) this.onNudge?.(this.x, this.y);
       this.reset();
@@ -78,7 +86,12 @@ export class DirectionPad {
     // The ruby is neutral. Snap to eight sectors so holding a cardinal
     // direction doesn't slowly pull the camera to one side.
     const angle = Math.round(Math.atan2(dy, dx) * 4 / Math.PI) * Math.PI / 4;
-    const active = Math.hypot(dx, dy) > r.width * .135;
+    const radius = Math.hypot(dx, dy) / r.width;
+    const active = radius > .135;
+    if (active) this.centerTap = false;
+    // At the inner edge, creep around a build site. Reach full speed at
+    // the arrow and accelerate only when dragging past its outer rim.
+    this.speed = Math.min(1.65, .3 + Math.max(0, radius - .135) * 3.8);
     this.set(active ? Math.round(Math.cos(angle)) : 0, active ? Math.round(Math.sin(angle)) : 0);
   }
 
@@ -100,6 +113,8 @@ export class DirectionPad {
   reset(): void {
     const id = this.owner;
     this.owner = null;
+    this.centerTap = false;
+    this.speed = 1;
     this.set(0, 0);
     if (id !== null && this.pad.hasPointerCapture(id)) this.pad.releasePointerCapture(id);
   }

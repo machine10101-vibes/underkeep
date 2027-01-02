@@ -1,5 +1,8 @@
 import { DoorState, MapLayout, MarkType, RoomType, TILE_SIZE, Tile, TileKind, TrapType, Vec2, isDiggableKind } from './types';
 
+const GATE_DISTANCE = 16;
+const STARTER_ROAD_END = 8;
+
 export class Grid {
   readonly width: number;
   readonly height: number;
@@ -86,16 +89,16 @@ export class Grid {
   }
 
   /** Far tile of the starter road, and the chamber tile that opens onto it. */
-  private approach(): { gate: Vec2; mouthDx: number; mouthDy: number } {
+  private approach(distance = GATE_DISTANCE): { gate: Vec2; mouthDx: number; mouthDy: number } {
     const cx = this.heartPos.x;
     const cy = this.heartPos.y;
     if (this.layout === 'cleft') {
-      return { gate: { x: Math.min(this.width - 4, cx + 8), y: cy }, mouthDx: 3, mouthDy: 0 };
+      return { gate: { x: Math.min(this.width - 4, cx + distance), y: cy }, mouthDx: 3, mouthDy: 0 };
     }
     if (this.layout === 'stair') {
-      return { gate: { x: cx, y: Math.min(this.height - 4, cy + 8) }, mouthDx: 0, mouthDy: 3 };
+      return { gate: { x: cx, y: Math.min(this.height - 4, cy + distance) }, mouthDx: 0, mouthDy: 3 };
     }
-    return { gate: { x: cx, y: Math.max(3, cy - 8) }, mouthDx: 0, mouthDy: -3 };
+    return { gate: { x: cx, y: Math.max(3, cy - distance) }, mouthDx: 0, mouthDy: -3 };
   }
 
   private generate(): void {
@@ -178,9 +181,7 @@ export class Grid {
       }
     }
 
-    if (this.layout === 'cleft') this.claimRoad(cx + 4, cy - 1, cx + 8, cy + 1);
-    else if (this.layout === 'stair') this.claimRoad(cx - 1, cy + 4, cx + 1, cy + 8);
-    else this.claimRoad(cx - 1, cy - 8, cx + 1, cy - 4);
+    this.openApproach();
 
     // Mirror both veins away from the gate road. Keep all 16 tiles
     // connected to a dig face even when an outcrop reaches the perimeter.
@@ -276,21 +277,25 @@ export class Grid {
     this.portalPos = fallback;
   }
 
-  /** Claim a rectangular starter road, punching rock so the gate cannot be buried. */
-  private claimRoad(x0: number, y0: number, x1: number, y1: number): void {
-    const xa = Math.min(x0, x1);
-    const xb = Math.max(x0, x1);
-    const ya = Math.min(y0, y1);
-    const yb = Math.max(y0, y1);
-    for (let y = ya; y <= yb; y++) {
-      for (let x = xa; x <= xb; x++) {
-        const t = this.get(x, y);
-        if (t && t.kind !== TileKind.Heart) {
-          t.kind = TileKind.Claimed;
-          t.claimedProgress = 1;
-          t.goldAmount = 0;
-          t.fortified = false;
-        }
+  /** Keep the original owned floor count. A neutral passage leads to a
+   * three-wide formation area. Its narrow middle clears the Cleft gem seam. */
+  private openApproach(): void {
+    const { gate } = this.approach();
+    const { x, y } = this.heartPos;
+    const dx = Math.sign(gate.x - x), dy = Math.sign(gate.y - y);
+    const length = Math.abs(gate.x - x) + Math.abs(gate.y - y);
+    for (let step = 4; step <= length; step++) {
+      const width = step <= STARTER_ROAD_END || step >= length - 4 ? 1 : 0;
+      for (let side = -width; side <= width; side++) {
+        const t = this.get(x + step * dx - side * dy, y + step * dy + side * dx);
+        if (!t) continue;
+        const owned = step < STARTER_ROAD_END || (step === STARTER_ROAD_END && side !== 0);
+        t.kind = owned ? TileKind.Claimed : TileKind.Dirt;
+        t.claimedProgress = owned ? 1 : 0;
+        // Keep idle imps home until the keeper marks the approach for claiming.
+        if (!owned && (step !== length || side !== 0)) t.claimOrder = 'canceled';
+        t.goldAmount = 0;
+        t.fortified = false;
       }
     }
   }
@@ -331,7 +336,8 @@ export class Grid {
       this.aimGate();
       return;
     }
-    const { gate } = this.approach();
+    // Maps predating arches only have the short starter road.
+    const { gate } = this.approach(STARTER_ROAD_END);
     const x = gate.x;
     const y = gate.y;
     const t = this.get(x, y);
@@ -373,7 +379,10 @@ export class Grid {
         const t = this.get(cx + dx, cy + dy);
         if (!t) return false;
         if (t.kind === TileKind.Heart || t.kind === TileKind.Rock || t.kind === TileKind.Gem) return false;
-        if (t.kind === TileKind.Claimed) return false;
+        // A neutral road is walkable too. Keep the buried portal off its
+        // surface and behind at least one wall until the player digs in.
+        if (t.kind === TileKind.Claimed || t.kind === TileKind.Dirt) return false;
+        if (this.neighbors4(t.x,t.y).some(n => n.kind === TileKind.Dirt || n.kind === TileKind.Claimed)) return false;
         if (t.kind === TileKind.Lava || t.kind === TileKind.Water) return false;
         if (t.room !== RoomType.None) return false;
       }

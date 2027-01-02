@@ -445,6 +445,7 @@ export class Game {
       else this.disarmSpells(true);
       this.syncSpellHud();
     };
+    this.hud.pad.onHome = () => this.cameraAction('home');
     this.hud.pad.onNudge = (x, y) => {
       if (this.gameOver || this.hud.isModalOpen() || this.studio?.isOpen()) return;
       this.updateCamera(0, x, y);
@@ -614,6 +615,7 @@ export class Game {
     this.saveAcc = 0;
     this.keys.clear();
     this.hud.pad.reset();
+    this.hud.resetFieldControls();
     this.cancelTouch();
     this.pendingPaintTile = null;
     this.paint = this.paintMoved = false;
@@ -2128,6 +2130,10 @@ export class Game {
   private cameraAction(a: CameraAction): void {
     if (this.possessed) return;
     if (a === 'home') this.focusKeepPoint('heart');
+    else if (a === 'gate') {
+      const { x, y } = this.escapeTile();
+      this.focusTile(x, y);
+    }
     else if (a === 'portal') this.focusKeepPoint('portal');
     else if (a === 'rotL') this.rotPending += Math.PI / 4;
     else if (a === 'rotR') this.rotPending -= Math.PI / 4;
@@ -2257,6 +2263,8 @@ export class Game {
         break;
       case TileKind.HeroGate:
         title = 'Hero Gate';
+        const distance = Math.abs(x - this.grid.heartPos.x) + Math.abs(y - this.grid.heartPos.y);
+        facts.push(['Heart distance', distance + ' tiles']);
         const raid = this.raidPlan();
         const archers = raid.party.filter(k => k === CreatureKind.HeroArcher).length;
         const knights = raid.party.length - archers;
@@ -2484,6 +2492,7 @@ export class Game {
       actions.push({ id: 'priority', label: 'Change priority', icon: 'workshop' });
     }
     if (tile.kind === TileKind.HeroGate && !this.gameOver) {
+      actions.push({id:'gate-defense',label:'Defenses',icon:'guard'});
       if (this.heroWaveSpawned) actions.push({ id: 'invader', label: 'Find raider', icon: 'hero' });
       else if (this.firstInvasionReady() || this.wavesCleared > 0) {
         actions.push({ id: 'early', label: this.raidConfirmUntil > performance.now() ? 'Confirm 10s' : 'Call early',
@@ -3395,6 +3404,12 @@ export class Game {
           break;
         case 'lower':
           if (t && this.grid.get(t.x,t.y)?.rally) this.lowerBanner();
+          break;
+        case 'gate-defense':
+          if (t && this.grid.get(t.x,t.y)?.kind === TileKind.HeroGate) {
+            this.clearSelection();
+            this.hud.openDefenses();
+          }
           break;
         case 'early':
           if (t && this.grid.get(t.x, t.y)?.kind === TileKind.HeroGate) this.callRaidEarly();
@@ -9386,7 +9401,7 @@ export class Game {
       this.camGoal = null;
       const speed = 26 * THREE.MathUtils.clamp(cam.position.y / 28, .55, 1.5);
       const step = right.multiplyScalar(dx).addScaledVector(forward, -dy).normalize()
-        .multiplyScalar(speed * (tapX || tapY ? .045 : dt));
+        .multiplyScalar(speed * (tapX || tapY ? .045 : dt * pad.speed));
       cam.position.add(step);
       this.camTarget.add(step);
     }

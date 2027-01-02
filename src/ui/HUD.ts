@@ -19,7 +19,7 @@ export { MENTOR_LINES } from './mentorLines';
 
 export type Speed = 0 | 1 | 2 | 3;
 export type SheetId = 'build' | 'spells' | 'roster';
-export type CameraAction = 'portal' | 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
+export type CameraAction = 'gate' | 'portal' | 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
 export type QualityId = 'low' | 'medium' | 'high';
 
 export interface WatchRow {
@@ -301,7 +301,9 @@ export class HUD {
   private minimapCtx: CanvasRenderingContext2D | null = null;
   private mapBase: HTMLCanvasElement | null = null;
   private mapLayout: { gw: number; gh: number; cell: number; ox: number; oy: number } | null = null;
-  private mapDragging = false;
+  private mapPointer: number | null = null;
+  private lastBuild: ToolMode | null = null;
+  private readonly touchScreen = matchMedia('(pointer:coarse)');
 
   private mentorTimer = 0;
   private mentorQueue: string[] = [];
@@ -379,7 +381,7 @@ export class HUD {
     put('btn-help', 'help');
     put('btn-mute', 'soundOn');
     put('btn-menu', 'menu');
-    put('mm-home', 'home');
+    put('mm-home', this.touchScreen.matches ? 'heart' : 'home');
     put('mm-rot-l', 'rotL');
     put('mm-rot-r', 'rotR');
     put('mm-zoom-in', 'plus');
@@ -396,6 +398,7 @@ export class HUD {
     const toggle = byId('btn-focus')!;
     const menu = byId('menu-focus')!;
     const apply = (enabled: boolean) => {
+      this.expandMap(false);
       document.body.classList.toggle('focus-mode', enabled);
       for (const b of [toggle, menu]) b.setAttribute('aria-pressed', String(enabled));
       toggle.innerHTML = icon(enabled ? 'restore' : 'quiet');
@@ -734,7 +737,8 @@ export class HUD {
     if (!body) return;
     let html = '<div class="help-sec"><h3>Quick actions</h3>' +
       'Open Mission to choose your next tool. Tap the raid bar to scout. Use Plan costs in Build to price several tiles. ' +
-      'Hold an arrow to move. Slide between arrows for diagonals. Switch pad sides in the pause menu. ' +
+      'Tap the ruby to return to the Heart. Steer near it for fine movement or slide past the arrows for speed. Switch sides in the pause menu. ' +
+      'Expand the map to zoom, rotate or jump to the Portal. Tap outside a panel to dismiss it. Repeat selects your last build without spending gold. ' +
       'Tap the speed number to cycle speeds. Pinch to zoom and hold a creature to slap. ' +
       'Focus mode hides the map and tips. Tap the same button to restore them.</div><div class="help-grid">';
     for (const sec of CONTROLS) {
@@ -828,7 +832,10 @@ export class HUD {
         const next: ToolMode = id === this.activeTool && id !== 'select' ? 'select' : id;
         this.setActiveTool(next);
         this.onToolChange?.(next);
-        if (ROOM_TOOL_IDS.has(id) && this.openSheet === 'build') this.closeSheet('build');
+        if (this.openSheet && (this.touchScreen.matches || (ROOM_TOOL_IDS.has(id) && this.openSheet === 'build'))) {
+          this.closeSheet(this.openSheet);
+        }
+        if (this.touchScreen.matches) this.foldMission();
         return;
       }
       const spell = t.closest<HTMLElement>('.spell[data-spell]');
@@ -981,14 +988,56 @@ export class HUD {
       this.setActiveTool('select');
       this.onToolChange?.('select');
     };
+    byId('repeat-build')!.onclick = () => {
+      const id = this.lastBuild;
+      if (!id || this.activeTool !== 'select' || this.isModalOpen() || this.openSheet) return;
+      this.setActiveTool(id);
+      this.onToolChange?.(id);
+    };
+    byId('field-backdrop')!.onclick = () => {
+      if (!this.closePanels()) this.foldMission();
+    };
     const cam: Array<[string, CameraAction]> = [
+      ['mm-gate','gate'], ['mm-portal','portal'],
       ['mm-home', 'home'], ['mm-rot-l', 'rotL'], ['mm-rot-r', 'rotR'], ['mm-zoom-in', 'zoomIn'], ['mm-zoom-out', 'zoomOut'],
     ];
-    for (const [id, action] of cam) byId(id)?.addEventListener('click', () => this.onCamera?.(action));
+    for (const [id, action] of cam) byId(id)?.addEventListener('click', () => {
+      if (action === 'home' || action === 'portal' || action === 'gate') this.expandMap(false);
+      this.onCamera?.(action);
+    });
     hud?.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  private foldMission(): void {
+    byId('mission')!.classList.add('collapsed');
+    byId('mission-head')!.setAttribute('aria-expanded','false');
+  }
+
+  private expandMap(open: boolean): void {
+    if (open === document.body.classList.contains('map-open')) return;
+    this.pad.reset();
+    this.mapPointer = null;
+    const btn = byId('mm-expand')!;
+    btn.setAttribute('aria-expanded', String(open));
+    btn.setAttribute('aria-label', open ? 'Close map' : 'Expand map');
+    btn.innerHTML = icon(open ? 'close' : 'quiet');
+    document.body.classList.toggle('map-open', open);
+  }
+
+  openDefenses(): void {
+    this.showSheet('build');
+    byId('build-groups')!.querySelector<HTMLButtonElement>('[data-group-filter=defence]')!.click();
+  }
+
+  resetFieldControls(): void {
+    this.lastBuild = null;
+    byId('repeat-build')!.hidden = true;
+    this.expandMap(false);
+  }
+
   private bindMinimap(): void {
+    byId('mm-expand')!.onclick = () => this.expandMap(!document.body.classList.contains('map-open'));
+    this.touchScreen.addEventListener('change', () => this.expandMap(false));
     const canvas = this.minimap;
     if (!canvas) return;
     const at = (e: PointerEvent) => {
@@ -1003,19 +1052,23 @@ export class HUD {
       this.onMinimap?.(x, y);
     };
     canvas.addEventListener('pointerdown', (e) => {
-      this.mapDragging = true;
+      if (e.button !== 0 || this.mapPointer !== null) return;
+      this.mapPointer = e.pointerId;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       at(e);
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (this.mapDragging) at(e);
+      if (this.mapPointer === e.pointerId) at(e);
     });
     const end = (e: PointerEvent) => {
-      this.mapDragging = false;
+      if (this.mapPointer !== e.pointerId) return;
+      this.mapPointer = null;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('lostpointercapture', end);
+    window.addEventListener('blur', () => { this.mapPointer = null; });
   }
 
   /* ------------------------------------------------------------ tooltips */
@@ -1194,6 +1247,8 @@ export class HUD {
   }
 
   showSheet(which: SheetId): void {
+    this.expandMap(false);
+    if (this.touchScreen.matches) this.foldMission();
     this.pad.reset();
     for (const id of ['build', 'spells', 'roster'] as SheetId[]) {
       const el = this.sheetEl(id);
@@ -1226,6 +1281,10 @@ export class HUD {
   closePanels(): boolean {
     if (this.openModal) {
       this.closeModal();
+      return true;
+    }
+    if (document.body.classList.contains('map-open')) {
+      this.expandMap(false);
       return true;
     }
     if (this.openSheet) {
@@ -1509,6 +1568,7 @@ export class HUD {
     const key = `${this.estimateCount}|${this.cheapestFirst}|${Math.floor(st.gold)}|${st.wages}|${JSON.stringify(st.prices)}|${st.kits.door},${st.kits.sentry},${st.kits.spike}`;
     if (key === this.buildKey) return;
     this.buildKey = key;
+    this.updateRepeat();
     const budget = Math.floor(st.gold) - st.wages;
     const count = this.estimateCount;
     setText(byId('estimate-qty'), `Price ×${count}`);
@@ -1564,8 +1624,28 @@ export class HUD {
     setText(byId('worker-cost'), String(cost));
   }
 
+  private updateRepeat(): void {
+    const btn = byId('repeat-build')!;
+    const id = this.lastBuild;
+    btn.hidden = !id || this.activeTool !== 'select';
+    if (!id || btn.hidden) return;
+    const item = toolDef(id)!;
+    const st = this.buildState;
+    const kit = (id === 'sentry' || id === 'door' || id === 'spike') && st.kits[id] > 0;
+    const price = st.prices[id] ?? item.cost ?? 0;
+    if (btn.dataset.last !== id) {
+      btn.dataset.last = id;
+      btn.firstElementChild!.innerHTML = icon(item.icon);
+      setText(btn.querySelector('.repeat-label'), 'Repeat ' + item.name);
+    }
+    setText(btn.querySelector('b'), kit ? 'Kit' : price + 'g');
+    btn.classList.toggle('short', !kit && st.gold < price);
+  }
+
   setActiveTool(tool: ToolMode): void {
     this.activeTool = tool;
+    if (ROOM_TOOL_IDS.has(tool)) this.lastBuild = tool;
+    this.updateRepeat();
     for (const b of this.toolEls) {
       b.classList.toggle('active', b.dataset.tool === tool);
       b.setAttribute('aria-pressed', String(b.dataset.tool === tool));

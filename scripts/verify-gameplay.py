@@ -86,6 +86,19 @@ with sync_playwright() as pw:
                 return [Math.round(step.dot(right)*100), Math.round(-step.dot(fw)*100)];
             };
         }""")
+        touch('Start', (.68,.5))
+        careful = page.evaluate('travel()')[0]
+        touch('Move', (1.13,.5))
+        fast = page.evaluate('travel()')[0]
+        touch('Move', (.5,.5))
+        touch('End')
+        assert 0 < careful < fast and page.evaluate('g.camGoal===null')
+        touch('Start', (.5,.5))
+        touch('End')
+        assert page.evaluate('''() => {
+            const h=g.grid.heartPos, w=g.grid.tileToWorld(h.x,h.y);
+            return g.camGoal?.x===w.x && g.camGoal?.z===w.z && g.tool==='dig';
+        }''')
         for rotation in (0, .78):
             page.evaluate('g.rotateCamera(' + str(rotation) + ')')
             touch('Start', (.5,.18))

@@ -6,6 +6,8 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 77 · Mobile controls and raid routes** gives new dungeons a 16-tile approach to the Heart. The extra stretch stays neutral until you mark it with Claim. Saved keeps retain their existing gate and defenses. Tap the raid timer to scout the gate before a wave, then choose Defenses to browse doors and traps. On touchscreens, return to Hand and use Repeat to select your last building at its current price. You only spend gold or use a kit when you place it.
+
 **Pass 76 · Interface** uses a labeled two-row toolbar on portrait phones. Open Mission for the next action, or use the focus button beside Menu (F2) to hide the minimap, checklist, tips and spell shortcuts. Immediate feedback and raid warnings stay available. Build → Plan costs estimates several tiles. Done resets the estimate to one tile. Select a building to close the panel and tap its name above the toolbar to cancel placement. Roster now includes Rooms and Recruits.
 
 **Pass 75 · Android 1.2.2** protects saves across tabs and checkpoints Hand actions and move orders. Timed effects continue during transport. Wagerden and Temple clocks keep partial seconds. Older keeps use a connected raid entrance and exit, with additional backup recovery checks.
@@ -151,13 +153,13 @@ The pause menu (☰ or Esc) holds graphics quality, fullscreen, the controls she
 | **One-finger drag** (Dig / Claim / Fortify) | Paint marks |
 | **One-finger drag** (room tool) | Drag out a rectangle of room tiles |
 | **Pinch** | Zoom |
-| **Compass** | Tap an arrow to nudge the view or hold to move. Slide between arrows for diagonals. Release or return to the ruby to stop. Also steers a possessed creature. |
+| **Compass** | Tap an arrow to nudge the view or hold to move. Slide between arrows for diagonals. Steer near the ruby for fine movement or past the arrows for speed. Release or slide back to stop. Tap the ruby to return to the Heart. Also steers a possessed creature. |
 | **Pad on left / right** (pause menu) | Swap the compass and minimap. The device remembers the side independently of your dungeon. |
 | **Speed number** | Cycle 1×, 2× and 3×. Pause and resume with the adjacent button. |
 | **Details** | Expand a creature’s needs, stats and ability descriptions. Health and orders stay within reach. |
 | **Cancel / Release** | Stop aiming a spell or leave a possessed creature without opening the spellbook. |
 | **Bottom bar** | Hand, marks, Sell, Scrabbler, then Build, Spells and Creatures sheets |
-| **Minimap** | Tap or drag to move the view |
+| **Minimap** | Tap or drag to move the view. On touchscreens, jump to the Heart or Gate, or expand the map for the Portal, zoom and rotation controls. |
 
 Browser page scroll/zoom on the game is disabled (`touch-action: none`, viewport `user-scalable=no`). Safe-area insets apply on notched phones.
 
@@ -172,7 +174,7 @@ Dropping a creature into a fight **stuns** them briefly (DK2-style).
 5. Dig to the **Portal** buried in the earth and **claim** it — it cannot be built or sold. Then attract **Skitterwing**, **Rattlekin**, **Emberling**, **Gravemage** (first Portal holds 15; each extra chamber +5). A Workshop of 4 tiles and a Lair brings a **Forgebrute**. A large Hatchery plus Training or a Combat Pit brings an **Ironhide**. No Lair space, and the veil stays shut.
 6. Minions sleep (Lair), eat (Hatchery), train (Training — costs gold), gamble (**Wagerden**).
 7. **Scrabblers never eat or sleep.** Slap them to work harder. Drop one on the Heart to reclaim half its gold.
-8. Hero waves march through the **Hero Gate** (the north arch) toward the Heart — **survive 3 waves** OR gather **2500 gold** (needs Treasury space) to win. The gate cannot be dug or sold.
+8. Hero waves march through the **Hero Gate** (north in the Basin, east in the Cleft, south in the Stair) toward the Heart — **survive 3 waves** OR gather **2500 gold** (needs Treasury space) to win. The gate cannot be dug or sold.
 9. **Fog of war** — unexplored tiles stay dark until dig/claim, or **Sight of Evil**.
 10. **Fortify** is a Keeper mark — idle Scrabblers claim dug dirt, they do not brick walls on their own.
 11. **Payday** and **Heart HP** sit on the top bar. Workers defend the Heart instead of fleeing.

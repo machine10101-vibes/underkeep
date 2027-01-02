@@ -25,7 +25,19 @@
           issues.push('compass covers '+target);
       }
       bounds('#minimap');
-      bounds('#mm-home');
+      for (const key of ['home','gate','expand']) bounds('#mm-'+key);
+      const small = el('#minimap').clientWidth;
+      click('#mm-expand');
+      for (const btn of el('#minimap-tools').children) bounds('#'+btn.id);
+      bounds('#minimap');
+      if (el('#minimap').clientWidth <= small || el('#mm-expand').getAttribute('aria-expanded')!=='true') issues.push('map expansion');
+      const keepTool = g.tool;
+      click('#mm-gate');
+      const gate = g.grid.gatePos, target = g.grid.tileToWorld(gate.x,gate.y);
+      if (g.tool !== keepTool || g.camGoal?.x!==target.x || g.camGoal?.z!==target.z ||
+        el('#minimap').clientWidth!==small) issues.push('map gate shortcut');
+      click('#mm-expand');click('#field-backdrop');
+      if (visible('#field-backdrop') || el('#minimap').clientWidth!==small) issues.push('map dismissal');
       bounds('#btn-pause');
       bounds('#btn-rate');
     };
@@ -83,6 +95,21 @@
   if(visible('#build-sheet') || g.tool!=='lair'|| g.gold!==gold)issues.push('Lair selection');
   click('#cancel-placement');
   if(g.tool!=='select'||visible('#cancel-placement')||g.gold!==gold)issues.push('cancel placement');
+  if(touch) {
+    bounds('#repeat-build');click('#repeat-build');
+    if (g.gold!==gold || g.tool!=='lair' || visible('#repeat-build'))issues.push('reselect without gold');
+    click('#cancel-placement');
+    sheet('build');click('#field-backdrop');
+    if (visible('#build-sheet') || g.tool!=='select') issues.push('sheet dismissal');
+    sheet('spells');click('[data-tool=dig]');
+    if (visible('#spells-sheet') || g.tool!=='dig')issues.push('switch to dig');
+    click('[data-tool=select]');
+    click('#wave-line');
+    if(!el('#insp-facts').textContent.includes('16 tiles'))issues.push('gate range');
+    click('[data-insp=gate-defense]');
+    if(!visible('#build-sheet') || el('[data-group-filter=defence]').getAttribute('aria-pressed')!=='true')issues.push('defense shortcut');
+    click('[data-group-filter=all]');close();
+  }
   sheet('build');
   click('#watch-toggle');bounds('#watch-toggle');close();
   sheet('roster');overflow('#roster-filters');overflow('#roster-sheet .sheet-head');

@@ -32,6 +32,13 @@ for (const layout of ['basin','cleft','stair']) {
     const {heartPos:h,gatePos:gate,portalPos:portal}=grid;
     const label=layout+' seed '+seed;
     assert.equal(grid.layout,layout);
+    assert.deepEqual([gate.x-h.x,gate.y-h.y],{basin:[0,-16],cleft:[16,0],stair:[0,16]}[layout],label);
+    assert.equal(grid.countClaimed(),40,label+' initial territory');
+    const road=grid.get(gate.x+Math.sign(h.x-gate.x),gate.y+Math.sign(h.y-gate.y));
+    assert.deepEqual([road.kind,road.claimOrder],[K.Dirt,'canceled'],label+' optional approach claim');
+    assert.equal(grid.tiles.filter(t=>t.kind===K.HeroGate).length,1,label+' single arch');
+    assert.equal(grid.findPath(gate.x,gate.y,h.x,h.y,{forHero:true})?.length,17,label+' 16 steps including both endpoints');
+    assert.ok(!grid.get(portal.x,portal.y).explored,label+' buried portal');
     assert.ok(grid.findPath(h.x,h.y,gate.x,gate.y),label+' gate road');
     const starter=flood(grid,[K.Gold,K.Claimed,K.Heart]);
     const veins=[...starter].filter(t=>t.kind===K.Gold && t.goldAmount>0 &&

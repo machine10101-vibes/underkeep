@@ -527,3 +527,68 @@ body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.1
   #hud:has(#inspector:not(.hidden)) #mentor .mentor-mark {display:none}
   body.pad-right #hud:has(#inspector:not(.hidden)) #mentor.immediate {left:var(--left);right:auto}
 }
+
+/* Touch navigation. Keep the field clear until a player opens the larger map. */
+#field-backdrop, #repeat-build, #minimap-tools :is(#mm-expand,#mm-portal,#mm-gate) {display:none}
+@media (pointer:coarse) {
+  #hud #field-backdrop {
+    position:absolute;inset:0;width:100%;height:100%;border:0;background:#05030840;z-index:5;
+    touch-action:none;
+  }
+  body.sheet-open #hud #field-backdrop, #hud:has(#mission:not(.collapsed)) #field-backdrop {display:block}
+  body.focus-mode:not(.sheet-open) #hud #field-backdrop {display:none}
+  #hud #minimap-tools :is(#mm-expand,#mm-gate) {display:grid}
+  body:not(.map-open) #hud #minimap-tools :is(#mm-rot-l,#mm-rot-r) {display:none}
+  #mm-gate {color:#ffab82}
+  #mm-home {color:#ff7062}
+  #hud #mm-expand {color:#f6dfad;background:linear-gradient(#4b3030,#23141e)}
+  #hud #minimap-tools button {width:39px;height:37px}
+  #hud #minimap-tools #mm-gate .ic {width:23px;height:23px}
+  #hud #repeat-build {
+    position:absolute;display:flex;gap:7px;align-items:center;justify-content:center;
+    bottom:var(--above);left:50%;transform:translateX(-50%);z-index:6;
+    min-height:40px;padding:5px 12px;border:1px solid #b28c57;border-radius:3px;
+    background:var(--metal);box-shadow:var(--shadow);font-size:12px;font-weight:650;
+  }
+  #repeat-build b {color:var(--gold);border-left:1px solid #a7885a77;padding-left:8px}
+  #repeat-build.short b {color:#ff8673}
+  #repeat-build .ic {color:#ffcc88}
+  #hud #repeat-build:active {background:var(--ruby)}
+  body:is(.sheet-open,.focus-mode,.map-open) #hud #repeat-build,
+  #hud:has(#mission:not(.collapsed),#cancel-aim:not([hidden]),#inspector:not(.hidden)) #repeat-build {display:none}
+  body.map-open #hud #field-backdrop {display:block;z-index:12;background:#050309bf}
+  body.map-open #hud #minimap-wrap {
+    --map-size:min(380px,calc(100dvh - 56px - var(--safe-t) - var(--safe-b)),calc(100vw - 222px - var(--safe-l) - var(--safe-r)));
+    position:absolute;z-index:13;pointer-events:auto;flex-direction:row;gap:16px;
+    inset:calc(50% + (var(--safe-t) - var(--safe-b))/2) auto auto calc(50% + (var(--safe-l) - var(--safe-r))/2);
+    transform:translate(-50%,-50%);background:var(--metal);border:1px solid #b38c55;
+    padding:17px;box-shadow:var(--shadow);
+  }
+  body.map-open #hud #minimap-wrap::after {left:calc(var(--map-size)/2 + 8px);top:17px}
+  body.map-open #hud #minimap {width:var(--map-size);height:var(--map-size)}
+  body.map-open #hud #minimap-tools {display:grid;grid-template-columns:repeat(2,74px);gap:6px;margin:0}
+  body.map-open #hud #minimap-wrap #minimap-tools button {
+    display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;
+    width:100%;height:clamp(46px,14dvh,62px);color:#ffe0ad;
+    background:var(--raised);border-color:#775736;font:600 11px system-ui;
+  }
+  body.map-open #hud #minimap-tools button::after {content:attr(data-label)}
+  body.map-open #hud #minimap-tools #mm-expand {background:var(--ruby);border-color:#daa461}
+  body.map-open #hud #mm-home .ic {color:#ff8575}
+  body.map-open #hud #mm-portal .ic {color:#c398ff}
+  body.map-open #hud #mm-gate .ic {color:#ffb76b}
+  body.map-open #hud #minimap-wrap #minimap-tools button:active {background:#684128}
+}
+@media (pointer:coarse) and (max-width:540px) {
+  #hud #repeat-build {bottom:calc(var(--above) + var(--dial) + 8px)}
+  body.map-open #hud #minimap-wrap {
+    --map-size:min(360px,calc(100vw - 54px - var(--safe-l) - var(--safe-r)),calc(100dvh - 202px - var(--safe-t) - var(--safe-b)));
+    flex-direction:column;padding:15px;
+  }
+  body.map-open #hud #minimap-tools {width:100%;grid-template-columns:repeat(4,1fr);gap:4px}
+  body.map-open #hud #minimap-wrap #minimap-tools button {height:52px}
+}
+@media (pointer:coarse) and (max-height:359px) {
+  #hud #minimap-tools button {height:31px}
+  body.map-open #hud #minimap-wrap #minimap-tools button {height:43px}
+}

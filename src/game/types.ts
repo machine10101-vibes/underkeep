@@ -364,6 +364,11 @@ export const RITUALS = {
   rewind: { room: RoomType.Library, mana: 26 },
   sanctuary: { room: RoomType.Temple, mana: 24 },
   disarm: { room: RoomType.Portal, mana: 32 },
+  gild: { room: RoomType.Treasury, mana: 16 },
+  ration: { room: RoomType.Hatchery, mana: 14 },
+  fracture: { room: RoomType.Library, mana: 20 },
+  purify: { room: RoomType.Temple, mana: 12 },
+  snare: { room: RoomType.Portal, mana: 24 },
 } as const;
 export type RitualId = keyof typeof RITUALS;
 

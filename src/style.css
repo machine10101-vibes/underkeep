@@ -220,13 +220,9 @@ kbd {
   box-shadow: inset 0 0 0 1px #f6b65370;
 }
 #wave-text { overflow: hidden; text-overflow: ellipsis; }
-.wave-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px currentColor; color: var(--ok); flex: none; }
 #wave-line[data-mode="soon"] { border-color: #c08030; color: #ffd9a0; }
-#wave-line[data-mode="soon"] .wave-dot { background: var(--ember); color: var(--ember); animation: blink 0.8s steps(2) infinite; }
 #wave-line[data-mode="fight"] { border-color: #b03028; color: #ffc8c0; background: rgba(48, 10, 8, 0.92); }
-#wave-line[data-mode="fight"] .wave-dot { background: var(--blood); color: var(--blood); animation: blink 0.5s steps(2) infinite; }
 #wave-line[data-mode="paused"] { border-color: #c0a040; color: #ffe08a; }
-#wave-line[data-mode="paused"] .wave-dot { background: #ffe08a; color: #ffe08a; }
 @keyframes blink { 50% { opacity: 0.25; } }
 
 #mentor {
@@ -1046,10 +1042,10 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
 
 /* Slate, brass and enamel. Keep action and warning colours independent. */
 :root {
-  --panel: rgba(12, 19, 30, 0.96);
-  --panel-solid: #101724;
+  --panel: rgba(23, 17, 29, 0.97);
+  --panel-solid: #181321;
   --panel-hi: #233040;
-  --line: #95734b;
+  --line: #ac7946;
   --line-soft: #93815c66;
   --text: #f5ebd8;
   --muted: #c7b996;
@@ -1062,15 +1058,16 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
   --blood: #ff746a;
   --radius: 5px;
   /* Etched corners and a fine brushed finish stay inside the existing frame. */
-  --rivet: radial-gradient(circle, #ffe1a6 0.65px, #a2713f 1.2px, #060811 1.95px, transparent 2.3px);
+  --rivet: radial-gradient(circle at 48% 48%, #ffeaae 1px, #c08641 1.5px, #482414 2.5px, #070409 3px, transparent 3.4px);
   --metal:
     var(--rivet) left 0 top 0 / 9px 9px no-repeat,
     var(--rivet) right 0 top 0 / 9px 9px no-repeat,
     var(--rivet) left 0 bottom 0 / 9px 9px no-repeat,
     var(--rivet) right 0 bottom 0 / 9px 9px no-repeat,
-    repeating-linear-gradient(171deg, #ffffff03 0 1px, transparent 1px 4px),
-    linear-gradient(162deg, #233045fa, #111a29fa 42%, #090e18fa);
-  --shadow: inset 0 1px #ffdfa237, inset 0 0 0 2px #060c1361, inset 0 -2px #0006, 0 0 0 2px #070b13b0, 0 6px 18px #0008;
+    linear-gradient(120deg, #e69c3214, transparent 23%, transparent 82%, #d5772712),
+    repeating-linear-gradient(135deg, #ffe59d04 0 1px, transparent 1px 5px),
+    linear-gradient(165deg, #302333fc, #1a1521fa 46%, #100d17fc);
+  --shadow: inset 0 1px #ffdfa24d, inset 0 0 0 2px #100b10, inset 0 0 0 3px #c48c403d, 0 0 0 2px #100b11cf, 0 5px 14px #0009;
 }
 #toolbar, .tb-group, #mission, #mentor, #inspector, .sheet, .modal-panel,
 #overlay-panel, #studio-side, #studio-bottom, #hud-tip, #place-tag, #hover-info #tooltip {
@@ -1109,7 +1106,8 @@ body.paused #game-canvas { filter: saturate(0.7) brightness(0.92); }
   color: #ffe3a5; text-shadow: 0 1px 4px black; pointer-events: none;
 }
 .chip-body .meter { height: 5px; }
-.chip-body .meter i { background-image: linear-gradient(#ffffff56, transparent 52%, #0002); }
+/* Keep the four colored fills intact. The old gloss replaced the entire fill. */
+.chip-body .meter i { box-shadow: inset 0 1px #ffffff48, inset 0 -1px #0003; }
 .card:not(.active), .roster-row:not(.sel), .attract { background: #ffffff08; border-color: #ffffff14; }
 .card:hover:not(.active) { background: #334155; border-color: #d7bb88; }
 .card-ic { color: #f8ca79; }
@@ -1517,7 +1515,7 @@ body.briefing #overlay-btn { width: 100%; padding: 14px; font-size: 16px; }
   display:flex; align-items:center; gap:6px; margin:6px 9px 0;
   font-size:12px; color:#b3d8da; font-variant-numeric:tabular-nums;
 }
-#skill-count { margin-right:auto }
+#skill-count { margin-left:auto }
 #skill-options button {
   border:1px solid #55657a; background:#19283b; color:#d2deed; border-radius:6px;
   min-height:34px; font-weight:650; padding:4px 10px;
@@ -1684,4 +1682,309 @@ body.briefing #overlay[data-tone="brief"] #overlay-title {
   #inspector:has(#room-nav:not([hidden])) .fact { padding-block:3px; }
   #inspector:has(#room-nav:not([hidden])) #insp-actions { grid-row:2; grid-column:2; padding:4px 8px 6px; gap:4px; }
   #inspector:has(#room-nav:not([hidden])) #insp-actions button { padding:4px 6px; min-height:36px; }
+}
+
+/* Keep the two ability choices and the resource budget together on narrow screens. */
+#skill-options { display:grid; gap:5px; }
+#skill-options > div { display:flex; gap:5px; align-items:center; }
+#skill-options .skill-mode button { flex:1; max-width:110px; }
+#skill-options .skill-mode button[aria-pressed=true] {
+  background:linear-gradient(120deg,#543b29,#322a29); color:#ffdf9c; border-color:#dbab60;
+}
+#skill-mana { color:#aad7ff; padding-left:8px; border-left:1px solid #55657a; }
+#skill-options .skill-limits button { flex:1; }
+#insp-actions [data-insp=tactic] { background:linear-gradient(115deg,#114444,#173338); border-color:#55c8b3; color:#ddfff3; }
+#insp-actions [data-insp=skills-list] { color:#ffdc9f; }
+#insp-actions:has([data-insp=tactic]) [data-insp=possess]:nth-child(odd) { grid-column:1/-1; }
+@media(min-height:501px) {
+  #roster-sheet:has(#skill-options:not([hidden])) { max-height:min(75dvh,calc(100dvh - 150px - var(--safe-t) - var(--safe-b))); }
+}
+#insp-actions :is([data-insp=skill],[data-insp=tactic]) small { white-space:pre-line; }
+#insp-actions :is([data-insp=skill],[data-insp=tactic]) small::first-line { font-weight:650; color:#9ff1d6; }
+#insp-actions :disabled:is([data-insp=skill],[data-insp=tactic]) small::first-line { color:#ffd0ab; }
+@media(max-width:400px) {
+  #skill-options > div { gap:3px; }
+  #skill-options button { padding-inline:4px; }
+  #skill-mana { padding-left:4px; }
+}
+@media(max-height:500px) and (orientation:landscape) {
+  #skill-options { gap:3px; margin:3px 6px 0; }
+  #skill-options button { min-height:27px; padding-block:2px; }
+  #roster-sheet:has(#skill-options:not([hidden])) { max-height:calc(100dvh - 96px - var(--safe-t) - var(--safe-b)); }
+  #inspector:has([data-insp=tactic]) { width:min(564px,calc(100vw - 86px - var(--safe-l) - var(--safe-r))); grid-template-columns: .87fr 1.13fr; }
+  #inspector:has([data-insp=tactic]) #insp-actions { gap:3px; padding-block:3px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #inspector:has([data-insp=tactic]) #insp-actions [data-insp=possess]:nth-child(odd) { grid-column:span 2; }
+  #inspector:has([data-insp=tactic]) #insp-actions button:not(:has(small)) { padding-inline:2px; gap:2px; }
+  #inspector:has([data-insp=tactic]) #insp-actions [data-insp=pick] .ic { display:none; }
+  #inspector:has([data-insp=tactic]) #insp-actions button { min-height:34px; padding:4px 6px; }
+  #inspector:has([data-insp=tactic]) #insp-actions small { font-size:11px; line-height:1.15; }
+}
+
+/* Ability cards distinguish caster health from the blue cooldown track. */
+.cast-hp { height:4px; background:#0b1826; overflow:hidden; border-radius:3px; }
+.cast-hp i { display:block; height:100%; background:linear-gradient(90deg,#279974,#87ecbf); }
+.cast-row.hurt .cast-hp i { background:#ff906c; }
+.cast-row.alt .r-ic { color:#88ffdf; background:#0e272f; border-color:#3c9384; }
+.cast-row.alt .r-skill { color:#bff7ec; }
+#skill-role {
+  background:#1c3046; border:1px solid #597591; color:#dbeaff; border-radius:6px;
+  align-self:stretch; padding-inline:7px; font:600 12px system-ui,sans-serif;
+}
+#skill-role:focus-visible,#skill-role:has(option:not([value=all]):checked) { border-color:#f9c471; color:#ffe3ab; }
+#insp-actions [data-insp=next-ready] { color:#a0f8de; background:#143834; border-color:#408879; }
+@media(max-width:520px) {
+  #skill-options .skill-mode button,#skill-options .skill-limits button { min-width:0; font-size:11px; padding-inline:2px; }
+  #skill-options .skill-limits button { white-space:nowrap; }
+  #skill-role { font-size:11px; padding-inline:3px; }
+  #skill-options .skill-mode button { max-width:78px; }
+  .cast-row .r-name { font-size:10px; }
+}
+@media(max-width:355px) {
+  #skill-options .skill-limits button { font-size:10px; }
+  #skill-options .skill-mode { flex-wrap:wrap; }
+  #skill-options #skill-count { font-size:10px; }
+  #skill-mana { font-size:10px; }
+}
+
+/* Paired room rituals */
+#spells-sheet :is(#book-stay,#book-actions button) {
+  border:1px solid #617c93; border-radius:6px; color:#e3efff; background:#22374e;
+  padding:5px 10px; min-height:34px; font:600 12px/1.2 system-ui; letter-spacing:0;
+}
+#spells-sheet :is(#book-stay[aria-pressed=true],#book-actions #book-cast) {
+  border-color:#71d9b8; background:#144d46; color:#d5fff0;
+}
+#spells-sheet #book-actions #book-cast:disabled { opacity:.5 }
+#spells-sheet .sheet-head { gap:10px }
+#spells-body .book-room {
+  grid-area:3/1/4/3; color:#f3cf87; font-size:11px; padding-top:3px;
+}
+#book-actions:not([hidden]) { display:flex; justify-content:center; gap:6px; padding:0 9px 8px }
+#book-actions button { flex:1 }
+#book-footer { flex:none }
+#spells-sheet:has(#book-core[aria-pressed=false]) {
+  width:min(790px,calc(100vw - 14px - var(--safe-l) - var(--safe-r)));
+}
+@media (min-width:700px) {
+  #spells-sheet:has(#book-core[aria-pressed=false]) #spells-body { grid-template-columns:repeat(5,minmax(0,1fr)) }
+}
+@media (max-width:700px),(max-height:460px) {
+  #spells-body .book-room { font-size:10px; padding-top:1px }
+  #spells-sheet :is(#book-stay,#book-actions button) { font-size:11px; min-height:32px; padding:3px 5px }
+  #spells-sheet .sheet-head { gap:6px }
+  #book-tools { flex-wrap:wrap }
+}
+@media (max-height:460px) and (min-width:600px) {
+  #book-footer:has(#book-actions:not([hidden])) { display:flex; align-items:center }
+  #book-actions:not([hidden]) { flex:none; padding-left:0 }
+  #book-actions button { flex:auto }
+}
+
+/* Dungeon Heart • brass edges, garnet enamel, cut stone and vellum lettering */
+:root {
+  --garnet: linear-gradient(108deg,#6f2729,#3b1c27 40%,#221723);
+  --gold-edge: linear-gradient(90deg,transparent,#f2ba67 22%,#ffe9b3 50%,#f2ba67 78%,transparent);
+  --raised: linear-gradient(#ffffff0c,transparent 52%),#100d18aa;
+}
+:is(.modal-panel, .sheet, #mission, #inspector, #toolbar, .tb-group) { border-top-color:#ecc385 }
+:is(.sheet-head,.insp-head,#mission-head) {
+  background:var(--gold-edge) bottom/100% 1px no-repeat, var(--garnet);
+  border-radius:4px 4px 0 0;
+}
+:is(.sheet-head,#mission-head) > span:first-child, .mission-title, .build-group h3, .insp-name,
+.modal-panel h2, .card-name, .sbtn-name, .menu-list > button {
+  font-family:Georgia, "Times New Roman", serif; text-shadow:0 1px 2px #09050a;
+}
+.sheet-head > span:first-child, #mission .mission-title, .build-group h3 {
+  font-weight:700; letter-spacing:.09em; color:#ffdb9f;
+}
+.sheet-head > span:first-child {font-size:14px}
+.sheet-head .sheet-close {color:#ffe2b0; flex:none}
+#mission .mission-title {font-size:11px}
+#mission-head::after {content:'';width:6px;height:6px;flex:none;border:solid #f6cf95;border-width:0 2px 2px 0;transform:rotate(225deg)}
+#mission.collapsed #mission-head::after {transform:translateY(-2px) rotate(45deg)}
+#mission .steps .tick {width:10px;height:10px;transform:rotate(45deg);border-radius:2px;margin-left:2px}
+#mission .steps .active .tick {background:#ffbc60;box-shadow:0 0 7px #ff9b45aa,inset 0 0 0 2px #512a20;border-color:#ffdd91}
+#mission .steps .done .tick {background:#72e9c9;box-shadow:inset 0 0 0 2px #183938}
+#mission .goal {border-color:#c998554a}
+#mission .pips .on {background:#ffb546;box-shadow:0 0 6px #f6974b88}
+#mission .step-label {line-height:1.25}
+#mission-head {align-items:center}
+#mission-body {max-height:calc(100dvh - 166px - var(--safe-t) - var(--safe-b));overflow:auto;touch-action:pan-y}
+#mission:not(.collapsed) {z-index:8}
+#mentor {border-left:3px solid #ecb572; color:#ffe9c8}
+#mentor .mentor-mark {font-size:0;width:24px;height:22px;flex:none;background:url('/art/brand/crest.webp') center/contain no-repeat}
+#minimap {
+  border:3px double #d8a46a; border-radius:3px;
+  box-shadow:0 0 0 2px #1f1114,0 0 0 3px #88653e,0 4px 12px #000b;
+}
+#minimap-tools {margin-left:3px}
+#minimap-tools button {background:var(--raised);border-color:#a87b4f;box-shadow:inset 0 1px #ffffff19}
+#minimap-tools button:hover {background:#5a2730}
+#minimap-wrap::after {top:2px;left:calc(50% - 26px);padding:0 6px 3px;color:#ffe6a4;background:#551f24;clip-path:polygon(0 0,100% 0,100% 66%,50% 100%,0 66%)}
+
+/* The gate and the resource rail remain visible while issuing orders. */
+#wave-line {
+  width:max-content; gap:8px; border-radius:4px; padding:4px 15px 4px 11px;
+  background:linear-gradient(90deg,#31202a,#140e19 35%,#211826);
+  border-block-color:#d1a567; color:#ffe9bc;
+}
+#wave-short {display:none; overflow:hidden; text-overflow:ellipsis}
+.gate-shield {color:var(--ok);filter:drop-shadow(0 1px 3px #000)}
+#wave-line[data-mode=soon] .gate-shield, #wave-line[data-mode=paused] .gate-shield {color:var(--gold)}
+#wave-line[data-mode=fight] .gate-shield {color:#ff7765}
+#wave-line[data-mode=fight] {background:linear-gradient(95deg,#761e24,#2c1118);border-color:#f5835b}
+.chip-ic .ic {width:25px;height:25px}
+.chip-num {text-shadow:0 1px 2px #000}
+#stat-heart:hover {background:#a431353d;border-color:#b86550}
+#stat-payday[aria-pressed=true] {border-color:#e4ad5d;background:#80512640}
+#stat-payday[aria-pressed=true] .chip-num {color:var(--gold)}
+#tb-stats .meter {background:#07050f;box-shadow:0 1px #d0a47c47}
+.tb-controls .active .ic {filter:drop-shadow(0 1px 1px #140c1d66)}
+#speed-bar button[aria-pressed=true]:not([data-speed="0"]), #toolbar .tbtn:is(.active,.open),
+.sheet :is(.tab,.card).active, .seg button.active {
+  background:radial-gradient(ellipse at top,#9d4841,#62232a 60%,#431728);
+  color:#fff0bf; border-color:#f1bb6f;
+  box-shadow:inset 0 1px #ffddb48f,inset 0 -2px #a96b30,0 1px 5px #100715;
+}
+#toolbar .tbtn-ic {color:#ffcf82}
+#toolbar .tbtn:not(.active,.open) {background:var(--raised);border-color:#cba16936}
+#toolbar .tbtn:not(.active,.open):hover {border-color:#e8b369;background:#52313b}
+#toolbar .tbtn-ic .ic {width:26px;height:26px}
+#toolbar kbd,#spell-dock kbd {background:#130d18;border:1px solid #a67a4d75;color:#ffdaa4}
+#toolbar .tbtn-label {font-weight:650}
+#toolbar .short .tbtn-ic {filter:grayscale(.65)}
+#spell-dock {background:var(--metal);border:1px solid #af8153}
+.sbtn:not(.short,.locked,.armed) {
+  background:radial-gradient(ellipse at 15% 35%,#5140717d,transparent 65%),linear-gradient(#28243e,#17172b);
+  border-color:#71608e;
+}
+#spell-dock .sbtn-ic .ic {width:24px;height:24px}
+#spell-dock .sbtn {border-radius:4px 4px 9px 9px}
+#spells-body .sbtn.armed {border-color:#70ebdd;box-shadow:inset 0 0 14px #65dbb344}
+#spells-body .sbtn.reading {border-color:#ffce78}
+#spells-body .sbtn-name {font-size:14px;color:#ffecc8}
+#spells-body .sbtn-ic {filter:drop-shadow(0 1px 3px #020008)}
+#spells-body .sbtn-ic .ic {width:23px;height:23px}
+#spells-body .sbtn[data-spell]:is(.locked,.short) .sbtn-ic, #spell-dock .sbtn.locked .sbtn-ic {filter:grayscale(.8);opacity:.64}
+:is(#menu,#help,#log) .modal-panel {
+  background:radial-gradient(ellipse at 50% 0%,#812d334f,transparent 70%),var(--metal);
+  border:1px solid #d59852;
+}
+.modal-panel h2 {letter-spacing:.045em}
+#menu .menu-list > button {font-size:15px;letter-spacing:.025em;border-radius:3px}
+#menu .menu-list > button:not(.primary,.danger) {background:var(--raised);border-color:#86603f;color:#ffeacb}
+#menu .menu-list > button:not(.primary,.danger):hover {background:#452336;border-color:#dfac60}
+#menu .menu-list > button.primary {text-shadow:none}
+#menu .menu-list > button.primary::before, #menu .menu-list > button.primary::after {content:'◆';margin-inline:10px;font-size:10px;color:#824424}
+#menu .menu-crest {width:1.7em}
+#menu .release {color:#ebc188;font:600 11px system-ui;text-transform:uppercase}
+:is(#build-sheet,#roster-sheet,#spells-sheet) :is(button[aria-pressed],.tab):not(.active,[aria-pressed=true]) {
+  background:var(--raised);border-color:#685566;color:#ded3ce;
+}
+.sheet :is(#build-groups,#roster-filters,#book-tools) button[aria-pressed=true] {
+  background:#642835; color:#ffefbd; border-color:#d7a767;box-shadow:inset 0 -2px #b6804c;
+}
+:is(.build-group,.roster-list) :is(.card,.roster-row):not(.active,.sel,.hurt) {
+  background:linear-gradient(110deg,#50374654,#1e1829a6);border-color:#906e5a80;
+}
+#build-body .card:hover {border-color:#dea966}
+#build-body .card-name {color:#ffe9be;font-size:14px}
+.build-group h3 {display:flex;align-items:center;gap:9px}
+.build-group h3::after {content:'';height:1px;flex:1;background:linear-gradient(90deg,#be8f58a1,transparent)}
+#build-body .card-ic {filter:drop-shadow(0 1px 2px #030307);background:#130c18;border-radius:4px;box-shadow:0 0 0 1px #ba8d5561}
+#build-body .card-ic .ic {padding:1px}
+.roster-row .r-life {color:#83edc9}
+.roster-row.hurt .r-life {color:#ffb3a6}
+body.briefing .overlay-bullets li {background:linear-gradient(90deg,#75444738,transparent);padding-left:9px}
+body.briefing .overlay-bullets li:last-child {background:linear-gradient(90deg,#16564f68,transparent)}
+body.briefing #overlay-btn {font-family:Georgia,serif;letter-spacing:.04em}
+body.briefing .chapter {color:#f7c983}
+body.briefing #overlay-msg {color:#ffe5bf}
+
+@media (max-width:1060px), (pointer:coarse) {
+  #wave-short {display:block}
+  #wave-text {display:none}
+  #wave-line {max-width:calc(100vw - 20px - var(--safe-l) - var(--safe-r))}
+  .chip-ic .ic {width:19px;height:19px}
+}
+@media (max-width:900px), (pointer:coarse) {
+  #toolbar .tbtn-ic .ic {width:22px;height:22px}
+  #toolbar .worker-btn .tbtn-ic .ic {width:19px;height:19px}
+  #wave-line {padding:3px 10px; gap:6px}
+  .gate-shield .ic {width:17px;height:17px}
+  .chip:not(.chip-payday) .meter {display:block;height:3px}
+  #tb-stats .chip {padding-block:3px;gap:4px}
+  #tb-stats .chip-body {align-items:center}
+  #tb-stats .meter {width:100%}
+  #spells-body .sbtn-name, #build-body .card-name {font-size:13px}
+  .sheet-head > span:first-child {font-size:12px}
+  #mission-head {min-height:32px;gap:5px}
+  #mission .mission-title {font-size:10px}
+  #mission:not(.collapsed) {width:min(225px,calc(100vw - 16px))}
+  #mission-body {max-height:calc(100dvh - 360px - var(--safe-t) - var(--safe-b))}
+  #minimap-wrap::after {left:calc(50% - 27px)}
+}
+@media (max-width:480px) {
+  #tb-stats .chip {padding-inline:1px;gap:3px}
+  .chip-ic .ic {width:16px;height:16px}
+  #tb-stats .chip-num {font-size:clamp(11px,3.4vw,13px)}
+  #tb-stats .chip-payday .chip-sub {font-size:8px;letter-spacing:0}
+  #toolbar .tbtn-ic .ic {width:21px;height:21px}
+  #toolbar .worker-btn .tbtn-ic {margin-top:9px}
+  #toolbar .tbtn .price {top:0;left:50%;transform:translateX(-50%)}
+  #minimap-wrap {bottom:calc(63px + var(--safe-b))}
+  #mission {bottom:calc(183px + var(--safe-b))}
+  #mission-body {max-height:calc(100dvh - 347px - var(--safe-t) - var(--safe-b))}
+  #roster-sheet .sheet-head > span:first-child {font-size:10px}
+}
+@media (max-height:540px) {
+  #mission {top:auto;left:calc(7px + var(--safe-l));bottom:calc(180px + var(--safe-b));width:170px}
+  #mission:not(.collapsed) {bottom:calc(72px + var(--safe-b));width:212px;z-index:9}
+  #mission-body {max-height:calc(100dvh - 196px - var(--safe-t) - var(--safe-b))}
+  #mission-head {gap:5px;padding:6px 8px}
+  #mission:not(.collapsed) ~ #minimap-wrap {display:none}
+  #minimap {width:100px;height:100px}
+  #minimap-wrap {bottom:calc(70px + var(--safe-b))}
+  #mm-zoom-in,#mm-zoom-out {display:none}
+  #mentor {max-width:calc(100vw - 458px)}
+  #wave-line {max-width:calc(100vw - 385px)}
+  #wave-short {display:block}
+  #wave-text {display:none}
+}
+@media (max-height:540px) and (min-width:640px) {
+  #topbar {flex-wrap:nowrap}
+  #topbar .tb-stats {flex:1}
+  #tb-stats .chip {min-width:0;flex:1;padding:4px 2px;gap:3px}
+  #tb-stats :is(.chip-cap,.chip-sub) {display:none}
+  #tb-stats .chip-num {font-size:12px}
+  #wave-line {top:calc(55px + var(--safe-t));padding-block:3px}
+  #mentor {top:calc(91px + var(--safe-t));font-size:12px;padding:5px 8px}
+  #stat-payday .chip-ic {display:flex}
+}
+@media (max-height:540px) and (max-width:739px) {
+  #mentor, #mentor.visible {max-width:calc(100vw - 205px);left:auto;right:8px;transform:none}
+  #wave-line {max-width:calc(100vw - 194px);left:auto;right:9px;transform:none}
+  #topbar .tb-controls {gap:0}
+  #topbar .chip-ic .ic {width:14px;height:14px}
+}
+@media (max-height:540px) and (max-width:639px) {
+  #topbar {flex-wrap:wrap}
+  #topbar .tb-stats {flex:1 1 100%}
+  #mission {bottom:calc(170px + var(--safe-b))}
+  #mission:not(.collapsed) {width:176px}
+  #mission-head {min-height:28px;padding-block:4px}
+  #minimap {width:88px;height:88px}
+  #mission-body {max-height:calc(100dvh - 216px - var(--safe-t) - var(--safe-b))}
+  #wave-line {top:calc(94px + var(--safe-t))}
+  #mentor {top:calc(128px + var(--safe-t))}
+}
+@media (max-height:540px) and (max-width:480px) {
+  #wave-line {left:6px;right:auto;max-width:calc(100vw - 12px)}
+  #mission {bottom:calc(64px + var(--safe-b));width:163px}
+  #minimap-wrap {left:auto;right:calc(7px + var(--safe-r));bottom:calc(64px + var(--safe-b))}
+  #minimap {width:69px;height:69px}
+  #minimap-tools {gap:2px}
+  #minimap-tools button {height:23px;width:27px}
+  #mentor, #mentor.visible {max-width:calc(100vw - 18px)}
 }

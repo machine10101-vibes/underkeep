@@ -371,10 +371,11 @@ function patchRigShader(m: THREE.MeshStandardMaterial, mottle: number, freq: num
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float rigLook;\nattribute float rigShade;\nvarying float vRigShade;\nvarying vec3 vRigPos;\nvarying float vRigLook;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRigPos = position;\nvRigLook = rigLook;\nvRigShade = rigShade;');
+      .replace('#include <common>', '#include <common>\nattribute float rigLook;\nattribute float rigEdge;\nvarying float vRigEdge;\nattribute float rigShade;\nvarying float vRigShade;\nvarying vec3 vRigPos;\nvarying float vRigLook;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRigEdge = rigEdge; vRigPos = position;\nvRigLook = rigLook;\nvRigShade = rigShade;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
+varying float vRigEdge;
 varying vec3 vRigPos;
 varying float vRigLook;
 varying float vRigShade;
@@ -477,6 +478,17 @@ if (rigLk < 0.5) { // skin: freckles and pores
   rigM *= 0.74 + 0.5 * flake + 0.25 * rigLine(flake, 0.06) * RIGFADE(32.0);
   rigRough += 0.35 * (flake - 0.55);
 }
+// Keep the engraved contours in joint space even on a moving weapon.
+float temper = smoothstep(0.30, 0.88, vRigEdge);
+float alloy = 1.0 - step(0.5, abs(rigLk - 10.0));
+float grainBand = sin(47.0 * (stitch.x * 0.75 + stitch.y) + 8.0 * rigGrain);
+float filigree = smoothstep(0.79, 0.98, grainBand) * RIGFADE(29.0);
+float exposed = smoothstep(0.65,0.98,vRigShade) * temper;
+float patina = (1.0 - exposed) * alloy * smoothstep(0.29,0.68,rigGrain);
+diffuseColor.rgb *= mix(vec3(0.69,0.76,0.91),vec3(1.30,1.19,1.05),temper);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.032,0.125,0.14),0.33*patina);
+rigM += alloy * (0.32 * exposed + 0.25 * filigree - 0.11);
+rigRough += 0.12 * patina - 0.17 * exposed;
 rigRelief = (rigM - 1.0) * RIGFADE(40.0);
 diffuseColor.rgb *= max(0.22, 1.0 + (rigM - 1.0) * 1.42);
 if (rigLk < 0.5) diffuseColor.rgb *= mix(vec3(0.65,0.54,0.48), vec3(1.24,1.18,1.05), rigGrain);
@@ -495,10 +507,15 @@ float rigF = 1.0 - saturate(dot(rigN, normalize(vViewPosition)));
 vec3 rigRim = vec3(0.35, 0.68, 0.96) * rigF * rigF * rigF * uRigFx.z * (0.3 + 0.7 * smoothstep(-0.35, 0.6, rigN.y));
 if (rigLk > 2.5 && rigLk < 3.5) rigRim = rigRim * 0.5 + diffuseColor.rgb * rigF * rigF * 1.3;
 if (rigLk > 3.5 && rigLk < 4.5) rigRim += mix(vec3(0.15, 0.75, 0.6), vec3(0.6, 0.25, 0.85), saturate(rigF * 1.3 + (rigGrain - 0.5) * 0.5)) * rigF * rigF * 0.55;
+// Broad enamel reflection and a smaller warm catchlight along the bevels.
+vec3 specDir = normalize(vec3(-0.44,0.81,0.41) + normalize(vViewPosition));
+float glint = pow(max(0.0,dot(rigN,specDir)),28.0);
+rigRim += vec3(1.0,0.84,0.61) * glint * (0.05 + alloy * 0.46 + 0.13 * temper);
+rigRim += vec3(0.22,0.33,0.43) * rigF*rigF * exposed;
 outgoingLight = (outgoingLight + rigRim) * mix(1.0, vRigShade, 0.36);
 #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rigfx4';
+  m.customProgramCacheKey = () => 'rigfx5';
 }
 
 function makeMaterial(key: string, def: MatDef | undefined): THREE.MeshStandardMaterial {
@@ -660,6 +677,25 @@ class Builder {
     const count = g.getAttribute('position').count;
     if (!g.getAttribute('normal')) g.computeVertexNormals();
     if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    // Preserve the individual piece's convex edges through the joint merge.
+    // Low-frequency shaping is baked once, before animation and instancing.
+    g.computeBoundingBox();
+    const bounds = g.boundingBox!;
+    const edge = new Uint8Array(count);
+    const pos = g.getAttribute('position'), normals = g.getAttribute('normal');
+    const size = bounds.getSize(_p);
+    const ix = 2 / Math.max(size.x, 0.0001);
+    const iy = 2 / Math.max(size.y, 0.0001);
+    const iz = 2 / Math.max(size.z, 0.0001);
+    for (let i = 0; i < count; i++) {
+      const u = (pos.getX(i) - bounds.min.x) * ix - 1;
+      const v = (pos.getY(i) - bounds.min.y) * iy - 1;
+      const w = (pos.getZ(i) - bounds.min.z) * iz - 1;
+      const facing = normals.getX(i)*u + normals.getY(i)*v + normals.getZ(i)*w;
+      const corner = Math.max(0, u*u + v*v + w*w - facing*facing);
+      edge[i] = 255 * clamp(0.32 + 0.27 * v + 0.24 * corner + 0.14 * normals.getY(i), 0, 1);
+    }
+    g.setAttribute('rigEdge', new THREE.BufferAttribute(edge, 1, true));
     _m4.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz, 'XYZ')), _s.set(sx, sy, sz));
     g.applyMatrix4(_m4);
     if (sx * sy * sz < 0) flipWinding(g);
@@ -1065,6 +1101,37 @@ function buildScrabbler(): Blueprint {
   }
   B.add('head','copper',rod(-0.025,0.18,0.193,0.025,0.18,0.193,0.008));
 
+  // A copper cage lamp carried in the free hand. Keep the handle on the wrist rig.
+  B.j('lamp','foreL',.013,-.176,.139,.13);
+  B.add('lamp','leatherD',tube([0,0,-.14,0,.056,-.06,0,.037,0,0,-.026,0],.011,10,5));
+  B.add('lamp','copper',tor(.03,.007,TAU,12,5),0,-.035,0);
+  B.add('lamp','iron',cyl(.035,.091,.038,8),0,-.076,0);
+  B.add('lamp','flame',teardrop(.052,.137),0,-.212,0);
+  for(const y of [-.094,-.214]) B.add('lamp','copper',cyl(.084,.082,.021,8),0,y,0);
+  for(let i=0;i<6;i++) {
+    const a=TAU*i/6;
+    B.add('lamp','iron',cyl(.006,.007,.12,5),.069*Math.sin(a),-.153,.069*Math.cos(a));
+  }
+  B.add('lamp','gem',new THREE.OctahedronGeometry(.024),0,-.236,0);
+  // Crystal teeth and two bindings distinguish the cutting edge from the shaft.
+  for(const y of [.353,.446]) B.add('wpnR','copper',cyl(.043,.043,.021,8),0,y,0);
+  for (const side of SIDES) {
+    B.add('wpnR','gem',ext([0,0,.055,.089,.143,.119,.097,.028],.024),
+      0,.418,0,0,.34,0,side,1,1);
+  }
+
+  {
+    // Brass survey lamp with a fluted bonnet and a reinforced ore pick.
+    B.add('head','copper',cyl(.052,.074,.052,10),0,.30,.032);
+    B.add('head','lens',cyl(.043,.049,.078,8),0,.358,.032);
+    B.add('head','gold',cone(.068,.067,8),0,.429,.032);
+    for (const s of SIDES) {
+      B.add('head','copper',rod(.047*s,.317,.057,.043*s,.399,.057,.006,5));
+      B.add('head','leatherD',tor(.056,.008,TAU,14,4),s*.078,.168,.182);
+      B.add('wpnR','copper',tube([0,.28,0,0,.358,s*.092,0,.348,s*.19],.014,7,5));
+      B.add('wpnR','gem',new THREE.OctahedronGeometry(.044),s*.044,.405,0);
+    }
+  }
   return B.finish(baseStyle({
     height: 0.95, ring: 0.42, hipY: 0.3, legU: 0.13, hunch: 0.32, stride: 0.75, swing: 0.45, bob: 0.035,
     cadence: 9, maxRate: 17, lean: 0.14, lieY: 0.17, attack: 'chop',
@@ -1276,6 +1343,37 @@ function buildSkitterwing(): Blueprint {
       B.add(w,'azure',new THREE.OctahedronGeometry(.041),s*(x+.072),0,z-.034,0,s*.45,0,1.65,.48,.64);
     }
     B.add(w,'amber',tor(.066,.008,TAU,16,4),s*.47,.009,.042,PI/2,0,s*.42,1.35,.85,1);
+  }
+  // Curved swallowtails fan down from the rear wings. Each foil and its
+  // luminous leading edge share the hind wing's motion and colour variant.
+  for (const side of SIDES) {
+    const wing='wingH'+sn(side);
+    for (let i=0;i<2;i++) {
+      const span=.82-i*.23, drop=.31+i*.15;
+      const foil = new THREE.Shape();
+      foil.moveTo(.16,0);
+      foil.quadraticCurveTo(.49,-.06,span,-drop);
+      foil.quadraticCurveTo(.45,-drop-.048,.16,0);
+      B.add(wing,'membrane',new THREE.ShapeGeometry(foil,10),0,0,-.026,.22,0,0,side,1,1);
+      for(const [material,r,z] of [['chitinD',.019,0],['azure',.008,.016]] as const) {
+        B.add(wing,material,tube([.16,0,z,.285+.25*span,-.03-.25*drop,z,span,-drop,z],r,12,5),
+          0,0,-.026,.22,0,0,side,1,1);
+      }
+      B.add(wing,'amber',tor(.048,.009,TAU,14,4),side*span,-drop,-.064,.2,0,-side*.76,1.45,.79,1);
+      B.add(wing,'azure',new THREE.OctahedronGeometry(.038),side*span,-drop,-.064,.2,0,-side*.76,1.4,.65,.65);
+    }
+  }
+
+  {
+    // Long iridescent tails and a second ridge along each moving wing.
+    for (const s of SIDES) {
+      const w='wingF'+sn(s);
+      B.add(w,'azure',tube([s*.07,.016,.06,s*.34,.017,.132,s*.68,.013,.10],.008,10,5));
+      B.add(w,'membrane',ext([.34,-.19,.55,-.064,.81,-.315,.63,-.248],.005),0,0,0,PI/2,0,0,s,1,1);
+      B.add(w,'amber',tube([s*.36,0,-.16,s*.55,0,-.17,s*.81,0,-.315],.008,8,4));
+      B.add(w,'azure',tor(.05,.009,TAU,12,4),s*.55,.008,-.157,PI/2,0,0,1,.68,1);
+      B.add('head','amber',cone(.028,.18,5),.055*s,.171,.06,-.57,0,-s*.4);
+    }
   }
   return B.finish(baseStyle({ height: 1.5, ring: 0.42, lieY: 0.2, attack: 'dive', hover: 1.08, atkDur: 0.42 }));
 }
@@ -1520,6 +1618,35 @@ function buildRattlekin(): Blueprint {
     B.add('torso','bronze',tube([-0.115,y+0.025,0.15,0,y-0.024,0.17,0.115,y+0.025,0.15],0.009,8,4));
   }
 
+  // A notched pennon flies away from the shield, fixed to the spear socket.
+  const pennon = [0,0,-.124,.025,-.284,-.013,-.421,.027,-.347,-.088,-.438,-.186,
+    -.265,-.218,-.135,-.161,0,-.19];
+  B.add('wpnR','crest',ext(pennon,.012),0,.858,0,.04,-.22);
+  for (const face of [-1,1]) {
+    const z = face*.009;
+    B.add('wpnR','bronze',tube([0,0,z,-.124,.025,z,-.284,-.013,z,-.421,.027,z],.008,12,4),0,.858,0,.04,-.22);
+    B.add('wpnR','bone',ext([-.07,-.074,-.174,-.016,-.31,-.098,-.19,-.065,-.214,-.145],.004),
+      0,.858,z,.04,-.22);
+    B.add('wpnR','bronze',new THREE.OctahedronGeometry(.031),-.176,.769,z-.037,0,-.22,0,1,1,.35);
+  }
+  for (const y of [.678,.859,.922]) B.add('wpnR','bronze',cyl(.033,.033,.025,8),0,y,0);
+  for (const side of SIDES) {
+    B.add('wpnR','bronze',ext([0,0,.09,.037,.122,.145,.075,.092,.02,.077],.021,.003),
+      0,.913,0,0,0,0,side,1,1);
+  }
+
+  {
+    // Split ivory spearhead and a swept bronze frill.
+    for (const s of SIDES) {
+      B.add('wpnR','bronze',ext([0,.854,.104,.946,.125,1.063,.073,1.005,0,.956],.016,.003),0,0,0,0,0,0,s,1,1);
+      for(let i=0;i<3;i++) {
+        const x=.118+i*.032;
+        B.add('head','crest',cone(.045,.225-i*.025,6),s*x,.233-i*.038,-.048,-.58,0,-s*(.52+i*.21),1,1,.48);
+        B.add('head','bronze',sph(.022,6,4),s*(x-.045),.155-i*.022,.026);
+      }
+    }
+    B.add('wpnR','bronze',cyl(.036,.026,.085,8),0,.87,0);
+  }
   return B.finish(baseStyle({
     height: 1.38, ring: 0.55, hipY: 0.52, legU: 0.24, hunch: 0.18, stride: 0.55, swing: 0.4, bob: 0.035,
     cadence: 6.2, maxRate: 13, lean: 0.1, lieY: 0.16, attack: 'thrust',
@@ -1531,6 +1658,19 @@ function buildRattlekin(): Blueprint {
 }
 
 // ── Emberling: fire salamander brute ─────────────────────────────────
+// Forks share the source joint's flicker and never create another light.
+function forkFlames(B: Builder, reach: number): void {
+  for (const name of ['flameA','flameB','flameH','flameT']) {
+    const width = name === 'flameT' ? .047 : .069;
+    for (const side of SIDES) {
+      const h = reach * (side > 0 ? .83 : .59);
+      B.add(name,'flame',cone(.46*width,h,6),side*width,.48*h,-.021,.23,0,-side*.39);
+      B.add(name,'flameC',cone(.24*width,h*.74,5),side*width,.38*h,.008,.18,0,-side*.41);
+      B.add(name,'flameC',new THREE.OctahedronGeometry(.009),side*width*1.83,h*1.23,-.044,0,0,0,1,1.98,1);
+    }
+  }
+}
+
 function buildEmberling(): Blueprint {
   const B = new Builder();
   B.accent(1, [0x2c2420, 0x3a3038, 0x4a3a2a, 0x20242c, 0x3a2a24]); // rock
@@ -1668,6 +1808,7 @@ function buildEmberling(): Blueprint {
   // geode back: glowing crystals erupting between the shoulders (rare)
   B.j('rareGeode', 'torso', 0, 0, 0);
   for (const [x, y, z, h, rx, rz] of [[0.09, 0.5, -0.2, 0.22, -0.7, -0.35], [-0.08, 0.48, -0.21, 0.26, -0.6, 0.3], [0.02, 0.4, -0.25, 0.2, -1.1, 0.05], [-0.14, 0.38, -0.2, 0.15, -0.9, 0.6], [0.16, 0.38, -0.2, 0.14, -0.9, -0.7]] as number[][]) {
+    B.add('rareGeode','obsidian',cyl(.036,.059,h*.41,5),x,y-.034,z+.03,rx,0,rz);
     B.add('rareGeode', 'magma', cone(0.04, h, 5), x, y, z, rx, 0, rz);
   }
 
@@ -1706,6 +1847,35 @@ function buildEmberling(): Blueprint {
     }
   }
 
+  // The furnace backplate follows the forward lean of the torso.
+  B.j('kiln','torso',0,.414,-.29,-.39);
+  B.add('kiln','obsidian',tor(.423,.031,TAU,32,6));
+  B.add('kiln','magma',tor(.421,.011,TAU,32,4),0,0,.029);
+  for (let i=-5;i<=5;i++) {
+    const a=i*PI/10, x=Math.sin(a), y=Math.cos(a);
+    const h=i%2 ? .141 : .204;
+    B.add('kiln','obsidian',ext([-.061,0,0,h,.061,0,0,-.054],.059),
+      x*.432,y*.432,0,0,0,-a);
+    B.add('kiln','flame',ext([-.022,.016,0,h*.82,.022,.016,0,-.022],.008),
+      x*.432,y*.432,.034,0,0,-a);
+    B.add('kiln','flameC',new THREE.OctahedronGeometry(.022),x*(.47+h),y*(.47+h),0,0,0,-a,.76,1.6,1);
+  }
+
+  {
+    // Black glass gauntlets, with lava visible between the fingers.
+    for(const s of SIDES) {
+      const f='fore'+sn(s);
+      for(let i=-1;i<=1;i++) {
+        B.add(f,'obsidian',new THREE.IcosahedronGeometry(.071),i*.069,-.29,.074,0,0,0,.81,1.85,1);
+        B.add(f,'magma',cone(.019,.126,5),i*.069,-.27,.14,.12);
+      }
+      for(let i=0;i<3;i++) {
+        B.add('arm'+sn(s),'obsidian',cone(.071,.295-i*.042,5),s*(.056+i*.05),.14-i*.028,0,-.28,0,-s*(.26+i*.35));
+        B.add('arm'+sn(s),'magma',tor(.059,.009,TAU,8,4),s*(.056+i*.05),.14-i*.028,0,PI/2,0,0);
+      }
+    }
+  }
+  forkFlames(B, 0.29);
   return B.finish(baseStyle({
     height: 1.25, ring: 0.68, hipY: 0.42, legU: 0.2, hunch: 0.45, stride: 0.5, swing: 0.5, bob: 0.045,
     cadence: 6.5, maxRate: 11, lean: 0.08, lieY: 0.26, attack: 'claw',
@@ -1799,7 +1969,12 @@ function buildGravemage(): Blueprint {
   }
   B.j('orb', 'wpnR', 0, 0.93, 0);
   B.add('orb', 'orb', sph(0.075, 16, 12));
+  for (const side of SIDES) B.add('orb','trim',tor(.078,.006,TAU,16,4),0,0,0,.61,side*.69);
   B.j('halo', 'orb', 0, 0, 0);
+  for (let i=0;i<6;i++) {
+    const a = i*PI/3;
+    B.add('halo','halo',new THREE.OctahedronGeometry(.019),.15*Math.sin(a),.15*Math.cos(a),0,0,0,-a,1,2.2,1);
+  }
   B.add('halo', 'halo', tor(0.125, 0.008, TAU, 24, 5), 0, 0, 0, PI / 2 - 0.3, 0, 0);
   B.add('halo', 'halo', tor(0.15, 0.006, TAU, 24, 5), 0, 0, 0, 0.5, 0.4, 0);
   B.add('halo', 'halo', sph(0.016, 6, 5), 0.15, 0.03, 0.0);
@@ -1942,6 +2117,36 @@ function buildGravemage(): Blueprint {
   B.add('head','trim',ext([0,0.096,0.039,0.012,0,-0.119,-0.039,0.012],0.014,0.004),0,0.187,0.154);
   B.add('head','orb',new THREE.OctahedronGeometry(0.019),0,0.218,0.174,0,0,0,1,1.8,1);
 
+  // An hourglass suspended within two brass meridians above the open palm.
+  B.j('chronometer','torso',.436,.421,.261,-.05,-.24,-.16);
+  B.add('chronometer','trim',tor(.202,.015,TAU,28,6));
+  B.add('chronometer','halo',tor(.176,.006,TAU,28,5),0,0,0,0,.42);
+  for(const side of SIDES) {
+    B.add('chronometer','trim',cyl(.108,.108,.025,10),0,.115*side,0);
+    B.add('chronometer','orb',cone(.071,.097,10),0,.06*side,0,side>0?PI:0);
+    B.add('chronometer','trim',cyl(.009,.009,.23,6),side*.09,0,0);
+    B.add('torso','trim',tube([0,.20,.15,side*.173,.131,.079,side*.181,.005,-.011],.009,10,5));
+  }
+  B.add('chronometer','halo',cyl(.008,.008,.056,5));
+  for(let i=0;i<12;i++) {
+    const a=i*TAU/12;
+    B.add('chronometer',i%3?'trim':'orb',new THREE.OctahedronGeometry(i%3?.015:.026),
+      .208*Math.sin(a),.208*Math.cos(a),.008,0,0,-a,1,1.55,1);
+  }
+
+  {
+    // Celestial staff cage with crescent blades and floating script.
+    B.add('wpnR','trim',tor(.181,.012,TAU,22,5),0,.922,0);
+    for(const s of SIDES) {
+      B.add('wpnR','bone',ext([0,.72,.145,.813,.212,.976,.204,1.124,.155,.981,.11,.894],.026,.003),0,0,0,0,0,0,s,1,1);
+      B.add('altMaskA','trim',tube([s*.065,.042,.12,s*.103,.134,.135,s*.075,.234,.116],.009,7,4));
+      B.add('altMaskA','orb',new THREE.OctahedronGeometry(.014),s*.07,.065,.14);
+    }
+    for(let i=0;i<8;i++) {
+      const a=i*PI/4;
+      B.add('wpnR','orb',new THREE.OctahedronGeometry(.023),.181*Math.cos(a),.922+.181*Math.sin(a),.018,0,0,a,1.75,.75,.8);
+    }
+  }
   return B.finish(baseStyle({
     height: 1.52, ring: 0.55, hipY: 0.72, legU: 0.3, hunch: 0.06, stride: 0.3, swing: 0.15, bob: 0.02,
     cadence: 6, maxRate: 10, lean: 0.07, lieY: 0.17, attack: 'staff', atkDur: 0.5,
@@ -2129,6 +2334,7 @@ function buildThornwitch(): Blueprint {
   for (const [mx, my, mz] of [[0.3, 0.03, 0], [-0.24, -0.1, 0.12], [0.02, 0.1, -0.3]] as number[][]) {
     B.add('halo', 'moth', sph(0.011, 5, 4), mx, my, mz, 0, 0, 0, 1, 1, 1.6);
     for (const s of SIDES) {
+      B.add('halo','rose',new THREE.OctahedronGeometry(.017),mx+.038*s,my+.029,mz-.003,0,0,-s*.86,.83,1.92,.4);
       B.add('halo', 'moth', cone(0.02, 0.045, 4), mx + s * 0.022, my + 0.016, mz + 0.004, 0, 0, -s * 0.95, 1, 1, 0.12);
       B.add('halo', 'moth', cone(0.014, 0.03, 4), mx + s * 0.018, my - 0.004, mz - 0.01, 0, 0, -s * 1.9, 1, 1, 0.12);
     }
@@ -2189,6 +2395,38 @@ function buildThornwitch(): Blueprint {
     const a=i*TAU/12;
     B.add('skirt','leaf',ext([0,.11,.051,.004,0,-.125,-.051,.004],.008),
       .315*Math.sin(a),-.594,.315*Math.cos(a),0,a,0);
+  }
+  // Twin climbing rose sprays pinned to the moving skirt.
+  for (const side of SIDES) {
+    B.add('skirt','vine',tube([0,-.015,.15,side*.117,-.18,.159,side*.264,-.304,.128,
+      side*.39,-.24,.117,side*.405,-.131,.116],.017,15,5));
+    B.add('skirt','vine',tube([side*.253,-.299,.12,side*.33,-.39,.1,side*.27,-.57,.146],.014,10,5));
+    for (const [x,y,z,size] of [[.404,-.139,.12,1.25],[.328,-.395,.112,.96],[.137,-.2,.168,.69]]) {
+      for(let i=0;i<6;i++) {
+        const a=i*TAU/6;
+        B.add('skirt','rose',sph(.042*size,7,5),side*x+Math.sin(a)*.043*size,y+Math.cos(a)*.043*size,z,
+          -.26,0,-a+.36,.89,1.3,.68);
+        if (i%2===0) B.add('skirt','leaf',ext([0,.03,.044,.095,0,.172,-.029,.106],.008),
+          side*x,y,z-.02,0,0,-a-.24, size,size,1);
+      }
+      B.add('skirt','pollen',new THREE.IcosahedronGeometry(.031*size),side*x,y,z+.028);
+    }
+  }
+  B.add('skirt','pollen',tor(.051,.009,TAU,10,4),0,-.024,.156);
+  B.add('skirt','rose',new THREE.OctahedronGeometry(.041),0,-.024,.161,0,0,0,1,1.5,.65);
+
+  {
+    // Scarlet fan of thorn leaves and a trail of pollen on the orbit pivot.
+    for(const s of SIDES) {
+      for(let i=0;i<4;i++) {
+        const x=.11+.035*i;
+        B.add('torso','leaf',ext([0,0,.062,.108,0,.31,-.055,.118],.008),s*x,.403,-.062,0,0,-s*(.43+.198*i));
+        B.add('torso','rose',new THREE.IcosahedronGeometry(.044),s*(x+.034),.484-i*.009,.018);
+      }
+      B.add('wpnR','thorn',tube([0,-.048,0,s*.068,.03,0,0,.076,0],.009,8,5));
+      for(let i=0;i<5;i++) B.add('orb','pollen',new THREE.OctahedronGeometry(.013-i*.0016),
+        s*Math.cos(i*.15)*.295,.022+.022*Math.sin(i),s*Math.sin(i*.15)*.295);
+    }
   }
   return B.finish(baseStyle({
     height: 1.55, ring: 0.58, hipY: 0.78, legU: 0.3, hunch: 0, stride: 0.3, swing: 0.2, bob: 0.02,
@@ -2425,6 +2663,34 @@ function buildBonewretch(): Blueprint {
   B.add('torso','verdigris',cyl(.081,.081,.026,8),0,.245,.146,PI/2);
   B.add('torso','relic',tor(.066,.009,TAU,8,5),0,.245,.163);
   B.add('torso','soul',new THREE.OctahedronGeometry(.05),0,.245,.167,0,0,0,.67,1,.52);
+  // Tombstone buckler with a lit reliquary and bone ribs.
+  B.j('reliquary','foreL',.037,-.185,.139,.14,-.19,-.11);
+  const slab=[-.153,-.18,-.153,.12,-.109,.188,0,.231,.109,.188,.153,.12,.153,-.18,0,-.263];
+  B.add('reliquary','relic',ext(slab,.038,.006));
+  B.add('reliquary','verdigris',ext(slab,.021),0,0,.028,0,0,0,.9,.92,1);
+  B.add('reliquary','soul',new THREE.OctahedronGeometry(.071),0,.048,.059,0,0,0,.76,1.51,.61);
+  B.add('reliquary','bone',rod(0,-.185,.049,0,-.059,.049,.015));
+  for (const side of SIDES) {
+    B.add('reliquary','relic',tube([0,.169,.044,side*.09,.07,.048,0,-.074,.044],.012,12,5));
+    for(let i=0;i<3;i++) {
+      const y=-.059-i*.046;
+      B.add('reliquary','bone',tube([0,y-.033,.048,side*.064,y-.026,.064,side*(.122-i*.016),y+.021,.052],.011,7,5));
+    }
+    B.add('reliquary','soul',new THREE.OctahedronGeometry(.021),side*.105,.125,.046);
+  }
+
+  {
+    // Vertebrae bound to the cleaver, with a hooked chopping edge.
+    B.add('wpnR','edge',ext([.12,.115,.211,.049,.184,.165,.19,.362,.224,.504,.132,.455,.116,.27],.018,.004),0,0,0,0,-PI/2);
+    for(let i=0;i<5;i++){
+      B.add('wpnR','bone',cyl(.018,.024,.044,6),0,.15+i*.061,-.022,0,0,i%2?.18:-.18);
+      B.add('wpnR','soul',new THREE.OctahedronGeometry(.016),.018,.15+i*.061,.087);
+    }
+    for(const s of SIDES) {
+      B.add('arm'+sn(s),'verdigris',sph(.088,8,5),s*.021,0,0,0,0,0,1.34,.77,1.09);
+      B.add('arm'+sn(s),'bone',cone(.03,.17,6),s*.081,.092,0,0,0,-s*.59);
+    }
+  }
   return B.finish(baseStyle({
     height: 1.4, ring: 0.5, hipY: 0.6, legU: 0.28, hunch: 0.22, stride: 0.42, swing: 0.2, bob: 0.03,
     cadence: 5.6, maxRate: 11, lean: 0.12, lieY: 0.1, attack: 'chop',
@@ -2696,6 +2962,24 @@ function buildKnight(): Blueprint {
   }
   B.add('altDevA', 'gold', tor(0.052, 0.006, TAU, 20, 5), 0.12, -0.14, 0.13, 0, PI / 2);
 
+  {
+    // Winged crossguard and an eight-ray reliquary on Brightbane's halo.
+    for(const s of SIDES) {
+      B.add('wpnR','gold',ext([0,.069,.119,.081,.228,.166,.115,.14,0,.128],.02,.003),0,0,0,0,-PI/2,0,s,1,1);
+      B.add('wpnR','steel',ext([0,.121,.072,.172,.026,.351],.012),0,0,0,0,-PI/2,0,s,1,1);
+      for(let i=0;i<3;i++){
+        const k='arm'+sn(s);
+        B.add(k,'blue',ext([-.072,.018,.08,.042,.108,-.069,0,-.164,-.102,-.052],.022),s*.052,.021-i*.047,.103-i*.007,0,s*.43,0);
+        B.add(k,'gold',rod(s*.062,-.13-i*.047,.113,s*.136,-.028-i*.047,.08,.009,6));
+      }
+    }
+    for(let i=0;i<8;i++){
+      const a=i*PI/4;
+      B.add('champHalo','gold',cone(.047,.209,5),.382*Math.sin(a),.382*Math.cos(a),0,0,0,-a,1,1,.44);
+      B.add('champHalo','halo',new THREE.OctahedronGeometry(.037),.318*Math.sin(a),.318*Math.cos(a),.019);
+    }
+    B.add('champBlade','halo',cyl(.01,.016,.781,6),.022,.553,0);
+  }
   return B.finish(baseStyle({
     height: 1.72, ring: 0.62, hipY: 0.78, legU: 0.36, hunch: 0, stride: 0.42, swing: 0.3, bob: 0.03,
     cadence: 4.8, maxRate: 11, lean: 0.05, lieY: 0.2, attack: 'chop',
@@ -2909,6 +3193,18 @@ function buildArcher(): Blueprint {
   }
   for (let i = 0; i < 7; i++) B.add('wpnL', 'string', tor(0.024, 0.003, TAU, 10, 4), 0, -0.055 + 0.018 * i, 0, 1.66);
 
+  {
+    // Recurved horn bow, split limbs and a green, gilt-edged hood.
+    for(const s of SIDES) {
+      B.add('wpnL','gold',tube([0,.083*s,0,0,.32*s,.038,0,.52*s,-.086,0,.648*s,-.19],.012,11,5));
+      B.add('wpnL','wood',ext([-.168,.555,-.19,.661,-.108,.759,-.123,.68,-.079,.586],.018,.003),0,0,0,0,-PI/2,0,1,s,1);
+      B.add('wpnL','gold',rod(0,.39*s,-.092,0,.39*s,.011,.009,5));
+      B.add('altFaceA','gold',tube([s*.087,.078,.086,s*.101,.18,.061,s*.042,.241,.084],.007,8,4));
+      for(let i=0;i<3;i++)
+        B.add('arm'+sn(s),'cloakL',ext([0,.026,.083,-.041,.03,-.202,-.044,-.074],.012),
+          s*(.023+i*.037),.065-i*.018,.065-i*.016,0,0,s*(.15+.183*i));
+    }
+  }
   return B.finish(baseStyle({
     height: 1.58, ring: 0.52, hipY: 0.76, legU: 0.36, hunch: 0, stride: 0.5, swing: 0.4, bob: 0.03,
     cadence: 4.9, maxRate: 12, lean: 0.07, lieY: 0.15, attack: 'bow', atkDur: 0.6,
@@ -3101,6 +3397,36 @@ function buildNightleech(): Blueprint {
     B.add('torso','silver',tube([s*.195,.425,.042,s*.104,.335,.135,0,.316,.155],.009,9,5));
   }
   B.add('torso','gem',new THREE.OctahedronGeometry(.049),0,.31,.161,0,0,0,.69,1.45,.6);
+  // A second pair of swept cape panels and hooked silver knives.
+  for(const side of SIDES) {
+    const panel=[.078,-.091,.238,-.159,.424,-.49,.581,-.811,.379,-.702,.295,-.864,.179,-.61];
+    B.add('cloak','cloak',ext(panel,.028),0,0,-.071,.13,side*.41,0,side,1,1);
+    B.add('cloak','lining',ext(panel,.009),0,-.017,-.05,.13,side*.41,0,side*.928,.948,1);
+    B.add('cloak','silver',tube([.238,-.159,0,.424,-.49,0,.581,-.811,0],.009,10,5),
+      0,0,-.051,.13,side*.41,0,side,1,1);
+    const knife='knife'+sn(side);
+    B.j(knife,'fore'+sn(side),0,-.328,.033,0,-side*.32,side*.16);
+    B.add(knife,'leather',cyl(.019,.017,.172,7),0,0,0,0,0,PI/2);
+    B.add(knife,'silver',ext([.059,.014,.174,.094,.214,.196,.228,.059,.157,-.018,.058,-.024],.017,.003),
+      0,0,0,0,0,0,side,1,1);
+    B.add(knife,'gem',rod(side*.096,.012,.013,side*.163,.048,.013,.007));
+    B.add(knife,'silver',tor(.046,.012,TAU,12,5),side*.068,0,0);
+    B.add(knife,'gem',new THREE.OctahedronGeometry(.034),side*.068,0,.015);
+  }
+
+  {
+    // High swept collar, bloodstone brooch, twin trails behind the familiars.
+    for(const s of SIDES) {
+      for(let i=0;i<3;i++){
+        const x=.16+i*.048, y=.742+i*.041;
+        B.add('torso','lining',ext([.049,.374,x,y,.132,.615],.014),0,0,-.064,0,0,0,s,1,1);
+        B.add('torso','silver',rod(.063*s,.399,-.052,x*s,y,-.052,.007,5));
+        B.add('orb','gem',new THREE.OctahedronGeometry(.017-i*.003),s*(s>0?.36:.3),.045*s,-.08*s*(1+i*.69));
+      }
+      B.add('knife'+sn(s),'silver',tube([-.041,-.026,0,.022,.09,0,.169,.12,0],.008,6,4));
+    }
+    B.add('torso','gem',new THREE.OctahedronGeometry(.054),0,.411,.155,0,0,0,.81,1.4,.67);
+  }
   return B.finish(baseStyle({
     height: 1.72, ring: 0.52, hipY: 0.68, legU: 0.33, hunch: 0.16, stride: 0.5, swing: 0.25, bob: 0.025,
     cadence: 5.2, lean: 0.14, attack: 'claw',
@@ -3301,6 +3627,34 @@ function buildForgebrute(): Blueprint {
     B.add('fore'+sn(s),'ironD',cyl(.104,.092,.148,10),0,-.149,0);
     for(let i=0;i<3;i++) B.add('fore'+sn(s),i===1?'magma':'brass',tor(.101,.009,TAU,12,4),0,-.10-i*.052,0,PI/2);
   }
+  // Twin exhausts with ribbed heat guards, piped into the backplate.
+  for(const side of SIDES) {
+    const flue='flue'+sn(side);
+    B.j(flue,'torso',side*.221,.433,-.191,-.32,0,-side*.33);
+    B.add(flue,'ironD',cyl(.078,.106,.42,10),0,.121,0);
+    for(const y of [.042,.204,.327]) B.add(flue,'brass',cyl(.102,.105,.029,10),0,y,0);
+    B.add(flue,'magma',cyl(.078,.076,.013,10),0,.341,0);
+    B.add(flue,'ironD',tor(.09,.016,TAU,10,5),0,.35,0,PI/2);
+    for(let i=-1;i<=1;i++) B.add(flue,'magma',rbox(.018,.102,.013),i*.038,.123,.092-Math.abs(i)*.008);
+    B.add(flue,'brass',tube([0,.189,-.09,-side*.041,.127,-.139,-side*.174,.005,-.151],.021,9,5));
+    B.add('wpnR','brass',rbox(.031,.206,.085),side*.09,.45,.104);
+  }
+  B.add('wpnR','ironD',cyl(.134,.115,.079,8),0,.45,.162,PI/2);
+  B.add('wpnR','magma',tor(.093,.012,TAU,8,4),0,.45,.206);
+  B.add('wpnR','brass',new THREE.OctahedronGeometry(.066),0,.45,.205);
+
+  {
+    // Twin pressure valves on the hammer cheeks and flared exhaust stacks.
+    for(const s of SIDES) {
+      B.add('wpnR','brass',tor(.088,.013,TAU,14,5),s*.091,.448,0,0,PI/2);
+      B.add('wpnR','magma',cyl(.062,.062,.024,10),s*.097,.448,0,0,0,PI/2);
+      for(let i=-1;i<=1;i++) B.add('wpnR','iron',rod(.117*s,.448+i*.035,-.067,.117*s,.448+i*.035,.067,.01,5));
+      const j='flue'+sn(s);
+      B.add(j,'brass',cyl(.121,.071,.113,10,true),0,.375,0);
+      B.add(j,'magma',cyl(.099,.084,.019,10),0,.404,0);
+      B.add(j,'ironD',tor(.12,.017,TAU,12,5),0,.435,0,PI/2);
+    }
+  }
   return B.finish(baseStyle({
     height: 1.55, ring: 0.66, hipY: 0.46, legU: 0.22, hunch: 0.34, stride: 0.45, swing: 0.3, bob: 0.035,
     cadence: 5, maxRate: 10, lean: 0.1, attack: 'chop', atkDur: 0.5,
@@ -3493,6 +3847,41 @@ function buildIronhide(): Blueprint {
   }
   B.add('head','brass',ext([0,0.12,0.05,0,0,-0.12,-0.05,0],0.02,0.007),0,0.109,0.22,-0.3);
 
+  // Brass-tipped spikes on the shield bosses and layered shoulder guards.
+  for (const side of SIDES) {
+    const arm='arm'+sn(side), fore='fore'+sn(side);
+    for (let i=0;i<3;i++) {
+      const x=side*(.065+i*.073), y=.117+i*.055;
+      B.add(arm,'plateD',ext([-.085,-.09,-.073,.047,.092,.193,.063,-.064],.118,.008),
+        x,y,0,0,0,-side*.16,side,1,1);
+      B.add(arm,'brass',ext([-.069,.033,.09,.19,.018,.039,-.066,-.03],.014),
+        x,y,.069,0,0,-side*.16,side,1,1);
+      B.add(arm,'paint',sph(.027,7,5),x,y-.023,.075);
+    }
+    B.add(fore,'brass',tor(.096,.011,TAU,8,4),0,-.15,.2);
+    B.add(fore,'plate',cone(.073,.175,8),0,-.15,.287,PI/2);
+    B.add(fore,'brass',cone(.034,.084,8),0,-.15,.339,PI/2);
+    for (let i=0;i<4;i++) {
+      const a = i*PI/2;
+      B.add(fore,'tusk',new THREE.OctahedronGeometry(.025),.098*Math.sin(a),-.15+.098*Math.cos(a),.21);
+    }
+  }
+
+  {
+    // Alternating brass and steel tusk guards under a central brow horn.
+    B.add('altBrowA','brass',cone(.066,.231,7),0,.17,.186,.63);
+    B.add('altBrowA','plateD',tor(.063,.014,TAU,10,4),0,.096,.132,PI/2+.63);
+    for(const s of SIDES) {
+      B.add('head','tusk',tube([s*.161,-.061,.169,s*.241,-.03,.311,s*.251,.135,.343],.034,9,7));
+      B.add('head','brass',cyl(.041,.044,.05,9),s*.244,.023,.326,.23);
+      B.add('head','tusk',cone(.035,.117,7),s*.246,.185,.327,-.32);
+      for(let i=0;i<3;i++){
+        const j='arm'+sn(s);
+        B.add(j,'plateD',cone(.079,.268,6),s*(.105+i*.065),.238-i*.063,.01,-.26,0,-s*(.48+i*.282));
+        B.add(j,'brass',cone(.039,.129,6),s*(.166+i*.08),.329-i*.085,-.018,-.26,0,-s*(.48+i*.282));
+      }
+    }
+  }
   return B.finish(baseStyle({
     height: 1.45, ring: 0.85, hipY: 0.42, legU: 0.19, hunch: 0.12, stride: 0.34, swing: 0.18, bob: 0.03,
     cadence: 4, maxRate: 8, lean: 0.05, lieY: 0.3, attack: 'claw', atkDur: 0.55,
@@ -3677,6 +4066,20 @@ function buildAshreaver(): Blueprint {
     B.add(a, 'magma', cone(0.042, h * 0.83, 5), s * 0.197, 0.142, z, -0.18, 0, -s * 1.06);
   }
 
+  {
+    // Barbed wing spars and hot channels along both faces of the cleaver.
+    for(const s of SIDES) {
+      const j='dwing'+sn(s);
+      for(let i=0;i<3;i++) {
+        const x=.41+i*.153,y=.773-.171*i;
+        B.add(j,'horn',cone(.06,.25-i*.029,6),s*(x+.05),y+.083,.018,0,0,-s*.62);
+        B.add(j,'magma',tube([s*x,y,.048,s*(x-.047),y-.169,.029,s*(x+.07),y-.331,.014],.011,7,4));
+      }
+      B.add('wpnR','magma',tube([s*.035,.452,.108,s*.035,.554,.261,s*.035,.687,.268,s*.035,.789,.16],.014,10,5));
+      B.add('wpnR','horn',cone(.045,.219,5),s*.028,.826,.111,-.47,0,-s*.257);
+    }
+  }
+  forkFlames(B, 0.39);
   return B.finish(baseStyle({
     height: 2.35, ring: 0.8, hipY: 0.86, legU: 0.42, hunch: 0.2, stride: 0.45, swing: 0.3, bob: 0.04,
     cadence: 4.4, maxRate: 9, lean: 0.1, lieY: 0.24, attack: 'chop', atkDur: 0.55,
@@ -4470,6 +4873,14 @@ export class CreatureRig {
     if (this.kind === CreatureKind.Skitterwing) poseSkitter(P, action, c);
     else poseBiped(P, action, c);
 
+    // Weight transfers through the root before the shoulders follow.
+    // No offset is applied to world coordinates or incapacitated poses.
+    if (action === 'idle' || action === 'walk') {
+      const load = clamp(st.height * 0.46, 0.4, 1.15);
+      const shift = action === 'walk' ? Math.sin(c.ph) * c.amt : Math.sin(t * 1.68 + c.seed) * 0.33;
+      P.r('body', 0, 0.036 * shift, -0.034 * shift / load);
+      P.p('body', 0.014 * shift * load, 0, 0);
+    }
     const O = this.out;
     if (this.blend < 1) O.mixFrom(this.from, P, smooth(this.blend));
     else O.copy(P);

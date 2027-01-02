@@ -88,7 +88,7 @@ with sync_playwright() as pw:
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
-    assert 'pass 68' in label
+    assert 'pass 73' in label
     assert 'apk ' + version in label, label
     icon_link = page.locator('#app-icon')
     assert icon_link.is_visible()
@@ -101,7 +101,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 68'
+    assert page.locator('#menu .release').text_content() == 'Pass 73'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

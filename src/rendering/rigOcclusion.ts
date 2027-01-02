@@ -8,7 +8,13 @@ import * as THREE from 'three';
 export function bakeRigOcclusion(parts: { joint: number; geo: THREE.BufferGeometry; shadow: boolean }[]): void {
   const groups = new Map<number, THREE.BufferGeometry[]>();
   for (const part of parts) {
-    if (!part.shadow) continue;
+    if (!part.shadow) {
+      // Luminous and transparent pieces do not block the bake, but the
+      // shared shader still expects a fully lit shade attribute on them.
+      const light = new Uint8Array(part.geo.getAttribute('position').count).fill(255);
+      part.geo.setAttribute('rigShade', new THREE.BufferAttribute(light, 1, true));
+      continue;
+    }
     const group = groups.get(part.joint) ?? [];
     group.push(part.geo);
     groups.set(part.joint, group);

@@ -27,7 +27,8 @@ with sync_playwright() as pw:
         executable_path=os.getenv("CHROMIUM_PATH"),
         args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
     )
-    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    check_hud = os.getenv("UNDERKEEP_HUD") == "1"
+    page = browser.new_page(viewport={"width": 1280, "height": 800}, has_touch=check_hud)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
@@ -37,6 +38,24 @@ with sync_playwright() as pw:
         Math.random = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
         window.requestAnimationFrame = () => 1;""")
     page.goto(URL, timeout=120000)
+    # UNDERKEEP_HUD=1 checks mobile hit targets with the simulation clock held.
+    if check_hud:
+        probe = Path(__file__).with_name("verify-hud.js").read_text()
+        page.evaluate("""() => {
+            window.g=window.__underkeep;
+            g.hud.hideOverlay();g.hud.closePanels();g.syncSlowHud();g.syncSpellHud();
+        }""")
+        sizes = [(375,812),(844,390),(915,412),(667,375),(568,320),(640,360),
+                 (740,360),(320,640),(360,800),(412,915),(768,1024),(1280,720)]
+        for w,h in sizes:
+            page.set_viewport_size(dict(width=w,height=h))
+            page.wait_for_timeout(140)
+            issues = page.evaluate(probe)
+            assert not issues, (w,h,issues)
+            print('HUD passed', w, h)
+        assert not errors,errors
+        browser.close()
+        raise SystemExit(0)
     # Opt in to a full, independently seeded three-raid campaign on one map.
     layout = os.getenv("UNDERKEEP_CAMPAIGN")
     if layout:
@@ -268,6 +287,10 @@ with sync_playwright() as pw:
     results += page.evaluate(Path(__file__).with_name("verify-command.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-quarters.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-economy.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-tactics.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-specialist-support.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-greater.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-keeper-hud.js").read_text())
     assert not errors, errors
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

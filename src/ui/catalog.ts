@@ -249,15 +249,28 @@ export const SPELLS: SpellDef[] = [
 
 export const RITUAL_SPELLS: SpellDef[] = [
   { id:'collect', name:'Gold recall', icon:'treasury', key:'',
-    desc:'Treasury • Bank up to 100 gold carried by active Scrabblers. Excess stays with the workers.' },
+    desc:'Treasury • Recall 100 gold from active Scrabblers, plus 20 per extra tile (160 max). Excess stays with them.' },
   { id:'harvest', name:'Harvest', icon:'hatchery', key:'',
-    desc:'Hatchery • Conjure up to 6 food without exceeding storage capacity.' },
+    desc:'Hatchery • Grow 6 food, plus 1 per extra tile (10 max). Stops at storage capacity.' },
   { id:'rewind', name:'Rewind', icon:'library', key:'',
-    desc:'Library • Take up to 8 seconds off each of the three longest active ally skill cooldowns.' },
+    desc:'Library • Cut 8s from the 3 longest ally skill cooldowns. With 3+ tiles, affect 4 allies.' },
   { id:'sanctuary', name:'Sanctuary', icon:'temple', key:'',
-    desc:'Temple • Unshielded allies within 5 tiles of the Heart take 40% less damage for 6 seconds.' },
+    desc:'Temple • Free unshielded allies within 5 tiles of the Heart from stun and reduce their damage taken by 40% for 6s.' },
   { id:'disarm', name:'Disarm', icon:'portal', key:'',
-    desc:'Portal • Delay the next attack of up to three raiders nearest the Heart to 4s. Only affects attacks due in under 1.5s.' },
+    desc:'Portal • Delay attacks due in under 1.5s to 4s on the 3 closest raiders to the Heart. Also slow targeted gold carriers for 4s.' },
+];
+
+export const GREATER_RITUALS: SpellDef[] = [
+  { id:'gild', name:'Gild Heart', icon:'treasury', key:'',
+    desc:'Treasury • Repair up to 60 Heart HP at 1 spare gold per 2 HP, rounded up. Protected wages stay in the vault.' },
+  { id:'ration', name:'Field ration', icon:'hatchery', key:'',
+    desc:'Hatchery • Feed up to 3 wounded fighters with 40+ hunger, hungriest first. Each spends 1 food for 20 HP and 35 less hunger.' },
+  { id:'fracture', name:'Ward break', icon:'library', key:'',
+    desc:'Library • Strip up to 45 ward from the warded champion nearest the Heart on explored ground. Deals no HP damage.' },
+  { id:'purify', name:'Purify', icon:'temple', key:'',
+    desc:'Temple • Clear the 4 longest ally slows and boost their movement speed for at least 5s.' },
+  { id:'snare', name:'Rift snare', icon:'portal', key:'',
+    desc:'Portal • Stun up to 3 raiders within 4 tiles of the Heart for 2.5s, nearest first. Skips longer stuns.' },
 ];
 
 export const WORKER_SPELL: SpellDef = {
@@ -268,7 +281,7 @@ export const WORKER_SPELL: SpellDef = {
 
 export function spellDef(id: SpellId): SpellDef | undefined {
   if (id === 'createWorker') return WORKER_SPELL;
-  return SPELLS.find((s) => s.id === id) ?? RITUAL_SPELLS.find(s => s.id === id);
+  return SPELLS.find((s) => s.id === id) ?? RITUAL_SPELLS.find(s => s.id === id) ?? GREATER_RITUALS.find(s => s.id === id);
 }
 
 /** What the Portal wants before each kind will come. Mirrors the admission rules in the sim. */

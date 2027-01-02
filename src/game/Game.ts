@@ -752,15 +752,15 @@ export class Game {
     if (showIntro) {
       this.hud.showOverlay(
         'Underkeep',
-        'Protect the Dungeon Heart. Every tunnel you carve brings the heroes closer.',
+        'Keep the Dungeon Heart alive.',
         'Enter the dungeon',
         undefined,
         {
           tone: 'brief',
           bullets: [
-            'Mark earth for your Scrabblers to dig. Mine gold to fill the vault.',
-            'Find the buried Portal and claim it to attract minions.',
-            'Build a Lair for rest and a Hatchery for food.',
+            'Mark earth and gold for your Scrabblers to dig.',
+            'Claim the Portal to draw in minions.',
+            'Build a Lair and a Hatchery.',
             `Break ${WIN_WAVES} hero raids — or hoard ${GOLD_WIN_THRESHOLD} gold.`,
           ],
         }
@@ -1796,6 +1796,11 @@ export class Game {
       if (key === ' ' || key === 'enter') e.preventDefault();
       el.blur();
     }
+    if (key === 'f2') {
+      e.preventDefault();
+      if (!e.repeat) document.getElementById('btn-focus')?.click();
+      return;
+    }
     if (key === 'tab') {
       e.preventDefault();
       if (!e.repeat && !this.gameOver) this.hud.toggleBuild();
@@ -2135,6 +2140,7 @@ export class Game {
   private cameraAction(a: CameraAction): void {
     if (this.possessed) return;
     if (a === 'home') this.focusKeepPoint('heart');
+    else if (a === 'portal') this.focusKeepPoint('portal');
     else if (a === 'rotL') this.rotPending += Math.PI / 4;
     else if (a === 'rotR') this.rotPending -= Math.PI / 4;
     else if (a === 'zoomIn') this.zoomPending += 5;
@@ -3546,7 +3552,17 @@ export class Game {
       },
     ];
     const firstOpen = steps.findIndex((st) => !st.done);
+    // Offer a shortcut to a tool or camera location, never buy or place a tile here.
+    const shortcuts = [
+      { label: 'Dig toward Portal', icon: 'dig', tool: 'dig', portal: true },
+      { label: 'Claim Portal', icon: 'claim', tool: 'claim', portal: true },
+      { label: 'Choose Lair', icon: 'lair', tool: 'lair' },
+      { label: 'Choose Hatchery', icon: 'hatchery', tool: 'hatchery' },
+      { label: 'Claim land', icon: 'claim', tool: 'claim' },
+      { label: 'Scout Hero Gate', icon: 'gate' },
+    ] as const;
     this.hud.setMission({
+      shortcut: this.heroWaveSpawned ? { label: 'Find raiders', icon: 'gate' } : shortcuts[firstOpen],
       steps: steps.map((st, i) => ({ ...st, active: i === firstOpen })),
       wavesCleared: this.wavesCleared,
       wavesTotal: WIN_WAVES,

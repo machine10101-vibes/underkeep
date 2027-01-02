@@ -21,8 +21,9 @@
     <meta name="theme-color" content="#08080b" />
     <meta property="og:title" content="Play Underkeep" />
     <meta property="og:description" content="Carve out your dungeon and defend the Dungeon Heart." />
-    <meta name="underkeep-build" content="pass75" />
+    <meta name="underkeep-build" content="pass76" />
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/keeper.css" />
   </head>
   <body class="booting">
     <div id="boot-splash" aria-live="polite">
@@ -85,6 +86,7 @@
             <button type="button" class="tb-btn" id="btn-log" data-tip="log" aria-label="Message log"></button>
             <button type="button" class="tb-btn" id="btn-help" data-tip="help" aria-label="Controls"></button>
             <button type="button" class="tb-btn" id="btn-mute" data-tip="mute" aria-pressed="false" aria-label="Sound"></button>
+            <button type="button" class="tb-btn" id="btn-focus" aria-label="Focus mode" aria-keyshortcuts="F2" aria-pressed="false" data-tip="focus" title="Focus mode"></button>
             <button type="button" class="tb-btn" id="btn-menu" data-tip="menu" aria-label="Menu"></button>
           </div>
         </header>
@@ -97,12 +99,14 @@
           <button type="button" id="mentor-dismiss" aria-label="Dismiss"></button>
         </div>
 
-        <aside id="mission" aria-label="Mission">
-          <button type="button" id="mission-head" aria-expanded="true">
+        <aside id="mission" class="collapsed" aria-label="Mission">
+          <button type="button" id="mission-head" aria-expanded="false" aria-controls="mission-body mission-action">
             <span class="mission-title">Mission</span>
+            <span id="mission-count"></span>
             <span id="objective-value">—</span>
           </button>
           <div id="mission-body"></div>
+          <button type="button" id="mission-action" hidden></button>
         </aside>
 
         <div id="alerts" aria-live="polite"></div>
@@ -111,6 +115,7 @@
 
         <div id="spell-dock" class="dock" aria-label="Spells"></div>
 
+        <button id="cancel-placement" type="button" hidden><span></span><span data-ic="close" aria-hidden="true"></span></button>
         <nav id="toolbar" aria-label="Tools"></nav>
 
         <section id="build-sheet" class="sheet" hidden aria-label="Build">
@@ -129,12 +134,15 @@
             <button id="safe-build" type="button" aria-pressed="false">Safe buys</button>
           </div>
           <div id="build-estimate">
-            <div class="estimate-controls" role="group" aria-label="Price estimate only. Does not place tiles.">
-              <button type="button" id="estimate-less" aria-label="Estimate fewer tiles">−</button>
-              <output id="estimate-qty">Price ×1</output>
-              <button type="button" id="estimate-more" aria-label="Estimate more tiles">+</button>
+            <button type="button" id="plan-toggle" aria-expanded="false" aria-controls="price-controls">Plan costs</button>
+            <div id="price-controls" hidden>
+              <div class="estimate-controls" role="group" aria-label="Price estimate only. Does not place tiles.">
+                <button type="button" id="estimate-less" aria-label="Estimate fewer tiles">−</button>
+                <output id="estimate-qty">Price ×1</output>
+                <button type="button" id="estimate-more" aria-label="Estimate more tiles">+</button>
+              </div>
+              <button type="button" id="estimate-sort" aria-pressed="false">Cheapest first</button>
             </div>
-            <button type="button" id="estimate-sort" aria-pressed="false">Cheapest first</button>
             <div id="build-budget"></div>
           </div>
           <div id="build-body"></div>
@@ -163,11 +171,11 @@
 
         <section id="roster-sheet" class="sheet roster-sheet" hidden aria-label="Creatures">
           <div class="sheet-head">
-            <span>Creatures</span>
+            <span>Keep</span>
             <div class="tabs" role="tablist">
               <button type="button" class="tab active" data-tab="roster" role="tab">Roster</button>
               <button type="button" class="tab" data-tab="rooms" role="tab" aria-selected="false">Rooms</button>
-              <button type="button" class="tab" data-tab="portal" role="tab">Who will come</button>
+              <button type="button" class="tab" data-tab="portal" role="tab">Recruits</button>
             </div>
             <button type="button" class="sheet-close" data-close="roster" aria-label="Close"></button>
           </div>
@@ -305,7 +313,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 75</span></h2>
+          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 76</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>
@@ -320,6 +328,7 @@
               </div>
             </div>
             <button type="button" id="btn-studio">Model Studio</button>
+            <button type="button" id="menu-focus" aria-pressed="false">Focus mode</button>
             <button type="button" id="btn-new-game" class="danger">New Game…</button>
           </div>
         </div>

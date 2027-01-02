@@ -1,0 +1,344 @@
+/* Underkeep • the same cut gold, dark stone and ruby as the title crest. */
+@font-face {
+  font-family: Cinzel;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/art/cinzel.ttf');
+}
+:root {
+  --title: Cinzel, Georgia, serif;
+  --gold-edge: linear-gradient(90deg,transparent,#b07c40 18%,#ffe5a0 50%,#b07c40 82%,transparent);
+  --line: #986e3e;
+  --line-soft: #dcb47738;
+  --panel: #101016f5;
+  --panel-solid: #100f15;
+  --raised: linear-gradient(#ffffff0b,transparent),#15151e;
+  --metal: var(--gold-edge) top center/100% 1px no-repeat,
+    linear-gradient(112deg,#7f553416,transparent 26%,transparent 74%,#79513212),
+    linear-gradient(180deg,#21202afc,#111119fc 58%,#0e0d12fa);
+  --shadow: inset 0 0 0 2px #09080d, inset 0 0 0 3px #ffd18c1a,0 3px 12px #0009;
+  --ruby: radial-gradient(ellipse at 50% 0,#bb3829,#701822 58%,#3d1019);
+  --notch: polygon(0 8px,8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px));
+  --muted:#d0c3ae;
+}
+body, #app { font-variant-numeric:tabular-nums }
+#hud button, .modal button { touch-action:manipulation }
+#hud #pan-zone {touch-action:none}
+#hud .sheet button, .modal-panel, #overlay-panel { touch-action:pan-y }
+#hud button:focus-visible,.modal button:focus-visible { outline:2px solid #ffe19b;outline-offset:-3px }
+#hud .tb-group, #toolbar, #hud .sheet, #mission, #inspector, #spell-dock {
+  border-radius:2px;
+  border-color:#926b41;
+  border-block-color:#d1a361 #795235;
+}
+#hud :is(.sheet-head,.insp-head,#mission-head), #studio-side .panel-head {
+  background:var(--gold-edge) bottom/100% 1px no-repeat,
+    linear-gradient(105deg,#52151c,#27151e 46%,#13121b);
+  border-radius:0;
+}
+#hud :is(.sheet-head > span:first-child,.mission-title,.build-group h3,#insp-name),
+#studio-model-name,.modal-panel h2,#overlay-panel h1,.help-sec h3,#studio-side .panel-head {
+  font-family:var(--title);font-weight:700;letter-spacing:.045em;
+}
+#hud .sheet-head > span:first-child {display:flex;align-items:center;gap:8px}
+#hud .sheet-head > span:first-child::before,.chapter::before {
+  content:'';display:block;width:22px;height:24px;
+  background:url('/art/brand/crest.webp') center/contain no-repeat;
+}
+#hud .chip + .chip {box-shadow: -1px 0 #d8ac7026}
+#hud .chip-num {letter-spacing:.015em}
+#hud .chip-body .meter {height:4px;border-radius:0;clip-path:polygon(3px 0,100% 0,calc(100% - 3px) 100%,0 100%)}
+#hud .tb-controls {gap:1px}
+#speed-bar button { font:700 13px system-ui }
+#speed-bar button[aria-pressed=true]:not([data-speed="0"]),
+#hud #btn-focus[aria-pressed=true],#menu #menu-focus[aria-pressed=true] {
+  background:#223d39;color:#9ef5d2;box-shadow:inset 0 -2px #61baa4;border:1px solid #418071;
+}
+#btn-menu { color:var(--gold); background:#bb7e3314 }
+#wave-line {background:#0f1017ef; border:1px solid #997449; border-radius:1px;box-shadow:0 3px 10px #0008}
+#wave-line::after {content:'›';font:700 18px/1 Georgia;color:#f1c47f}
+#hud #mentor {
+  align-items:center;
+  background:linear-gradient(90deg,#090910eb,#151119f2 75%,#0b0b11de);
+  color:#f2e5d0;border:0;border-left:2px solid #cc994c;border-radius:0;box-shadow:0 3px 10px #0005;
+}
+#mentor-dismiss {min-width:28px;min-height:28px}
+#mission.collapsed #objective-value,#mission:not(.collapsed) #mission-count {display:none}
+#mission.collapsed #mission-head {
+  background:linear-gradient(90deg,#ffbc54,#ffeac0) left bottom/var(--progress,0%) 2px no-repeat,
+    linear-gradient(110deg,#39121e,#18141c 83%);
+}
+#mission-count {margin-left:auto;color:#ffe3a7;font-size:12px;font-weight:650}
+#mission.collapsed {width:148px}
+#mission-action,#cancel-placement {
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  font:650 12px/1.25 system-ui;color:#ffe3ab;border:1px solid #a77541;
+  background:linear-gradient(#503425,#281b1b);min-height:36px;
+}
+#mission-action {width:calc(100% - 16px);margin:0 8px 8px}
+#mission-action .ic,#cancel-placement .ic {width:18px;height:18px}
+#mission-action::after {content:'›';font:700 18px/1 Georgia}
+#mission.collapsed #mission-action,body.sheet-open #cancel-placement,body.sheet-open #touch-hint {display:none}
+#mission-action:hover,#cancel-placement:hover {border-color:var(--gold);color:white}
+#mission .goal {margin-top:6px;padding-top:6px}
+#mission .step-label {font-size:12px}
+#minimap {border:2px solid #c49b5f;border-radius:1px;box-shadow:0 0 0 3px #100d10,0 0 0 4px #82623a,0 5px 14px #000b}
+#minimap-tools button {border-radius:2px;background:#12111aef;border-color:#937144}
+#pan-zone {background:radial-gradient(#311d26,#100e16);color:#ffe2a7;border:3px double #e1b36e}
+body.focus-mode #hud :is(#mission,#minimap-wrap,#mentor:not(.immediate),#spell-dock,#touch-hint,#hover-info),
+body.sheet-open #hud :is(#mission,#mentor:not(.immediate),#spell-dock,#hover-info,#inspector,#minimap-wrap) {display:none}
+#cancel-placement {
+  position:absolute;bottom:calc(88px + var(--safe-b));left:50%;transform:translateX(-50%);
+  z-index:9;min-width:135px; padding:4px 14px;box-shadow:0 3px 12px #0009;
+}
+#cancel-placement span:last-child {display:flex;color:#ffd3a4;border-left:1px solid #ffd3a46e;padding-left:8px}
+#hud:has(#cancel-placement:not([hidden])) #hover-info {bottom:calc(130px + var(--safe-b))}
+
+/* A fixed slot for each command prevents targets shifting during combat. */
+#toolbar {gap:5px}
+#toolbar .tb-seg + .tb-seg {padding-left:5px}
+#toolbar .tbtn {border-radius:2px}
+#toolbar .tbtn:not(.active,.open) {background:linear-gradient(#ffffff09,transparent);border-color:transparent}
+#toolbar .sheet-toggle:not(.active,.open) {background:linear-gradient(#44322580,#1d181a);border-color:#c3985e47}
+#toolbar .tbtn:is(.active,.open),#hud .sheet .card.active,#hud .tab.active,
+#hud .sheet :is(#build-groups,#roster-filters,#book-tools) button[aria-pressed=true],#menu .seg button.active {
+  background:var(--ruby);border-color:#e5b66f;color:#fff3cf;
+  box-shadow:inset 0 1px #ffb37266,inset 0 -2px #c28d49;
+}
+#toolbar .tbtn:is(.active,.open)::after {
+  content:'';position:absolute;bottom:0;left:50%;width:6px;height:6px;
+  background:#fff0a4;transform:translate(-50%,50%) rotate(45deg);box-shadow:0 0 6px #ff9511;
+}
+#toolbar .tbtn-label {font-size:11px;font-weight:600}
+#toolbar kbd,#spell-dock kbd {background:none;border:0;box-shadow:none;padding:0 2px;color:#e0c18d}
+#spell-dock {gap:3px;padding:4px}
+#spell-dock .sbtn {width:47px;height:47px;border-radius:2px;background:linear-gradient(140deg,#272940,#141423);border-color:#82779961}
+#spell-dock .sbtn.locked {background:#09090d;border-color:transparent}
+#spell-dock .sbtn.locked .price {display:none}
+#spell-dock .sbtn.armed {border-color:var(--ok);box-shadow:inset 0 -3px var(--ok)}
+#spell-dock .sbtn .price {font-size:10px}
+#spell-dock .sbtn-ic {transform:translateY(-2px)}
+@media (min-width:901px) and (pointer:fine) {
+  #toolbar {padding:6px 12px;bottom:calc(10px + var(--safe-b))}
+  #toolbar .tbtn {min-width:clamp(56px,5.2vw,80px)}
+  #toolbar .worker-btn {min-width:84px}
+  #toolbar .worker-btn .tbtn-ic {margin-left:14px}
+  #toolbar .tbtn-label {font:700 11px var(--title);letter-spacing:.025em}
+  #tb-stats .chip {min-width:0;padding-inline:clamp(5px,.75vw,14px);gap:6px}
+  #tb-stats .chip-cap {font-size:9px}
+  #tb-stats .chip-sub {font-size:11px}
+  #tb-stats .chip-num {font-size:16px}
+  #minimap {width:clamp(138px,13vw,186px);height:clamp(138px,13vw,186px)}
+  #mission {width:212px}
+  #mentor {font-size:13px;padding:3px 7px;max-width:calc(100vw - 540px)}
+  #wave-line {max-width:calc(100vw - 540px)}
+  #minimap-tools button {width:28px;height:26px}
+  #hud .sheet {bottom:calc(89px + var(--safe-b))}
+}
+@media (min-width:901px) and (max-width:1130px) and (pointer:fine) {
+  #tb-stats .chip-sub,#tb-stats .chip-cap {display:none}
+  #tb-stats .chip {padding-inline:7px}
+  #tb-stats .chip-num {font-size:14px}
+  #toolbar .tbtn {min-width:50px;padding-inline:5px}
+  #toolbar .worker-btn {min-width:74px}
+  #minimap-wrap {bottom:calc(90px + var(--safe-b))}
+  #mission-body {max-height:calc(100dvh - 417px - var(--safe-t) - var(--safe-b))}
+}
+
+/* Keep lists compact. Show the arithmetic only while planning, or for a warning. */
+#price-controls {display:flex;align-items:center;gap:5px}
+#build-estimate #plan-toggle {border-color:#89673e;color:#ffe3a2;background:#271e19}
+#build-estimate #plan-toggle[aria-expanded=true] {background:#593123}
+#build-estimate:not(:has(#plan-toggle[aria-expanded=true])) + #build-body .card:not(.risk):not(:has(.free)) .estimate-line {display:none}
+#build-body .card {min-height:42px}
+#build-body .card-ic {background:none;box-shadow:none}
+#build-body .card-name,#spells-body .sbtn-name {font:650 13px/1.18 system-ui}
+#build-body .build-cards {gap:4px}
+#hud .sheet .build-group .card:not(.active),#hud .sheet .roster-row:not(.sel,.hurt),
+#hud .sheet .room-entry:not(.ready),#hud .sheet .attract {
+  background:linear-gradient(100deg,#d0bdff0b,transparent),#191921;border:1px solid #c2ae9630;border-radius:2px;
+}
+#hud .sheet .build-group .card:not(.active):hover,#hud .sheet .roster-row:hover {background:#33272a;border-color:#c69c61}
+#hud .sheet .build-group .card.short .price {color:#ff978c}
+#hud .sheet-head {padding:6px 10px;min-height:42px}
+#hud .sheet-close,#hud #insp-close,.modal-close {border-radius:2px;background:#08070c65;color:#ffe3b1;border-color:#dfb57855}
+#hud .sheet :is(button,select) {border-radius:3px}
+#hud :is(#book-tools,#roster-filters,#build-groups) button:not([aria-pressed=true]) {background:#0f1016;border-color:#504548;color:#e3d9c9}
+#hud #spells-body .sbtn {border-radius:3px;background:linear-gradient(130deg,#26263b,#141420)}
+#hud #spells-body .sbtn.locked {background:#111116}
+#hud #spells-body .sbtn:not(.locked,.short,.cooling) {border-left:2px solid #65d6cf}
+#hud #spells-body .sbtn.reading {border-color:#fed479}
+#hud #spells-body .sbtn.armed {border-color:#67ffda}
+#hud .sheet #book-footer {background:#07080e66;color:#e5dbc7}
+#hud #inspector .insp-head {border-color:#cb9e57}
+#hud #insp-actions button:not(:disabled):hover {border-color:var(--gold)}
+#studio-top {background:linear-gradient(#0d0a10fa,#180f18d6,transparent)}
+#studio .studio-item.on,#studio .studio-pose.on,#studio-spin.on {background:var(--ruby);border-color:#dca95e;box-shadow:none;color:#fff2ca}
+
+/* Briefings and pause screens share the title screen's cut ruby action. */
+body.briefing #overlay {
+  background:linear-gradient(90deg,#070609 0%,#0d0b10f2 27%,#100e12bf 43%,transparent 72%),
+    linear-gradient(#08050b8a,transparent 38%,#08040980);
+}
+body.briefing .chapter {font:700 12px var(--title);letter-spacing:.18em}
+body.briefing #overlay-msg {font:700 clamp(18px,1.7vw,26px)/1.4 Georgia,serif}
+body.briefing .overlay-bullets li {padding:12px 4px;background:none;border-color:#d8ae6940}
+body.briefing .overlay-bullets li:last-child {color:#ffda94;background:linear-gradient(90deg,#ce82311c,transparent)}
+body.briefing .overlay-bullets .ic {flex:none}
+body.briefing #overlay-btn, #menu #menu-resume, #overlay:not([data-tone=warn]) #overlay-btn {
+  position:relative;isolation:isolate;clip-path:var(--notch);
+  background:linear-gradient(#ffecac,#99602c 48%,#ffdf8b 52%,#a67135);
+  font:700 15px/1.3 var(--title);letter-spacing:.07em;
+  color:#fff0cb;border:0;border-radius:0;text-shadow:0 1px 3px black;
+}
+body.briefing #overlay-btn::before,#menu #menu-resume::before,#overlay:not([data-tone=warn]) #overlay-btn::before {
+  content:'';position:absolute;inset:2px;margin:0;clip-path:var(--notch);z-index:-1;
+  background:linear-gradient(#ff956143,transparent 15%,transparent 85%,#21030980),radial-gradient(ellipse,#bb211a,#650912);
+}
+body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.18)}
+#menu #menu-resume::after {content:none}
+#menu .modal-panel,#help .modal-panel,#log .modal-panel,#overlay:not([data-tone=brief]) #overlay-panel {
+  background:linear-gradient(180deg,#2516239c,transparent 55%),var(--metal);
+  padding:20px; border-radius:3px; border-color:#ba8a4d;
+}
+#menu .modal-panel {width:min(440px,100%)}
+#menu .menu-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#menu .menu-list > button {padding:9px 4px;min-height:42px;font:600 13px system-ui;letter-spacing:0}
+#menu :is(#menu-resume,.menu-row,#btn-new-game) {grid-column:1/-1}
+#menu .release {margin-left:6px;letter-spacing:.12em}
+#menu .menu-row {border-block:1px solid var(--line-soft);padding-block:8px}
+#menu .seg button {min-height:32px}
+#menu #btn-new-game {background:#461d202b;border-color:#a0564d8a;color:#ffa497}
+#menu #btn-new-game:hover {background:#541922}
+#menu h2 {display:flex;align-items:center;justify-content:center;gap:7px}
+#menu h2::before,#menu h2::after {content:'';height:1px;flex:1;background:var(--gold-edge)}
+#menu .menu-crest {width:37px}
+.modal-panel,#overlay-panel,#mission-body,#hud .sheet * {scrollbar-width:thin;scrollbar-color:#946838 #0e0d11}
+@media(max-width:800px), (max-aspect-ratio:117/100) {
+  body.briefing #overlay {background:linear-gradient(transparent,#0a080daa 24%,#0e0b11f9 52%,#08070d)}
+  body.briefing .overlay-bullets li {padding-block:9px}
+}
+@media(max-height:565px) {
+  body.briefing #overlay {background:#09070dea}
+  body.briefing #overlay-panel {padding:6px 0}
+  body.briefing .overlay-bullets li {padding:5px 2px;font-size:12px;gap:9px}
+  body.briefing #overlay-msg {font-size:16px}
+  body.briefing #overlay-btn {padding:10px}
+  #menu .modal-panel {width:min(610px,100%);padding:10px 16px}
+  #menu .menu-list {gap:5px;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #menu h2 {margin-bottom:7px;font-size:18px}
+  #menu .menu-list > button {min-height:36px;padding-block:6px}
+  #menu #menu-resume {grid-column:auto}
+  #menu .menu-row {grid-row:3;padding-block:3px}
+  #menu #btn-new-game {grid-column:span 2}
+}
+@media(max-width:480px) {
+  #menu .modal-panel {padding:14px 12px}
+  #menu .seg button {padding-inline:8px}
+  #menu .menu-list > button {font-size:12px}
+}
+
+/* Narrow and touch layouts keep the same command order and avoid safe areas. */
+@media (max-width:900px), (pointer:coarse) {
+  #hud #toolbar {gap:3px;overflow:visible}
+  #toolbar .tb-seg {min-width:0}
+  #toolbar .tb-seg + .tb-seg {padding-left:3px}
+  #toolbar .tbtn-label {font:600 10px/1.1 system-ui;letter-spacing:0}
+  #toolbar .tbtn-ic .ic {width:23px;height:23px}
+  #toolbar .tbtn {gap:2px}
+  #toolbar .worker-btn .tbtn-ic {margin-top:7px}
+  #toolbar .worker-btn .price {top:0;left:50%;transform:translateX(-50%)}
+  #hud .tb-controls {gap:0;padding:2px}
+  #hud .tb-controls button {width:clamp(30px,4.1vw,40px);height:34px}
+  #hud .sheet {width:min(780px,calc(100vw - 14px - var(--safe-l) - var(--safe-r)));left:calc(50% + (var(--safe-l) - var(--safe-r)) / 2)}
+  #hud .sheet-head {min-height:36px;padding:3px 7px;gap:6px}
+  #hud .sheet-head > span:first-child::before {display:none}
+  #hud #roster-sheet .sheet-head > span:first-child {display:none}
+  #hud .sheet-close {width:34px;height:34px}
+  #hud #mission-head {min-height:36px}
+  #hud #mentor {padding:4px 6px;font-size:12px;gap:7px}
+  #cancel-placement {bottom:calc(73px + var(--safe-b));min-width:112px}
+  #hud .sheet #build-body .card-name {font-size:12px}
+  #hud #build-body .card {padding-inline:5px;column-gap:4px}
+  #hud #build-body .card-ic {width:20px}
+  #hud .sheet #build-body .card {min-height:40px}
+  #hud #build-body .price {font-size:11px}
+  #hud #build-estimate button {padding-inline:6px}
+  #hud #build-estimate {gap:4px}
+  #price-controls,.estimate-controls {gap:3px}
+  #mission-body {max-height:calc(100dvh - 411px - var(--safe-t) - var(--safe-b))}
+  #hud #tb-stats .chip {min-width:0}
+}
+@media (max-width:540px) and (min-height:541px) {
+  #hud #toolbar {
+    display:grid;grid-template-columns:1fr 3fr;gap:4px;padding:4px;
+    bottom:calc(5px + var(--safe-b));
+  }
+  #toolbar .tb-seg:first-child {grid-column:1/-1}
+  #toolbar .tb-seg + .tb-seg {border:0;padding:0}
+  #toolbar .tbtn {height:45px;min-width:0;padding:2px;gap:1px}
+  #toolbar .tbtn-label {display:block;font-size:11px}
+  #toolbar .worker-btn .tbtn-ic {margin:0 18px 0 0}
+  #toolbar .worker-btn .price {top:9px;left:calc(50% + 14px);font-size:10px}
+  #hud :is(.sheet,#roster-sheet,#inspector,#minimap-wrap) {bottom:calc(116px + var(--safe-b))}
+  #hud #mission {bottom:calc(240px + var(--safe-b));width:151px}
+  #hud #mission:not(.collapsed) {width:min(234px,calc(100vw - 18px));bottom:calc(116px + var(--safe-b))}
+  #mission:not(.collapsed) ~ #minimap-wrap {display:none}
+  #mission-body {max-height:calc(100dvh - 346px - var(--safe-t) - var(--safe-b))}
+  #mission-head {padding-inline:6px}
+  #hud #minimap {width:112px;height:112px}
+  #hud #pan-zone {bottom:calc(183px + var(--safe-b))}
+  #hud #minimap-tools button {height:35px;width:35px}
+  #hud #touch-hint {display:none}
+  #hud #cancel-placement {right:calc(7px + var(--safe-r));left:auto;transform:none;bottom:calc(119px + var(--safe-b))}
+  #hud #hover-info,#hud:has(#cancel-placement:not([hidden])) #hover-info {bottom:calc(285px + var(--safe-b))}
+  #hud #inspector {max-height:calc(100dvh - 255px - var(--safe-t) - var(--safe-b))}
+  #hud :is(#roster-sheet,#build-sheet,#spells-sheet) {max-height:min(66dvh,calc(100dvh - 250px - var(--safe-t) - var(--safe-b)))}
+  #hud #tb-stats .chip-sub:not(#payday-due) {display:none}
+  #hud .tb-controls {width:100%}
+  #hud #speed-bar {flex:4}
+  #hud .tb-controls button {width:auto;flex:1;min-width:0;height:35px}
+  #hud #wave-line {top:calc(95px + var(--safe-t));min-height:31px}
+  #hud #mentor {top:calc(131px + var(--safe-t))}
+  #hud #alerts {top:calc(181px + var(--safe-t))}
+  #hud .sheet #build-body {padding-inline:6px;gap:5px}
+}
+@media (max-height:540px) {
+  #hud #mission-body {max-height:calc(100dvh - 244px - var(--safe-t) - var(--safe-b))}
+  #hud #mission-head {min-height:30px;padding:5px 6px}
+  #hud #mission-action {min-height:32px;margin-bottom:4px}
+  #hud #tb-stats .chip-sub {display:none}
+  #hud #tb-stats .chip {padding-inline:2px}
+  #hud #wave-line {min-height:28px}
+  #hud #mentor {font-size:11px}
+  #hud .sheet .sheet-head {min-height:33px;padding-block:1px}
+  #hud .sheet-close {height:30px}
+  #hud #build-body .card {min-height:36px}
+  #hud #build-estimate button {min-height:30px}
+  #hud #build-estimate {flex-wrap:nowrap}
+  #hud #build-budget {min-width:0}
+  #hud #build-sheet #build-body:not(.focused) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #hud #build-sheet {max-height:calc(100dvh - 120px - var(--safe-b) - var(--safe-t))}
+  #hud #mission:not(.collapsed) {bottom:calc(73px + var(--safe-b))}
+}
+@media (max-height:540px) and (min-width:640px) and (max-width:739px) {
+  #hud .tb-controls button {width:30px}
+  #hud #tb-stats .chip {gap:2px}
+}
+@media (max-width:360px) {
+  #hud .sheet #build-body .card {grid-template-columns:18px minmax(0,1fr) auto;padding-inline:3px;gap:3px}
+  #hud #build-estimate button {font-size:10px;padding-inline:4px}
+  #hud #build-estimate #estimate-qty {font-size:10px}
+  #hud #build-body .card-name {font-size:11px}
+  #hud .tb-controls #speed-bar {padding-right:2px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #hud *, .modal, #overlay, .overlay-sigil {animation:none;transition:none}
+}
+@media (min-width:901px) and (max-height:540px) and (pointer:fine) {
+  #hud #mission.collapsed {bottom:calc(198px + var(--safe-b))}
+  #hud #minimap-wrap {bottom:calc(87px + var(--safe-b))}
+  #hud #minimap {width:100px;height:100px}
+  #hud #wave-line {top:calc(67px + var(--safe-t))}
+  #hud #mentor {top:calc(101px + var(--safe-t))}
+}

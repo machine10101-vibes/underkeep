@@ -113,6 +113,7 @@ with sync_playwright() as pw:
         document.querySelector('#menu-home').click()""")
     page.wait_for_url(HOME)
     expect(launch).to_have_text('Continue')
+    expect(page.locator('.intro .saved')).to_contain_text('717 gold')
     expect(page.locator('#audio')).to_have_attribute('aria-pressed','false')
     page.set_viewport_size(dict(width=1280,height=720))
     page.click('.launch')

@@ -45,6 +45,16 @@ window.addEventListener('pageshow', event => {
   }
   const save = loadSave(40, 40);
   find('.launch span').textContent = save?.gameOver ? 'View result' : save ? 'Continue' : 'Play now';
+  const intro = find('.intro p');
+  if (save) {
+    const layout = { basin: 'Basin', cleft: 'Cleft', stair: 'Stair' }[save.layout ?? 'basin'];
+    intro.classList.add('saved');
+    intro.innerHTML = '<strong>' + layout + '</strong><br>' +
+      Math.floor(save.gold) + ' gold &nbsp; · &nbsp; ' + (save.wavesCleared ?? 0) + ' / ' + WIN_WAVES + ' raids repelled';
+  } else {
+    intro.classList.remove('saved');
+    intro.innerHTML = 'Raise an army beneath the earth.<br>Defend the Dungeon Heart.';
+  }
   if (save?.gameOver) find('small').textContent = save.won ? 'Victory' : 'Defeat';
   else if (save) find('small').textContent = 'Saved on this device';
   else find('small').innerHTML = installed ? 'Offline play <i></i> Automatic updates' : 'Free to play <i></i> Browser or Android';

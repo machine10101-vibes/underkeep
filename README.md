@@ -6,6 +6,8 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 76 · Interface** uses a labeled two-row toolbar on portrait phones. Open Mission for the next action, or use the focus button beside Menu (F2) to hide the minimap, checklist, tips and spell shortcuts. Immediate feedback and raid warnings stay available. Build → Plan costs estimates several tiles. Done resets the estimate to one tile. Select a building to close the panel and tap its name above the toolbar to cancel placement. Roster now includes Rooms and Recruits.
+
 **Pass 75 · Android 1.2.2** protects saves across tabs and checkpoints Hand actions and move orders. Timed effects continue during transport. Wagerden and Temple clocks keep partial seconds. Older keeps use a connected raid entrance and exit, with additional backup recovery checks.
 
 **Pass 74 · Android 1.2.1** protects the starter gold veins and gem seam on new maps. Back returns a held creature safely. Raid warnings, save recovery, and interrupted dialogs now survive more edge cases. The launcher is unchanged.

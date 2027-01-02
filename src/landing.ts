@@ -17,6 +17,13 @@ if (installed) {
   const eyebrow = find('.eyebrow');
   const pass = eyebrow.textContent?.split('·').pop()?.trim();
   eyebrow.textContent = version ? `APK ${version} · ${pass}` : `Older APK · ${pass}`;
+  if (navigator.userAgent.includes('UnderkeepLauncherInfo/1')) {
+    const details = document.createElement('a');
+    details.href = './launcher-info';
+    details.textContent = eyebrow.textContent;
+    details.setAttribute('aria-label', eyebrow.textContent + ' · Inspect installed launcher icon');
+    eyebrow.replaceChildren(details);
+  }
 }
 const sound = find('#audio');
 function showSound() {

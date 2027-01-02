@@ -30,19 +30,20 @@ if os.getenv('BUILD_TOOLS'):
     badging = dump('badging')
     assert f"name='online.underkeep.game' versionCode='{info['code']}' versionName='{info['version']}'" in badging
     assert f"application: label='Underkeep' icon='{icons[0]}'" in badging
-    activities = [line for line in badging.splitlines() if line.startswith('launchable-activity:')]
-    assert len(activities) == 1 and "name='online.underkeep.game.UnderkeepAppLauncher'" in activities[0]
-    assert f"icon='{icons[0]}'" in activities[0]
     compiled = dump('xmltree', '--file', 'AndroidManifest.xml')
-    assert compiled.count('android.intent.category.LAUNCHER" (Raw:') == 1
-    assert 'E: activity-alias' not in compiled
-    assert 'android.intent.action.MY_PACKAGE_REPLACED' in compiled and '".LauncherRefresh"' in compiled
+    aliases = compiled.split('E: activity-alias ')[1:]
+    assert len(aliases) == 2
+    for section, name, enabled in zip(aliases, ('UnderkeepAppLauncher','DungeonHeart'), ('true','false')):
+        assert f'".{name}"' in section and '".GameActivity"' in section
+        assert any('android:enabled(' in line and line.endswith('=' + enabled) for line in section.splitlines())
+        assert 'android.intent.category.LAUNCHER"' in section and 'android.intent.action.MAIN"' in section
+    assert 'android.intent.action.MY_PACKAGE_REPLACED' not in compiled
     resources = dump('resources')
     icon, = [line.split()[1] for line in resources.splitlines() if ' mipmap/dungeon_heart' in line]
     assert icon not in ('0x7f030000', '0x7f030001', '0x7f030010')
     refs = [line for line in compiled.splitlines() if 'android:icon(' in line or 'android:roundIcon(' in line]
-    assert len(refs) == 3 and all('=@' + icon in line for line in refs)
-    print('Verified direct application, round and launcher logo, original PNG bytes and update receiver')
+    assert len(refs) == 4 and all('=@' + icon in line for line in refs)
+    print('Verified application, round and both launcher icons, exact PNG bytes and a single enabled alias')
 download = (dist/'underkeep-game.zip').read_bytes()
 assert hashlib.sha256(download).hexdigest() == info['game']
 with tempfile.TemporaryDirectory() as tmp:
@@ -55,8 +56,10 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                  args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
     previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
-    version = os.getenv('UNDERKEEP_PREVIOUS_VERSION', '1.1.6') if previous else info['version']
+    version = os.getenv('UNDERKEEP_PREVIOUS_VERSION', '1.1.7') if previous else info['version']
     agent = 'Mobile WebView UnderkeepAPK/' + version
+    if not previous:
+        agent += ' UnderkeepLauncherInfo/1'
     if version in ('1.1.4', '1.1.5'):
         agent += ' UnderkeepIcon/1'
     page = browser.new_page(user_agent=agent, has_touch=True, viewport={'width':844, 'height':390})
@@ -76,6 +79,7 @@ with sync_playwright() as pw:
     page.route('**/*', serve)
     page.goto(HOME)
     assert page.locator('.apk').is_hidden()
+    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == (0 if previous else 1)
     if not previous:
         assert page.locator('#app-icon').count() == 0
     page.evaluate("document.querySelector('.launch').click()")
@@ -90,6 +94,7 @@ with sync_playwright() as pw:
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
+    assert page.locator('.eyebrow a[href="./launcher-info"]').count() == (0 if previous else 1)
     assert 'pass 73' in label
     assert 'apk ' + version in label, label
     assert page.locator('#app-icon, a[href="./app-icon"]').count() == 0

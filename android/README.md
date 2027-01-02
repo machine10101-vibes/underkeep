@@ -1,14 +1,14 @@
 # Underkeep for Android
 
-[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.7.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
+[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.8.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
 
 The signed APK includes an offline copy of the home screen and game. The app uses its own local save storage, separate from the browser. Keep the app installed when upgrading to retain that save. The Back button opens the game menu. Use **Save & return home** to leave a dungeon.
 
 ## Launcher icon
 
-Version 1.1.7 uses the exact 512-pixel artwork in `public/art/brand/stacked.png`. The build verifies that the APK contains those bytes. The launcher keeps the 1.1.6 component name and drops the obsolete activity aliases. An old home-screen tile targeting a retired activity may need to be replaced from the app drawer. No shortcut is created by the game.
+Android 1.1.8 supplies the same full-color `public/art/brand/stacked.png` for the app, round icon and both launcher aliases. The APK build checks the PNG byte for byte. Unlike 1.1.7, which left the resolved activity unchanged, the first launch after an upgrade switches the active launcher alias from `.UnderkeepAppLauncher` to `.DungeonHeart`. Both point to the same game. Android 13+ applies both changes atomically. Older systems enable the replacement first and can finish an interrupted switch on the next launch. A fresh install keeps its initial alias.
 
-On package replacement, Android receives a request to explicitly enable the already-enabled launcher component. The first launch restores the enabled manifest default. If the replacement broadcast is skipped, the first two launches perform the two steps. Both states preserve a single launchable activity. An OEM icon override can still take precedence.
+The Home app may remove a folder tile bound to the previous alias. In that case drag Underkeep back from the drawer. No pinned shortcut is requested. Tap the APK version on the title screen to see the active Android launcher entry, the image returned by LauncherActivityInfo and the default Home app. These details stay on the device. This cannot show a private cached or themed image inside another launcher. If the drawer differs, check the Home app's icon settings. Do not clear Home storage or game data.
 
 ## Automatic updates
 
@@ -27,3 +27,5 @@ Use Node 22, Python 3, a JDK, Android SDK platform 35, Build Tools 35.0.0 and th
 5. Check the deployed download and launch on Android. For a native upgrade, test an in-place install over the previous release with a saved dungeon.
 
 The v1.0.0 signer certificate SHA-256 is `f793d81bd7b6ac91a40bc3987196823d45065381729481fa4e8b72c9e9836568`.
+
+For the 1.1.7 upgrade regression, start a test emulator with 1.1.7 installed and run `bash scripts/verify-launcher-upgrade.sh emulator-5554` with its actual serial. It installs the local release over the old version, checks the UID, opens the app and requires exactly one resolved launcher activity with the new name. Inspect the drawer and home screen separately because a successful package query cannot verify another app's displayed pixels.

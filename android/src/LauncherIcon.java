@@ -6,61 +6,71 @@ import android.content.*;
 import android.content.pm.*;
 import android.graphics.drawable.Drawable;
 import android.os.Process;
-import android.provider.Settings;
 import android.util.Log;
+import android.view.Gravity;
+import android.widget.*;
+import java.io.*;
 import java.util.List;
-import static android.content.pm.PackageManager.*;
+import java.util.zip.*;
 
+/** Compare the installed APK bytes with the Android launcher lookup locally. */
 final class LauncherIcon {
-    // Preserve the existing registration. Only repair a pre-Android 13 test
-    // installation interrupted between the two writes in 1.1.8.
-    static void reconcile(Activity game) {
-        PackageManager pm = game.getPackageManager();
-        String pkg = game.getPackageName();
-        ComponentName primary = new ComponentName(pkg, pkg + ".UnderkeepAppLauncher");
-        ComponentName alternate = new ComponentName(pkg, pkg + ".DungeonHeart");
-        try {
-            boolean primaryActive = pm.getComponentEnabledSetting(primary) != COMPONENT_ENABLED_STATE_DISABLED;
-            boolean alternateActive = pm.getComponentEnabledSetting(alternate) == COMPONENT_ENABLED_STATE_ENABLED;
-            if (primaryActive && alternateActive)
-                pm.setComponentEnabledSetting(alternate, COMPONENT_ENABLED_STATE_DEFAULT, DONT_KILL_APP);
-        } catch (RuntimeException e) {
-            Log.w("Underkeep", "Unable to reconcile launcher entries", e);
+    private static Drawable packagedIcon(Activity game) {
+        // Bypass PackageManager, resource caches and theme overrides for this column.
+        try (ZipFile apk = new ZipFile(game.getPackageCodePath())) {
+            ZipEntry png = apk.getEntry("res/mipmap-xxxhdpi-v4/fortress.png");
+            if (png != null) {
+                try (InputStream in = apk.getInputStream(png)) {
+                    return Drawable.createFromStream(in, "fortress.png");
+                }
+            }
+        } catch (IOException e) {
+            Log.w("Underkeep", "Cannot inspect the installed APK", e);
         }
+        return null;
     }
 
-    // Show the image Android actually supplies to launchers, never a bundled
-    // preview. No device details are sent to the WebView or off the phone.
+    private static void column(LinearLayout row, String label, Drawable icon) {
+        Context game = row.getContext();
+        int size = Math.round(72 * game.getResources().getDisplayMetrics().density);
+        LinearLayout panel = new LinearLayout(game);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER);
+        ImageView image = new ImageView(game);
+        image.setImageDrawable(icon);
+        panel.addView(image, size, size);
+        TextView title = new TextView(game);
+        title.setGravity(Gravity.CENTER);
+        title.setText(icon == null ? label + "\nUnavailable" : label);
+        panel.addView(title);
+        row.addView(panel, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
     static void show(Activity game) {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(game)
-            .setTitle("Android launcher icon").setPositiveButton("Done", null);
         String home = "System default";
         String details = "Launcher entry unavailable";
+        Drawable icon = null;
         try {
             LauncherApps apps = game.getSystemService(LauncherApps.class);
             List<LauncherActivityInfo> entries = apps.getActivityList(game.getPackageName(), Process.myUserHandle());
             if (!entries.isEmpty()) {
                 LauncherActivityInfo entry = entries.get(0);
-                Drawable image = entry.getIcon(game.getResources().getDisplayMetrics().densityDpi);
-                if (image != null) dialog.setIcon(image);
                 details = entry.getComponentName().getShortClassName() + " (" + entries.size() + " active)";
+                icon = entry.getIcon(game.getResources().getDisplayMetrics().densityDpi);
             }
             Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
             PackageManager pm = game.getPackageManager();
-            ResolveInfo owner = pm.resolveActivity(intent, MATCH_DEFAULT_ONLY);
+            ResolveInfo owner = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
             if (owner != null && !"android".equals(owner.activityInfo.packageName))
                 home = owner.loadLabel(pm) + " (" + owner.activityInfo.packageName + ")";
         } catch (RuntimeException e) {
             Log.w("Underkeep", "Launcher details unavailable", e);
         }
-        dialog.setMessage("Android entry " + details + "\nHome app · " + home +
-            "\n\nIf the image above differs from the drawer, check the Home app’s icon theme. Keep your game and Home app data intact.");
-        Intent preferences = new Intent(Settings.ACTION_HOME_SETTINGS);
-        if (preferences.resolveActivity(game.getPackageManager()) != null)
-            dialog.setNeutralButton("Home settings", (d,i) -> {
-                try { game.startActivity(preferences); }
-                catch (ActivityNotFoundException | SecurityException ignored) {}
-            });
-        dialog.show();
+        LinearLayout row = new LinearLayout(game);
+        column(row, "Installed APK", packagedIcon(game));
+        column(row, "Android launcher", icon);
+        new AlertDialog.Builder(game).setTitle("Underkeep icon")
+            .setMessage(details + "\nHome app · " + home)
+            .setView(row).setPositiveButton("Done", null).show();
     }
 }

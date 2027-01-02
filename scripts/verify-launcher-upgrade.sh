@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise a signed, in-place upgrade on a test emulator with 1.1.7 or 1.1.8 installed.
+# Exercise a signed, in-place upgrade on a test emulator with an older Underkeep release installed.
 # Never uninstall or clear data. Pass the emulator serial as the first argument.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,23 +19,27 @@ snapshot() {
 }
 before=$(snapshot)
 echo "$before"
-grep -Eq 'versionName=1\.1\.[78]$' <<< "$before"
+grep -Eq 'versionName=1\.(0\.0|1\.[0-9])$' <<< "$before"
 original=$(query)
-[[ "$original" == .UnderkeepAppLauncher || "$original" == .DungeonHeart ]]
+case "$original" in
+  .KeepActivity|.UnderkeepLauncher|.UnderkeepAppLauncher|.DungeonHeart) ;;
+  *) echo "Unexpected launcher before update: $original" >&2; exit 1;;
+esac
 device install --no-streaming -r public/downloads/Underkeep.apk
 after=$(snapshot)
 echo "$after"
-grep -Fq 'versionName=1.1.9' <<< "$after"
+grep -Fq 'versionName=1.2.0' <<< "$after"
 id=$(grep 'userId=' <<< "$before")
 [[ -n "$id" && "$id" == "$(grep 'userId=' <<< "$after")" ]]
-device shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
-for i in {1..40}; do
-  active=$(query)
-  if [[ "$active" == "$original" ]]; then
-    echo "Only $pkg/$active resolves after first launch"
+[[ $(query) == .KeepActivity ]]
+device shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
+for i in {1..45}; do
+  if device shell dumpsys activity activities | grep -F 'mResumedActivity' | grep -F "$pkg/.KeepActivity"; then
+    [[ $(query) == .KeepActivity ]]
+    echo "The original KeepActivity is resumed and is the only launcher."
     exit 0
   fi
-  sleep 3
+  sleep 2
 done
-echo "Unexpected launcher list after update: $active" >&2
+echo 'The launcher did not resume KeepActivity.' >&2
 exit 1

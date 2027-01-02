@@ -62,6 +62,11 @@ with sync_playwright() as pw:
         assert not errors,errors
         browser.close()
         raise SystemExit(0)
+    if os.getenv("UNDERKEEP_LONG_SESSION") == "1":
+        print(page.evaluate(Path(__file__).with_name("verify-long-session.js").read_text()))
+        assert not errors, errors
+        browser.close()
+        raise SystemExit(0)
     # Opt in to a full, independently seeded three-raid campaign on one map.
     layout = os.getenv("UNDERKEEP_CAMPAIGN")
     if layout:
@@ -298,6 +303,7 @@ with sync_playwright() as pw:
     results += page.evaluate(Path(__file__).with_name("verify-greater.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-keeper-hud.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-checkpoints.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-session.js").read_text())
     assert not errors, errors
     # Preview commands must neither load nor replace either player slot.
     slots = "() => ['underkeep-save-v1','underkeep-save-v1-previous'].map(k=>localStorage.getItem(k))"

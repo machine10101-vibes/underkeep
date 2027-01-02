@@ -19,7 +19,7 @@ snapshot() {
 }
 before=$(snapshot)
 echo "$before"
-grep -Eq 'versionName=1\.(0\.0|1\.[0-9]|2\.0)$' <<< "$before"
+grep -Eq 'versionName=1\.(0\.0|1\.[0-9]|2\.[01])$' <<< "$before"
 original=$(query)
 case "$original" in
   .KeepActivity|.UnderkeepLauncher|.UnderkeepAppLauncher|.DungeonHeart) ;;
@@ -28,7 +28,7 @@ esac
 device install --no-streaming -r public/downloads/Underkeep.apk
 after=$(snapshot)
 echo "$after"
-grep -Fq 'versionName=1.2.1' <<< "$after"
+grep -Fq 'versionName=1.2.2' <<< "$after"
 id=$(grep 'userId=' <<< "$before")
 [[ -n "$id" && "$id" == "$(grep 'userId=' <<< "$after")" ]]
 entry=$(query)

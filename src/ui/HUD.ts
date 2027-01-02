@@ -75,6 +75,7 @@ export interface InspectorAction {
 }
 
 export interface InspectorData {
+  roomNav?: boolean;
   kind: string;
   job: string;
   hp: number;
@@ -97,6 +98,7 @@ export interface InspectorData {
 }
 
 export interface RoomRow {
+  group: 'economy' | 'forces' | 'arcane';
   id: number;
   name: string;
   icon: string;
@@ -651,6 +653,18 @@ export class HUD {
   /* -------------------------------------------------------------- wiring */
 
   private bindChrome(): void {
+    const groups = byId('room-groups')!;
+    groups.onclick = e => {
+      const button = (e.target as HTMLElement).closest('button');
+      if (!button) return;
+      if (button.id === 'rooms-wages') this.onReserve?.();
+      else {
+        const enable = button.getAttribute('aria-pressed') !== 'true';
+        groups.querySelectorAll('[data-group]').forEach(b => b.setAttribute('aria-pressed',String(b===button && enable)));
+        byId('room-list')!.scrollTop = 0;
+      }
+      this.onRosterOpen?.();
+    };
     for (const id of ['rooms-ready','rooms-blocked','rooms-largest']) {
       const button = byId(id)!;
       button.onclick = () => {
@@ -1077,6 +1091,14 @@ export class HUD {
     return false;
   }
 
+  returnToRooms(id: number): void {
+    this.showSheet('roster');
+    this.setRosterTab('rooms');
+    const row = byId('room-list')!.querySelector<HTMLElement>(`[data-room-id="${id}"]`);
+    row?.focus({preventScroll:true});
+    row?.scrollIntoView({block:'nearest'});
+  }
+
   openRoster(): void {
     this.showSheet('roster');
   }
@@ -1097,21 +1119,30 @@ export class HUD {
     return this.isRosterOpen() && !byId('room-directory')!.hidden;
   }
 
-  updateRooms(all: RoomRow[], stock: {food:number; cap:number; mana:number; gold:number; kits:number}): void {
+  updateRooms(all: RoomRow[], stock: {food:number; cap:number; mana:number; gold:number; kits:number; due:number; reserve:boolean; short:number}): void {
     const list = byId('room-list')!;
+    const wages = byId('rooms-wages')!;
+    wages.setAttribute('aria-pressed',String(stock.reserve));
+    wages.classList.toggle('short',stock.short>0);
+    setText(wages,stock.short ? (stock.reserve ? 'Held · ' : 'Off · ') + stock.short + 'g short' :
+      (stock.reserve ? 'Wages held ' : 'Reserve ') + stock.due + 'g');
+    wages.setAttribute('aria-label',`Reserve payroll of ${stock.due} gold, ${stock.reserve?'on':'off'}. Short by ${stock.short} gold.`);
     const values = [stock.food + '/' + stock.cap,stock.mana,stock.gold,stock.kits];
     byId('room-stock')!.querySelectorAll('b').forEach((el,i) => setText(el,String(values[i])));
     const actions = (r: RoomRow) => [r.order,r.support].filter((a): a is InspectorAction => !!a);
     const ready = (r: RoomRow) => actions(r).some(a => !a.disabled);
     const only = byId('rooms-ready')!.getAttribute('aria-pressed') === 'true';
     const blocked = byId('rooms-blocked')!.getAttribute('aria-pressed') === 'true';
-    const rows = only ? all.filter(ready) : blocked ? all.filter(r => actions(r).some(a => a.disabled)) : all;
+    const group = byId('room-groups')!.querySelector<HTMLElement>('[data-group][aria-pressed=true]')?.dataset.group;
+    const scope = group ? all.filter(r => r.group === group) : all;
+    const rows = only ? scope.filter(ready) : blocked ? scope.filter(r => actions(r).some(a => a.disabled)) : scope;
     if (byId('rooms-largest')!.getAttribute('aria-pressed') === 'true')
       rows.sort((a,b) => b.tiles-a.tiles || a.id-b.id);
-    const orders = all.flatMap(actions);
+    const orders = scope.flatMap(actions);
     setText(byId('room-count'), `${orders.filter(a=>!a.disabled).length}/${orders.length} orders ready`);
     if (!rows.length) {
-      list.innerHTML = '<div class="roster-empty">' + (only ? 'No orders ready. Tap Ready to see every room.' :
+      list.innerHTML = '<div class="roster-empty">' + (group && !scope.length ? 'No rooms in this group. Tap the group again to see all rooms.' :
+        only ? 'No orders ready. Tap Ready to see every room.' :
         blocked ? 'No blocked orders. Tap Blocked to see every room.' :
         'Build your first room on claimed ground.') + '</div>';
       return;
@@ -1618,6 +1649,7 @@ export class HUD {
         root.dataset.subject = data.kind;
       }
       root.dataset.tone = data.tone ?? 'friend';
+      byId('room-nav')!.hidden = !data.roomNav;
       root.classList.toggle('no-bars', !!data.noBars);
       root.classList.toggle('no-needs', !!data.noNeeds || !!data.worker);
       const ic = byId('insp-ic');

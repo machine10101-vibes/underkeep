@@ -69,7 +69,7 @@
   g.reserveWages=true;
   g.gold=g.paydayDueNow()+74;
   g.inspectorAction('exchange');
-  check(g.mana===75,'exchange preserves wages');
+  check(g.mana===99 && g.gold===g.paydayDueNow()+2,'exchange buys affordable mana and preserves wages');
   g.gold=350;
   g.mana=g.maxMana()-7;
   inspect(-4);

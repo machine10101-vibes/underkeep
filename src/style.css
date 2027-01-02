@@ -1644,3 +1644,44 @@ body.briefing #overlay[data-tone="brief"] #overlay-title {
   height: clamp(36px, min(16vw, 12svh), 96px); color: transparent; text-shadow: none;
   font-size: 1px; line-height: 1;
 }
+
+/* Room management and navigation */
+#room-groups, #room-nav {
+  display:flex; gap:5px; padding:6px 9px 0; flex:none;
+}
+#room-groups button, #room-nav button {
+  flex:1; min-height:36px; padding:4px 6px; border:1px solid #415775; border-radius:6px;
+  background:#142133; color:#c7deef; font:600 12px/1.2 system-ui,sans-serif;
+}
+#room-groups button:hover, #room-nav button:hover { border-color:#8bd9d0; color:#bcfff3; }
+#room-groups button[aria-pressed=true] { background:#204f50; color:#beffea; border-color:#73d3bf; }
+#room-groups #rooms-wages { flex:1.4; border-color:#956c40; color:#ffda99; }
+#room-groups #rooms-wages[aria-pressed=true] { background:#493724; border-color:#e2ae65; }
+#room-groups #rooms-wages.short { color:#ffb69e; }
+#insp-actions:has([data-insp=retool]) [data-insp=sell]:nth-child(odd) { grid-column:1/-1; }
+#room-nav { padding:6px 8px; background:#101c2b; align-items:center; }
+#room-nav button { font-size:23px; padding:0; min-width:42px; }
+#room-nav button[data-insp=directory] { flex:3; color:#f4d29a; font-size:12px; }
+#roster-sheet:has(#room-directory:not([hidden])) { max-height:min(73dvh,calc(100dvh - 150px - var(--safe-b) - var(--safe-t))); }
+@media(max-width:460px) {
+  #room-groups { padding:6px 6px 0; gap:4px; }
+  #room-groups button { font-size:11px; padding:3px; }
+}
+@media(max-height:500px) {
+  #roster-sheet:has(#room-directory:not([hidden])) { max-height:calc(100dvh - 118px - var(--safe-b) - var(--safe-t)); }
+  #room-groups { padding-block:3px 0; }
+  #room-groups button, #room-options button { min-height:30px; padding:3px; }
+}
+@media(min-width:620px) and (max-height:500px) {
+  #inspector:has(#room-nav:not([hidden])) {
+    width:min(568px,calc(100vw - 64px - var(--safe-l) - var(--safe-r)));
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.28fr);
+    grid-template-rows:auto 1fr; align-items:start;
+  }
+  #inspector:has(#room-nav:not([hidden])) .insp-head { grid-column:1; padding-block:5px; }
+  #room-nav { grid-column:2; grid-row:1; padding:4px 8px; }
+  #inspector:has(#room-nav:not([hidden])) #insp-facts { grid-column:1; padding-block:4px; }
+  #inspector:has(#room-nav:not([hidden])) .fact { padding-block:3px; }
+  #inspector:has(#room-nav:not([hidden])) #insp-actions { grid-row:2; grid-column:2; padding:4px 8px 6px; gap:4px; }
+  #inspector:has(#room-nav:not([hidden])) #insp-actions button { padding:4px 6px; min-height:36px; }
+}

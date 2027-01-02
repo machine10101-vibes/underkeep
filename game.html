@@ -189,6 +189,12 @@
               <span>Food <b></b></span><span>Mana <b></b></span>
               <span title="Gold available after reserved wages">Free gold <b></b></span><span>Sentry kits <b></b></span>
             </div>
+            <div id="room-groups" role="group" aria-label="Filter by room purpose">
+              <button type="button" id="rooms-economy" data-group="economy" aria-pressed="false">Economy</button>
+              <button type="button" data-group="forces" aria-pressed="false">Forces</button>
+              <button type="button" data-group="arcane" aria-pressed="false">Arcane</button>
+              <button type="button" id="rooms-wages" aria-pressed="false" title="Protect the next payroll"></button>
+            </div>
             <div id="room-options">
               <span id="room-count"></span>
               <button type="button" id="rooms-ready" aria-pressed="false">Ready</button>
@@ -225,6 +231,11 @@
             <div class="ibar ibar-hunger" id="insp-hunger-row"><label>Hunger</label><div class="meter"><i id="insp-hunger-bar"></i></div><span id="insp-hunger">—</span></div>
             <div class="ibar ibar-tired" id="insp-tired-row"><label>Fatigue</label><div class="meter"><i id="insp-tired-bar"></i></div><span id="insp-tired">—</span></div>
             <div class="ibar ibar-mood"><label>Mood</label><div class="meter"><i id="insp-mood-bar"></i></div><span id="insp-mood">—</span></div>
+          </div>
+          <div id="room-nav" hidden>
+            <button type="button" data-insp="room-prev" aria-label="Previous room type">‹</button>
+            <button type="button" data-insp="directory">Room list</button>
+            <button type="button" data-insp="room-next" aria-label="Next room type">›</button>
           </div>
           <div id="insp-facts"></div>
           <div id="insp-actions"></div>
@@ -272,7 +283,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 67</span></h2>
+          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 68</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

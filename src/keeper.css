@@ -1,0 +1,529 @@
+/* Underkeep • the same cut gold, dark stone and ruby as the title crest. */
+@font-face {
+  font-family: Cinzel;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/art/cinzel.ttf');
+}
+:root {
+  --title: Cinzel, Georgia, serif;
+  --gold-edge: linear-gradient(90deg,transparent,#b07c40 18%,#ffe5a0 50%,#b07c40 82%,transparent);
+  --line: #986e3e;
+  --line-soft: #dcb47738;
+  --panel: #101016f5;
+  --panel-solid: #100f15;
+  --raised: linear-gradient(#ffffff0b,transparent),#15151e;
+  --metal: var(--gold-edge) top center/100% 1px no-repeat,
+    linear-gradient(112deg,#7f553416,transparent 26%,transparent 74%,#79513212),
+    linear-gradient(180deg,#21202afc,#111119fc 58%,#0e0d12fa);
+  --shadow: inset 0 0 0 2px #09080d, inset 0 0 0 3px #ffd18c1a,0 3px 12px #0009;
+  --ruby: radial-gradient(ellipse at 50% 0,#bb3829,#701822 58%,#3d1019);
+  --notch: polygon(0 8px,8px 0,calc(100% - 8px) 0,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px));
+  --muted:#d0c3ae;
+}
+body, #app { font-variant-numeric:tabular-nums }
+#hud button, .modal button { touch-action:manipulation }
+#hud .sheet button, .modal-panel, #overlay-panel { touch-action:pan-y }
+#hud button:focus-visible,.modal button:focus-visible { outline:2px solid #ffe19b;outline-offset:-3px }
+#hud .tb-group, #toolbar, #hud .sheet, #mission, #inspector, #spell-dock {
+  border-radius:2px;
+  border-color:#926b41;
+  border-block-color:#d1a361 #795235;
+}
+#hud :is(.sheet-head,.insp-head,#mission-head), #studio-side .panel-head {
+  background:var(--gold-edge) bottom/100% 1px no-repeat,
+    linear-gradient(105deg,#52151c,#27151e 46%,#13121b);
+  border-radius:0;
+}
+#hud :is(.sheet-head > span:first-child,.mission-title,.build-group h3,#insp-name),
+#studio-model-name,.modal-panel h2,#overlay-panel h1,.help-sec h3,#studio-side .panel-head {
+  font-family:var(--title);font-weight:700;letter-spacing:.045em;
+}
+#hud .sheet-head > span:first-child {display:flex;align-items:center;gap:8px}
+#hud .sheet-head > span:first-child::before,.chapter::before {
+  content:'';display:block;width:22px;height:24px;
+  background:url('/art/brand/crest.webp') center/contain no-repeat;
+}
+#hud .chip + .chip {box-shadow: -1px 0 #d8ac7026}
+#hud .chip-num {letter-spacing:.015em}
+#hud .chip-body .meter {height:4px;border-radius:0;clip-path:polygon(3px 0,100% 0,calc(100% - 3px) 100%,0 100%)}
+#hud .tb-controls {gap:1px}
+#speed-bar button { font:700 13px system-ui }
+#speed-bar button[aria-pressed=true]:not([data-speed="0"]),
+#hud #btn-focus[aria-pressed=true],#menu #menu-focus[aria-pressed=true] {
+  background:#223d39;color:#9ef5d2;box-shadow:inset 0 -2px #61baa4;border:1px solid #418071;
+}
+#btn-menu { color:var(--gold); background:#bb7e3314 }
+#wave-line {background:#0f1017ef; border:1px solid #997449; border-radius:1px;box-shadow:0 3px 10px #0008}
+#wave-line::after {content:'›';font:700 18px/1 Georgia;color:#f1c47f}
+#hud #mentor {
+  align-items:center;
+  background:linear-gradient(90deg,#090910eb,#151119f2 75%,#0b0b11de);
+  color:#f2e5d0;border:0;border-left:2px solid #cc994c;border-radius:0;box-shadow:0 3px 10px #0005;
+}
+#mentor-dismiss {min-width:28px;min-height:28px}
+#mission.collapsed #objective-value,#mission:not(.collapsed) #mission-count {display:none}
+#mission.collapsed #mission-head {
+  background:linear-gradient(90deg,#ffbc54,#ffeac0) left bottom/var(--progress,0%) 2px no-repeat,
+    linear-gradient(110deg,#39121e,#18141c 83%);
+}
+#mission-count {margin-left:auto;color:#ffe3a7;font-size:12px;font-weight:650}
+#mission.collapsed {width:148px}
+#mission-action,:is(#cancel-placement,#cancel-aim) {
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  font:650 12px/1.25 system-ui;color:#ffe3ab;border:1px solid #a77541;
+  background:linear-gradient(#503425,#281b1b);min-height:36px;
+}
+#mission-action {width:calc(100% - 16px);margin:0 8px 8px}
+#mission-action .ic,:is(#cancel-placement,#cancel-aim) .ic {width:18px;height:18px}
+#mission-action::after {content:'›';font:700 18px/1 Georgia}
+#mission.collapsed #mission-action,body.sheet-open :is(#cancel-placement,#cancel-aim) {display:none}
+#mission-action:hover,:is(#cancel-placement,#cancel-aim):hover {border-color:var(--gold);color:white}
+#mission .goal {margin-top:6px;padding-top:6px}
+#mission .step-label {font-size:12px}
+#minimap {border:2px solid #c49b5f;border-radius:1px;box-shadow:0 0 0 3px #100d10,0 0 0 4px #82623a,0 5px 14px #000b}
+#minimap-tools button {border-radius:2px;background:#12111aef;border-color:#937144}
+body.focus-mode #hud :is(#mission,#minimap-wrap,#mentor:not(.immediate),#spell-dock,#hover-info),
+body.sheet-open #hud :is(#mission,#mentor:not(.immediate),#spell-dock,#hover-info,#inspector,#minimap-wrap) {display:none}
+:is(#cancel-placement,#cancel-aim) {
+  position:absolute;bottom:calc(88px + var(--safe-b));left:50%;transform:translateX(-50%);
+  z-index:9;min-width:135px; padding:4px 14px;box-shadow:0 3px 12px #0009;
+}
+:is(#cancel-placement,#cancel-aim) span:last-child {display:flex;color:#ffd3a4;border-left:1px solid #ffd3a46e;padding-left:8px}
+#hud:has(:is(#cancel-placement,#cancel-aim):not([hidden])) #hover-info {bottom:calc(130px + var(--safe-b))}
+
+/* A fixed slot for each command prevents targets shifting during combat. */
+#toolbar {gap:5px}
+#toolbar .tb-seg + .tb-seg {padding-left:5px}
+#toolbar .tbtn {border-radius:2px}
+#toolbar .tbtn:not(.active,.open) {background:linear-gradient(#ffffff09,transparent);border-color:transparent}
+#toolbar .sheet-toggle:not(.active,.open) {background:linear-gradient(#44322580,#1d181a);border-color:#c3985e47}
+#toolbar .tbtn:is(.active,.open),#hud .sheet .card.active,#hud .tab.active,
+#hud .sheet :is(#build-groups,#roster-filters,#book-tools) button[aria-pressed=true],#menu .seg button.active {
+  background:var(--ruby);border-color:#e5b66f;color:#fff3cf;
+  box-shadow:inset 0 1px #ffb37266,inset 0 -2px #c28d49;
+}
+#toolbar .tbtn:is(.active,.open)::after {
+  content:'';position:absolute;bottom:0;left:50%;width:6px;height:6px;
+  background:#fff0a4;transform:translate(-50%,50%) rotate(45deg);box-shadow:0 0 6px #ff9511;
+}
+#toolbar .tbtn-label {font-size:11px;font-weight:600}
+#toolbar kbd,#spell-dock kbd {background:none;border:0;box-shadow:none;padding:0 2px;color:#e0c18d}
+#spell-dock {gap:3px;padding:4px}
+#spell-dock .sbtn {width:47px;height:47px;border-radius:2px;background:linear-gradient(140deg,#272940,#141423);border-color:#82779961}
+#spell-dock .sbtn.locked {background:#09090d;border-color:transparent}
+#spell-dock .sbtn.locked .price {display:none}
+#spell-dock .sbtn.armed {border-color:var(--ok);box-shadow:inset 0 -3px var(--ok)}
+#spell-dock .sbtn .price {font-size:10px}
+#spell-dock .sbtn-ic {transform:translateY(-2px)}
+@media (min-width:901px) and (pointer:fine) {
+  #toolbar {padding:6px 12px;bottom:calc(10px + var(--safe-b))}
+  #toolbar .tbtn {min-width:clamp(56px,5.2vw,80px)}
+  #toolbar .worker-btn {min-width:84px}
+  #toolbar .worker-btn .tbtn-ic {margin-left:14px}
+  #toolbar .tbtn-label {font:700 11px var(--title);letter-spacing:.025em}
+  #tb-stats .chip {min-width:0;padding-inline:clamp(5px,.75vw,14px);gap:6px}
+  #tb-stats .chip-cap {font-size:9px}
+  #tb-stats .chip-sub {font-size:11px}
+  #tb-stats .chip-num {font-size:16px}
+  #minimap {width:clamp(138px,13vw,186px);height:clamp(138px,13vw,186px)}
+  #mission {width:212px}
+  #mentor {font-size:13px;padding:3px 7px;max-width:calc(100vw - 540px)}
+  #wave-line {max-width:calc(100vw - 540px)}
+  #minimap-tools button {width:28px;height:26px}
+  #hud .sheet {bottom:calc(89px + var(--safe-b))}
+}
+@media (min-width:901px) and (max-width:1130px) and (pointer:fine) {
+  #tb-stats .chip-sub,#tb-stats .chip-cap {display:none}
+  #tb-stats .chip {padding-inline:7px}
+  #tb-stats .chip-num {font-size:14px}
+  #toolbar .tbtn {min-width:50px;padding-inline:5px}
+  #toolbar .worker-btn {min-width:74px}
+  #minimap-wrap {bottom:calc(90px + var(--safe-b))}
+  #mission-body {max-height:calc(100dvh - 417px - var(--safe-t) - var(--safe-b))}
+}
+
+/* Keep lists compact. Show the arithmetic only while planning, or for a warning. */
+#price-controls {display:flex;align-items:center;gap:5px}
+#build-estimate #plan-toggle {border-color:#89673e;color:#ffe3a2;background:#271e19}
+#build-estimate #plan-toggle[aria-expanded=true] {background:#593123}
+#build-estimate:not(:has(#plan-toggle[aria-expanded=true])) + #build-body .card:not(.risk):not(:has(.free)) .estimate-line {display:none}
+#build-body .card {min-height:42px}
+#build-body .card-ic {background:none;box-shadow:none}
+#build-body .card-name,#spells-body .sbtn-name {font:650 13px/1.18 system-ui}
+#build-body .build-cards {gap:4px}
+#hud .sheet .build-group .card:not(.active),#hud .sheet .roster-row:not(.sel,.hurt),
+#hud .sheet .room-entry:not(.ready),#hud .sheet .attract {
+  background:linear-gradient(100deg,#d0bdff0b,transparent),#191921;border:1px solid #c2ae9630;border-radius:2px;
+}
+#hud .sheet .build-group .card:not(.active):hover,#hud .sheet .roster-row:hover {background:#33272a;border-color:#c69c61}
+#hud .sheet .build-group .card.short .price {color:#ff978c}
+#hud .sheet-head {padding:6px 10px;min-height:42px}
+#hud .sheet-close,#hud #insp-close,.modal-close {border-radius:2px;background:#08070c65;color:#ffe3b1;border-color:#dfb57855}
+#hud .sheet :is(button,select) {border-radius:3px}
+#hud :is(#book-tools,#roster-filters,#build-groups) button:not([aria-pressed=true]) {background:#0f1016;border-color:#504548;color:#e3d9c9}
+#hud #spells-body .sbtn {border-radius:3px;background:linear-gradient(130deg,#26263b,#141420)}
+#hud #spells-body .sbtn.locked {background:#111116}
+#hud #spells-body .sbtn:not(.locked,.short,.cooling) {border-left:2px solid #65d6cf}
+#hud #spells-body .sbtn.reading {border-color:#fed479}
+#hud #spells-body .sbtn.armed {border-color:#67ffda}
+#hud .sheet #book-footer {background:#07080e66;color:#e5dbc7}
+#hud #inspector .insp-head {border-color:#cb9e57}
+#hud #insp-actions button:not(:disabled):hover {border-color:var(--gold)}
+#studio-top {background:linear-gradient(#0d0a10fa,#180f18d6,transparent)}
+#studio .studio-item.on,#studio .studio-pose.on,#studio-spin.on {background:var(--ruby);border-color:#dca95e;box-shadow:none;color:#fff2ca}
+
+/* Briefings and pause screens share the title screen's cut ruby action. */
+body.briefing #overlay {
+  background:linear-gradient(90deg,#070609 0%,#0d0b10f2 27%,#100e12bf 43%,transparent 72%),
+    linear-gradient(#08050b8a,transparent 38%,#08040980);
+}
+body.briefing .chapter {font:700 12px var(--title);letter-spacing:.18em}
+body.briefing #overlay-msg {font:700 clamp(18px,1.7vw,26px)/1.4 Georgia,serif}
+body.briefing .overlay-bullets li {padding:12px 4px;background:none;border-color:#d8ae6940}
+body.briefing .overlay-bullets li:last-child {color:#ffda94;background:linear-gradient(90deg,#ce82311c,transparent)}
+body.briefing .overlay-bullets .ic {flex:none}
+body.briefing #overlay-btn, #menu #menu-resume, #overlay:not([data-tone=warn]) #overlay-btn {
+  position:relative;isolation:isolate;clip-path:var(--notch);
+  background:linear-gradient(#ffecac,#99602c 48%,#ffdf8b 52%,#a67135);
+  font:700 15px/1.3 var(--title);letter-spacing:.07em;
+  color:#fff0cb;border:0;border-radius:0;text-shadow:0 1px 3px black;
+}
+body.briefing #overlay-btn::before,#menu #menu-resume::before,#overlay:not([data-tone=warn]) #overlay-btn::before {
+  content:'';position:absolute;inset:2px;margin:0;clip-path:var(--notch);z-index:-1;
+  background:linear-gradient(#ff956143,transparent 15%,transparent 85%,#21030980),radial-gradient(ellipse,#bb211a,#650912);
+}
+body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.18)}
+#menu #menu-resume::after {content:none}
+#menu .modal-panel,#help .modal-panel,#log .modal-panel,#overlay:not([data-tone=brief]) #overlay-panel {
+  background:linear-gradient(180deg,#2516239c,transparent 55%),var(--metal);
+  padding:20px; border-radius:3px; border-color:#ba8a4d;
+}
+#menu .modal-panel {width:min(440px,100%)}
+#menu .menu-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#menu .menu-list > button {padding:9px 4px;min-height:42px;font:600 13px system-ui;letter-spacing:0}
+#menu :is(#menu-resume,.menu-row,#btn-new-game) {grid-column:1/-1}
+#menu .release {margin-left:6px;letter-spacing:.12em}
+#menu .menu-row {border-block:1px solid var(--line-soft);padding-block:8px}
+#menu .seg button {min-height:32px}
+#menu #btn-new-game {background:#461d202b;border-color:#a0564d8a;color:#ffa497}
+#menu #btn-new-game:hover {background:#541922}
+#menu h2 {display:flex;align-items:center;justify-content:center;gap:7px}
+#menu h2::before,#menu h2::after {content:'';height:1px;flex:1;background:var(--gold-edge)}
+#menu .menu-crest {width:37px}
+.modal-panel,#overlay-panel,#mission-body,#hud .sheet * {scrollbar-width:thin;scrollbar-color:#946838 #0e0d11}
+@media(max-width:800px), (max-aspect-ratio:117/100) {
+  body.briefing #overlay {background:linear-gradient(transparent,#0a080daa 24%,#0e0b11f9 52%,#08070d)}
+  body.briefing .overlay-bullets li {padding-block:9px}
+}
+@media(max-height:565px) {
+  body.briefing #overlay {background:#09070dea}
+  body.briefing #overlay-panel {padding:6px 0}
+  body.briefing .overlay-bullets li {padding:5px 2px;font-size:12px;gap:9px}
+  body.briefing #overlay-msg {font-size:16px}
+  body.briefing #overlay-btn {padding:10px}
+  #menu .modal-panel {width:min(610px,100%);padding:10px 16px}
+  #menu .menu-list {gap:5px;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #menu h2 {margin-bottom:7px;font-size:18px}
+  #menu .menu-list > button {min-height:36px;padding-block:6px}
+  #menu #menu-resume {grid-column:auto}
+  #menu .menu-row {grid-row:3;padding-block:3px}
+  #menu #btn-new-game {grid-column:span 2}
+}
+@media(max-width:480px) {
+  #menu .modal-panel {padding:14px 12px}
+  #menu .seg button {padding-inline:8px}
+  #menu .menu-list > button {font-size:12px}
+}
+
+/* Narrow and touch layouts keep the same command order and avoid safe areas. */
+@media (max-width:900px), (pointer:coarse) {
+  #hud #toolbar {gap:3px;overflow:visible}
+  #toolbar .tb-seg {min-width:0}
+  #toolbar .tb-seg + .tb-seg {padding-left:3px}
+  #toolbar .tbtn-label {font:600 10px/1.1 system-ui;letter-spacing:0}
+  #toolbar .tbtn-ic .ic {width:23px;height:23px}
+  #toolbar .tbtn {gap:2px}
+  #toolbar .worker-btn .tbtn-ic {margin-top:7px}
+  #toolbar .worker-btn .price {top:0;left:50%;transform:translateX(-50%)}
+  #hud .tb-controls {gap:0;padding:2px}
+  #hud .tb-controls button {width:clamp(30px,4.1vw,40px);height:34px}
+  #hud .sheet {width:min(780px,calc(100vw - 14px - var(--safe-l) - var(--safe-r)));left:calc(50% + (var(--safe-l) - var(--safe-r)) / 2)}
+  #hud .sheet-head {min-height:36px;padding:3px 7px;gap:6px}
+  #hud .sheet-head > span:first-child::before {display:none}
+  #hud #roster-sheet .sheet-head > span:first-child {display:none}
+  #hud .sheet-close {width:34px;height:34px}
+  #hud #mission-head {min-height:36px}
+  #hud #mentor {padding:4px 6px;font-size:12px;gap:7px}
+  :is(#cancel-placement,#cancel-aim) {bottom:calc(73px + var(--safe-b));min-width:112px}
+  #hud .sheet #build-body .card-name {font-size:12px}
+  #hud #build-body .card {padding-inline:5px;column-gap:4px}
+  #hud #build-body .card-ic {width:20px}
+  #hud .sheet #build-body .card {min-height:40px}
+  #hud #build-body .price {font-size:11px}
+  #hud #build-estimate button {padding-inline:6px}
+  #hud #build-estimate {gap:4px}
+  #price-controls,.estimate-controls {gap:3px}
+  #mission-body {max-height:calc(100dvh - 411px - var(--safe-t) - var(--safe-b))}
+  #hud #tb-stats .chip {min-width:0}
+}
+@media (max-width:540px) and (min-height:541px) {
+  #hud #toolbar {
+    display:grid;grid-template-columns:1fr 3fr;gap:4px;padding:4px;
+    bottom:calc(5px + var(--safe-b));
+  }
+  #toolbar .tb-seg:first-child {grid-column:1/-1}
+  #toolbar .tb-seg + .tb-seg {border:0;padding:0}
+  #toolbar .tbtn {height:45px;min-width:0;padding:2px;gap:1px}
+  #toolbar .tbtn-label {display:block;font-size:11px}
+  #toolbar .worker-btn .tbtn-ic {margin:0 18px 0 0}
+  #toolbar .worker-btn .price {top:9px;left:calc(50% + 14px);font-size:10px}
+  #hud :is(.sheet,#roster-sheet,#inspector,#minimap-wrap) {bottom:calc(116px + var(--safe-b))}
+  #hud #mission {bottom:calc(240px + var(--safe-b));width:151px}
+  #hud #mission:not(.collapsed) {width:min(234px,calc(100vw - 18px));bottom:calc(116px + var(--safe-b))}
+  #mission:not(.collapsed) ~ #minimap-wrap {display:none}
+  #mission-body {max-height:calc(100dvh - 346px - var(--safe-t) - var(--safe-b))}
+  #mission-head {padding-inline:6px}
+  #hud #minimap {width:112px;height:112px}
+  #hud #minimap-tools button {height:35px;width:35px}
+  #hud #hover-info,#hud:has(:is(#cancel-placement,#cancel-aim):not([hidden])) #hover-info {bottom:calc(285px + var(--safe-b))}
+  #hud #inspector {max-height:calc(100dvh - 255px - var(--safe-t) - var(--safe-b))}
+  #hud :is(#roster-sheet,#build-sheet,#spells-sheet) {max-height:min(66dvh,calc(100dvh - 250px - var(--safe-t) - var(--safe-b)))}
+  #hud #tb-stats .chip-sub:not(#payday-due) {display:none}
+  #hud .tb-controls {width:100%}
+  #hud #speed-bar {flex:4}
+  #hud .tb-controls button {width:auto;flex:1;min-width:0;height:35px}
+  #hud #wave-line {top:calc(95px + var(--safe-t));min-height:31px}
+  #hud #mentor {top:calc(131px + var(--safe-t))}
+  #hud #alerts {top:calc(181px + var(--safe-t))}
+  #hud .sheet #build-body {padding-inline:6px;gap:5px}
+}
+@media (max-height:540px) {
+  #hud #mission-body {max-height:calc(100dvh - 244px - var(--safe-t) - var(--safe-b))}
+  #hud #mission-head {min-height:30px;padding:5px 6px}
+  #hud #mission-action {min-height:32px;margin-bottom:4px}
+  #hud #tb-stats .chip-sub {display:none}
+  #hud #tb-stats .chip {padding-inline:2px}
+  #hud #wave-line {min-height:28px}
+  #hud #mentor {font-size:11px}
+  #hud .sheet .sheet-head {min-height:33px;padding-block:1px}
+  #hud .sheet-close {height:30px}
+  #hud #build-body .card {min-height:36px}
+  #hud #build-estimate button {min-height:30px}
+  #hud #build-estimate {flex-wrap:nowrap}
+  #hud #build-budget {min-width:0}
+  #hud #build-sheet #build-body:not(.focused) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #hud #build-sheet {max-height:calc(100dvh - 120px - var(--safe-b) - var(--safe-t))}
+  #hud #mission:not(.collapsed) {bottom:calc(73px + var(--safe-b))}
+}
+@media (max-height:540px) and (min-width:640px) and (max-width:739px) {
+  #hud .tb-controls button {width:30px}
+  #hud #tb-stats .chip {gap:2px}
+}
+@media (max-width:360px) {
+  #hud .sheet #build-body .card {grid-template-columns:18px minmax(0,1fr) auto;padding-inline:3px;gap:3px}
+  #hud #build-estimate button {font-size:10px;padding-inline:4px}
+  #hud #build-estimate #estimate-qty {font-size:10px}
+  #hud #build-body .card-name {font-size:11px}
+  #hud .tb-controls #speed-bar {padding-right:2px}
+}
+@media(prefers-reduced-motion:reduce) {
+  #hud *, .modal, #overlay, .overlay-sigil {animation:none;transition:none}
+}
+@media (min-width:901px) and (max-height:540px) and (pointer:fine) {
+  #hud #mission.collapsed {bottom:calc(239px + var(--safe-b))}
+  #hud #minimap-wrap {bottom:calc(87px + var(--safe-b))}
+  #hud #minimap {width:142px;height:142px}
+  #hud #wave-line {top:calc(67px + var(--safe-t))}
+  #hud #mentor {top:calc(101px + var(--safe-t))}
+}
+/* Empty space between the map and its controls passes input through to the dungeon. */
+#hud #minimap-wrap {pointer-events:none}
+#hud #minimap,#hud #minimap-tools button {pointer-events:auto}
+
+/* Keeper's compass. The sectors share one pointer capture and a neutral hub. */
+#pan-zone, #btn-rate, #btn-pause, #menu-pad, #menu-log, #menu-sound {display:none}
+#hud #pan-zone, #pan-zone button {touch-action:none;-webkit-touch-callout:none}
+#pan-zone {
+  position:absolute;z-index:7;border-radius:50%;width:var(--dial);height:var(--dial);
+  left:calc(var(--safe-l) + var(--grip));bottom:calc(var(--safe-b) + var(--grip));
+  box-shadow:0 4px 12px #000a;
+}
+#pan-zone svg {display:block;pointer-events:none}
+#pan-zone .dial {width:100%;height:100%}
+#pan-zone button {
+  position:absolute;top:5%;left:30%;width:40%;height:30%;
+  transform-origin:50% 150%;transform:rotate(var(--angle));
+  display:grid;place-items:center;color:#e1a457;border:0;
+  background:radial-gradient(ellipse at bottom,#663d3066,transparent 75%);
+}
+#pan-zone button svg {width:70%;height:90%}
+#pan-zone button.lit {
+  background:radial-gradient(ellipse,#e43c23aa,transparent 72%);
+  color:white;filter:drop-shadow(0 0 4px #ff9e2e);
+}
+#pan-zone button.lit svg {transform:translateY(-6%)}
+#hud:has(#cancel-aim:not([hidden])) #cancel-placement {display:none}
+#cancel-aim {background:linear-gradient(#403058,#211932);color:#fff1cb}
+@media (pointer:coarse) {
+  #hud {
+    --grip:clamp(12px,2vw,26px);
+    --dial:clamp(132px,39dvh,176px);
+    --space:calc(var(--dial) + var(--grip) + 12px);
+    --left:calc(10px + var(--safe-l));
+    --right:calc(10px + var(--safe-r));
+    --above:calc(76px + var(--safe-b));
+  }
+  #hud #pan-zone {display:block}
+  body.pad-right #pan-zone {left:auto;right:calc(var(--safe-r) + var(--grip))}
+  body.sheet-open #hud #pan-zone, body:not(.focus-mode) #hud #mission:not(.collapsed) ~ #pan-zone {display:none}
+  #hud #minimap-wrap {left:auto;right:var(--right);bottom:var(--above);align-items:center;flex-direction:row-reverse}
+  body.pad-right #hud #minimap-wrap {left:var(--left);right:auto;flex-direction:row}
+  #hud #minimap-tools {margin:0 4px}
+  body:not(.pad-right) #hud #minimap-wrap::after {left:calc(50% + 13px)}
+  body.pad-right #hud #minimap-wrap::after {left:calc(50% - 34px)}
+  #hud #minimap-tools button {width:36px;height:34px}
+  #hud #minimap-tools .ic {width:18px;height:18px}
+  #hud:has(#inspector:not(.hidden)) #minimap-wrap {display:none}
+  body.pad-right #hud #inspector {left:var(--left);right:auto}
+
+  #hud #mission.collapsed {top:calc(56px + var(--safe-t));bottom:auto;left:var(--left);width:142px}
+  #hud #mission-head {min-height:34px}
+  #hud #mission:not(.collapsed) ~ #minimap-wrap {display:none}
+  #hud #tb-stats .chip {min-height:33px}
+  #hud #tb-stats .chip-body {min-width:0}
+  #hud #tb-stats .chip:not(.chip-btn) .chip-body {width:clamp(28px,5.25vw,65px)}
+  #hud #tb-stats .chip-line {justify-content:center}
+  #hud :is(#speed-bar,#btn-log,#btn-mute,#btn-help) {display:none}
+  #hud #btn-pause,#hud #btn-rate {display:grid}
+  #hud #btn-rate {color:#ffda90;font-weight:750;background:#322430;border:1px solid #9c7049}
+  #hud #btn-rate:disabled {opacity:.55}
+  body.paused #btn-pause {background:var(--ruby);color:#ffedaf}
+  #hud .tb-controls button {width:44px;height:37px;border-radius:2px}
+  #hud .tb-controls button .ic {width:21px;height:21px}
+  #menu-pad, #menu-log, #menu-sound {display:block}
+  #menu #menu-pad {color:#ffdf95;border-color:#b27e46}
+  #hud #hover-info {display:none}
+  #hud #toolbar .tbtn {border-radius:2px 2px 7px 7px}
+  #hud #toolbar .tbtn:not(.active,.open) {color:#ede1c6}
+  #hud #toolbar .sheet-toggle:not(.active,.open) {
+    background:linear-gradient(#4a3033,#20151e);border-color:#9a6d42;
+  }
+  #hud #toolbar .tbtn-ic {filter:drop-shadow(0 1px 1px #090408)}
+  #hud #toolbar .short .tbtn-ic {opacity:.65}
+  #hud #toolbar .tbtn-label {font-size:clamp(10px,1.35vw,12px)}
+  #hud #toolbar .tbtn-ic .ic {width:25px;height:25px}
+  #hud #toolbar .worker-btn .tbtn-ic .ic {width:21px;height:21px}
+  #hud #alerts {z-index:6}
+}
+@media (pointer:coarse) and (min-width:541px) {
+  #hud #topbar {flex-wrap:nowrap}
+  #hud #tb-stats {flex:1}
+  #hud #tb-stats .chip-sub {display:none}
+  #hud #stat-payday .chip-ic {display:flex}
+  #hud #wave-line, #hud #mentor {
+    top:calc(56px + var(--safe-t));left:50%;right:auto;transform:translateX(-50%);
+    max-width:calc(100vw - 328px - var(--safe-l) - var(--safe-r));
+  }
+  #hud #wave-line {min-height:34px}
+  #hud #mentor {top:calc(97px + var(--safe-t));width:max-content}
+  #hud #toolbar {left:calc(var(--safe-l) + var(--space));right:var(--right);bottom:calc(9px + var(--safe-b))}
+  body.pad-right #hud #toolbar {left:var(--left);right:calc(var(--safe-r) + var(--space))}
+  #hud #minimap {width:clamp(102px,26dvh,136px);height:clamp(102px,26dvh,136px)}
+  #hud #inspector {bottom:var(--above)}
+  #hud .sheet {bottom:calc(73px + var(--safe-b))}
+  #hud :is(#cancel-placement,#cancel-aim) {bottom:var(--above);padding-inline:9px}
+}
+@media (pointer:coarse) and (max-width:740px) {
+  #hud #tb-stats .chip {gap:2px;padding-inline:1px}
+  #hud .chip-num {font-size:12px}
+  #hud #toolbar .tbtn {padding-inline:0}
+}
+@media (pointer:coarse) and (min-width:541px) and (max-width:660px) {
+  #hud {--dial:124px;--grip:10px}
+  #hud #tb-stats .chip-ic .ic {width:15px;height:15px}
+  #hud #minimap {width:90px;height:90px}
+  #hud #minimap-tools button {height:30px;width:32px}
+  #hud #toolbar .tbtn-label {font-size:9px}
+  #hud #toolbar .tb-seg {gap:1px}
+  #hud #wave-line {padding-inline:5px}
+}
+@media (pointer:coarse) and (max-width:540px) {
+  #hud {
+    --dial:clamp(132px,38vw,164px);
+    --grip:10px;
+    --above:calc(125px + var(--safe-b));
+  }
+  #hud #topbar {justify-content:flex-end;flex-wrap:wrap}
+  #hud .tb-controls {width:calc(100% - 142px);max-width:220px}
+  #hud .tb-controls button {flex:1;width:auto}
+  #hud #mission.collapsed {top:calc(55px + var(--safe-t));width:130px;left:calc(6px + var(--safe-l))}
+  #hud #mission-head {min-height:39px}
+  #hud #wave-line {top:calc(102px + var(--safe-t));min-height:34px}
+  #hud #mentor {top:calc(142px + var(--safe-t))}
+  #hud #pan-zone {bottom:var(--above)}
+  #hud #minimap {width:clamp(94px,29vw,124px);height:clamp(94px,29vw,124px)}
+  #hud #minimap-wrap {bottom:calc(var(--above) + 10px)}
+  #hud #minimap-tools button {width:34px;height:34px}
+  #hud :is(#cancel-placement,#cancel-aim) {
+    bottom:calc(var(--above) + var(--dial) + 8px);
+    left:var(--left);transform:none;min-width:0;padding-inline:8px;
+  }
+  body.pad-right #hud :is(#cancel-placement,#cancel-aim) {left:auto;right:var(--right)}
+  #hud #toolbar .tbtn-label {font-size:11px}
+}
+
+/* Leave the compass and raid warning accessible while inspecting a target. */
+#insp-details {display:none}
+@media (pointer:coarse) {
+  #hud #inspector {
+    display:block;width:min(304px,43vw);right:var(--right);
+    max-height:calc(100dvh - var(--above) - 98px - var(--safe-t));
+    overscroll-behavior:contain;
+  }
+  #hud #inspector .insp-head {gap:5px;padding:4px 6px}
+  #hud #inspector #insp-bars {padding:5px 8px}
+  #hud #inspector #insp-actions {grid-template-columns:repeat(2,minmax(0,1fr));padding:4px 7px 7px}
+  #hud #inspector #insp-actions button {min-height:38px}
+  #hud #inspector:not(.no-bars) #insp-details {
+    display:block;border:1px solid #896947;background:#211721;color:#f2ce8f;
+    font-size:12px;min-height:34px;padding:3px 7px;
+  }
+  #hud #inspector #insp-details[aria-expanded=true] {background:var(--ruby);color:white}
+  #inspector:not(.no-bars):has(#insp-details[aria-expanded=false]) :is(#insp-facts,.ibar:not(.ibar-hp)) {display:none}
+  #hud #inspector:not(.no-bars):has(#insp-details[aria-expanded=false]) #insp-actions small {
+    white-space:pre-line;line-height:1.3;max-height:1.3em;overflow:hidden;
+  }
+  #hud #insp-actions button span {min-width:0}
+  #hud:has(#inspector:not(.hidden)) #mentor:not(.immediate) {display:none}
+}
+@media (pointer:coarse) and (min-width:541px) {
+  #hud:has(#inspector:not(.hidden)) #mentor {
+    left:var(--left);right:auto;transform:none;max-width:calc(55vw - var(--safe-l));
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) #mentor {left:auto;right:var(--right)}
+  #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:calc(var(--space) + var(--safe-l));transform:none;min-width:0;
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:auto;right:calc(var(--space) + var(--safe-r));
+  }
+}
+@media (pointer:coarse) and (max-width:540px) {
+  #hud #inspector, body.pad-right #hud #inspector {
+    --shelf:calc(var(--above) + var(--dial) + 8px);
+    left:var(--left);right:var(--right);width:auto;bottom:var(--shelf);
+    max-height:calc(100dvh - var(--shelf) - 148px - var(--safe-t));
+  }
+  #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:auto;right:var(--right);bottom:var(--above);max-width:calc(100vw - var(--space) - 14px);
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {left:var(--left);right:auto}
+  #hud:has(#inspector:not(.hidden)) #mentor.immediate {
+    top:auto;bottom:calc(var(--above) + 42px);right:var(--right);left:auto;transform:none;
+    max-width:calc(100vw - var(--space) - 14px - var(--safe-l) - var(--safe-r));
+    max-height:calc(var(--dial) - 42px);overflow-y:auto;touch-action:pan-y;
+  }
+  #hud:has(#inspector:not(.hidden)) #mentor .mentor-mark {display:none}
+  body.pad-right #hud:has(#inspector:not(.hidden)) #mentor.immediate {left:var(--left);right:auto}
+}

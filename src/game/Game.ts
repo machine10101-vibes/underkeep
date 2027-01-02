@@ -381,6 +381,7 @@ export class Game {
       this.modalHold = open && !this.qaRun;
       if (open) {
         this.keys.clear();
+        this.hud.pad.reset();
         this.cancelTouch();
         this.paint = false;
         this.pendingPaintTile = null;
@@ -437,6 +438,16 @@ export class Game {
     this.hud.onToggleMute = () => {
       this.hud.setMuted(this.audio.toggleMute());
       this.audio.play('click');
+    };
+    this.hud.onPause = () => this.setSimSpeed(this.simSpeed ? 0 : this.resumeSpeed);
+    this.hud.onCancelAim = () => {
+      if (this.possessed) this.exitPossession();
+      else this.disarmSpells(true);
+      this.syncSpellHud();
+    };
+    this.hud.pad.onNudge = (x, y) => {
+      if (this.gameOver || this.hud.isModalOpen() || this.studio?.isOpen()) return;
+      this.updateCamera(0, x, y);
     };
     this.hud.onSpeed = (s) => this.setSimSpeed(s);
     this.hud.onMinimap = (x, y) => this.focusMinimap(x, y);
@@ -602,6 +613,7 @@ export class Game {
     this.resumeSpeed = 1;
     this.saveAcc = 0;
     this.keys.clear();
+    this.hud.pad.reset();
     this.cancelTouch();
     this.pendingPaintTile = null;
     this.paint = this.paintMoved = false;
@@ -752,15 +764,15 @@ export class Game {
     if (showIntro) {
       this.hud.showOverlay(
         'Underkeep',
-        'Protect the Dungeon Heart. Every tunnel you carve brings the heroes closer.',
+        'Keep the Dungeon Heart alive.',
         'Enter the dungeon',
         undefined,
         {
           tone: 'brief',
           bullets: [
-            'Mark earth for your Scrabblers to dig. Mine gold to fill the vault.',
-            'Find the buried Portal and claim it to attract minions.',
-            'Build a Lair for rest and a Hatchery for food.',
+            'Mark earth and gold for your Scrabblers to dig.',
+            'Claim the Portal to draw in minions.',
+            'Build a Lair and a Hatchery.',
             `Break ${WIN_WAVES} hero raids — or hoard ${GOLD_WIN_THRESHOLD} gold.`,
           ],
         }
@@ -1322,6 +1334,7 @@ export class Game {
     });
     const releaseInput = () => {
       this.keys.clear();
+      this.hud.pad.reset();
       this.midPan = null;
       this.cancelTouch();
       this.paint = false;
@@ -1738,32 +1751,7 @@ export class Game {
       this.lastPaint = null;
       this.paintStroke = null;
     });
-
-    // Dedicated pan zone (mobile)
-    const panZone = document.getElementById('pan-zone');
-    if (panZone) {
-      let panLast: { x: number; y: number } | null = null;
-      panZone.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        panLast = { x: t.clientX, y: t.clientY };
-      }, { passive: false });
-      panZone.addEventListener('touchmove', (e) => {
-        e.preventDefault();
-        const t = e.changedTouches[0];
-        if (!panLast) {
-          panLast = { x: t.clientX, y: t.clientY };
-          return;
-        }
-        this.camGoal = null;
-        this.panCameraByScreen(-(t.clientX - panLast.x), -(t.clientY - panLast.y));
-        panLast = { x: t.clientX, y: t.clientY };
-      }, { passive: false });
-      panZone.addEventListener('touchend', () => { panLast = null; });
-      panZone.addEventListener('touchcancel', () => { panLast = null; });
-    }
   }
-
 
   /* ------------------------------------------------------------------ input */
 
@@ -1795,6 +1783,11 @@ export class Game {
     if (el && el.tagName === 'BUTTON') {
       if (key === ' ' || key === 'enter') e.preventDefault();
       el.blur();
+    }
+    if (key === 'f2') {
+      e.preventDefault();
+      if (!e.repeat) document.getElementById('btn-focus')?.click();
+      return;
     }
     if (key === 'tab') {
       e.preventDefault();
@@ -2135,6 +2128,7 @@ export class Game {
   private cameraAction(a: CameraAction): void {
     if (this.possessed) return;
     if (a === 'home') this.focusKeepPoint('heart');
+    else if (a === 'portal') this.focusKeepPoint('portal');
     else if (a === 'rotL') this.rotPending += Math.PI / 4;
     else if (a === 'rotR') this.rotPending -= Math.PI / 4;
     else if (a === 'zoomIn') this.zoomPending += 5;
@@ -3514,6 +3508,8 @@ export class Game {
       : this.researchRank < 1 && !this.templeSummonReady
         ? { locked: 'Research rank 1 or build three Temple tiles.', hint: 'Rank I or temple' }
         : { hint: 'Summon' });
+    this.hud.setAimAction(this.sightArmed || this.revealArmed ? 'sight' : this.callArmed ? 'callToArms'
+      : this.caveInArmed ? 'caveIn' : this.possessArmed ? 'possess' : null, !!this.possessed);
     this.hud.setSpellArmed('sight', this.sightArmed || this.revealArmed);
     this.hud.setSpellArmed('callToArms', this.callArmed);
     this.hud.setSpellArmed('caveIn', this.caveInArmed);
@@ -3546,7 +3542,17 @@ export class Game {
       },
     ];
     const firstOpen = steps.findIndex((st) => !st.done);
+    // Offer a shortcut to a tool or camera location, never buy or place a tile here.
+    const shortcuts = [
+      { label: 'Dig toward Portal', icon: 'dig', tool: 'dig', portal: true },
+      { label: 'Claim Portal', icon: 'claim', tool: 'claim', portal: true },
+      { label: 'Choose Lair', icon: 'lair', tool: 'lair' },
+      { label: 'Choose Hatchery', icon: 'hatchery', tool: 'hatchery' },
+      { label: 'Claim land', icon: 'claim', tool: 'claim' },
+      { label: 'Scout Hero Gate', icon: 'gate' },
+    ] as const;
     this.hud.setMission({
+      shortcut: this.heroWaveSpawned ? { label: 'Find raiders', icon: 'gate' } : shortcuts[firstOpen],
       steps: steps.map((st, i) => ({ ...st, active: i === firstOpen })),
       wavesCleared: this.wavesCleared,
       wavesTotal: WIN_WAVES,
@@ -9215,7 +9221,9 @@ export class Game {
         cy: cam.position.y,
         cz: cam.position.z,
       };
-      this.hud.sayNow(MENTOR_LINES.possess);
+      this.hud.sayNow(matchMedia('(pointer:coarse)').matches
+        ? 'Possession! Steer with the arrows. Tap Release to return.'
+        : MENTOR_LINES.possess);
       this.refreshInspector();
       this.saveNow();
     } catch (err) {
@@ -9301,7 +9309,10 @@ export class Game {
     }
   }
 
-  private updateCamera(dt: number): void {
+  private updateCamera(dt: number, tapX = 0, tapY = 0): void {
+    const pad = this.hud.pad.read();
+    const dx = tapX || pad.x;
+    const dy = tapY || pad.y;
     const cam = this.renderer.camera;
     if (this.possessed && (!this.canPossess(this.possessed) || this.possessed.held)) this.exitPossession(true);
     // Possession: FP-style follow + WASD steers the vessel
@@ -9322,19 +9333,19 @@ export class Game {
       const fz = Math.round(Math.cos(c.facing));
       let mx = 0;
       let mz = 0;
-      if (this.keys.has('w') || this.keys.has('arrowup')) {
+      if (dy < 0 || this.keys.has('w') || this.keys.has('arrowup')) {
         mx += fx;
         mz += fz;
       }
-      if (this.keys.has('s') || this.keys.has('arrowdown')) {
+      if (dy > 0 || this.keys.has('s') || this.keys.has('arrowdown')) {
         mx -= fx;
         mz -= fz;
       }
-      if (this.keys.has('a') || this.keys.has('arrowleft')) {
+      if (dx < 0 || this.keys.has('a') || this.keys.has('arrowleft')) {
         mx += fz;
         mz -= fx;
       }
-      if (this.keys.has('d') || this.keys.has('arrowright')) {
+      if (dx > 0 || this.keys.has('d') || this.keys.has('arrowright')) {
         mx -= fz;
         mz += fx;
       }
@@ -9368,6 +9379,16 @@ export class Game {
       this.camGoal = null;
     } else {
       this.camVel.multiplyScalar(Math.exp(-10 * dt));
+    }
+    if (dx || dy) {
+      // Use screen axes even after a map rotation. Touch stops immediately
+      // on release, independently of keyboard acceleration and inertia.
+      this.camGoal = null;
+      const speed = 26 * THREE.MathUtils.clamp(cam.position.y / 28, .55, 1.5);
+      const step = right.multiplyScalar(dx).addScaledVector(forward, -dy).normalize()
+        .multiplyScalar(speed * (tapX || tapY ? .045 : dt));
+      cam.position.add(step);
+      this.camTarget.add(step);
     }
     if (this.camVel.lengthSq() > 1e-6) {
       const step = this.camVel.clone().multiplyScalar(dt);

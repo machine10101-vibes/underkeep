@@ -341,6 +341,7 @@ export const CONTROLS: Array<{ title: string; rows: Array<[string, string]> }> =
       ['− and =', 'Slower / faster'],
       ['L', 'Creature roster'],
       ['F1', 'This help'],
+      ['F2', 'Toggle focus mode'],
       ['Esc', 'Menu'],
     ],
   },

@@ -4,6 +4,8 @@
  */
 const P: Record<string, string> = {
   gate: '<g stroke-width="1.35"><path fill="currentColor" fill-opacity=".15" d="M2 3h5v3h3V3h4v3h3V3h5v15l-10 4-10-4Z"/><path d="M7 19v-6a5 5 0 0 1 10 0v6m-7-9v9m4-9v9m-7-5h10"/></g>',
+  quiet: '<path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><path d="m12 7 4 5-4 5-4-5Z" fill="currentColor"/>',
+  restore: '<path d="M8 3v5H3m18 0h-5V3M3 16h5v5m8 0v-5h5"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
   // --- tools
   hand: '<g stroke-width="1.35"><path d="M8 20q-1-2-5-6-2-4 2-3l3 2V5q1-3 3 0v5-7q2-3 3 0v7-5q2-3 3 0v6-4q3-2 3 1v7l-3 6Z" fill="#925235" stroke="#ffda9a"/><path d="M7 19h11v3H7z" fill="#b07a38"/><path d="m14 11 3 3-3 3-3-3z" fill="#4fffcf" stroke="#ffe5a5"/></g>',
   dig: '<g stroke-width="1.35"><path d="m3 19 12-13 2 2L6 22Z" fill="#b36a37" stroke="#ffce88"/><path d="M3 7Q14 1 20 10l2 6-7-6-6-2Z" fill="#91acc8" stroke="#e0efff"/><path d="m12 8 3-5 3 2-3 5Z" fill="#a4692c" stroke="#ffd279"/></g>',

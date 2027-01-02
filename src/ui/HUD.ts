@@ -1,3 +1,4 @@
+import { DirectionPad } from './DirectionPad';
 import { RITUALS, RitualId, ROOM_NAMES, SpellId, ToolMode } from '../game/types';
 import {
   ATTRACTION,
@@ -18,7 +19,7 @@ export { MENTOR_LINES } from './mentorLines';
 
 export type Speed = 0 | 1 | 2 | 3;
 export type SheetId = 'build' | 'spells' | 'roster';
-export type CameraAction = 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
+export type CameraAction = 'portal' | 'home' | 'rotL' | 'rotR' | 'zoomIn' | 'zoomOut';
 export type QualityId = 'low' | 'medium' | 'high';
 
 export interface WatchRow {
@@ -50,6 +51,7 @@ export interface MissionStep {
 
 export interface MissionState {
   steps: MissionStep[];
+  shortcut?: { label: string; icon: string; tool?: ToolMode; portal?: boolean };
   wavesCleared: number;
   wavesTotal: number;
   gold: number;
@@ -306,6 +308,9 @@ export class HUD {
   private log: string[] = [];
   private activeTool: ToolMode = 'select';
   private speed: Speed = 1;
+  readonly pad = new DirectionPad(byId('pan-zone')!);
+  onPause?: () => void;
+  onCancelAim?: () => void;
   private openSheet: SheetId | null = null;
   private openModal: 'menu' | 'help' | 'log' | null = null;
   private tipTarget: HTMLElement | null = null;
@@ -362,9 +367,9 @@ export class HUD {
     document.querySelectorAll<HTMLElement>('[data-ic]').forEach((el) => {
       el.innerHTML = icon(el.dataset.ic || '');
     });
-    const speedIcons = ['pause', 'play', 'fast', 'faster'];
+    this.bindFocusMode();
     document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((b) => {
-      b.innerHTML = icon(speedIcons[Number(b.dataset.speed) || 0]);
+      b.innerHTML = b.dataset.speed === '0' ? icon('pause') : b.dataset.speed + '×';
     });
     const put = (id: string, name: string) => {
       const el = byId(id);
@@ -384,6 +389,27 @@ export class HUD {
     put('help-close', 'close');
     put('log-close', 'close');
     document.querySelectorAll<HTMLElement>('.sheet-close').forEach((b) => (b.innerHTML = icon('close')));
+  }
+
+  /** Visual preference only. Never store a camera or tool change in a game save. */
+  private bindFocusMode(): void {
+    const toggle = byId('btn-focus')!;
+    const menu = byId('menu-focus')!;
+    const apply = (enabled: boolean) => {
+      document.body.classList.toggle('focus-mode', enabled);
+      for (const b of [toggle, menu]) b.setAttribute('aria-pressed', String(enabled));
+      toggle.innerHTML = icon(enabled ? 'restore' : 'quiet');
+      toggle.title = enabled ? 'Restore map and tips' : 'Focus mode';
+      menu.textContent = enabled ? 'Restore HUD' : 'Focus mode';
+    };
+    let initial = false;
+    try { initial = localStorage.getItem('underkeep-focus') === '1'; } catch { /* storage optional */ }
+    apply(initial);
+    toggle.onclick = menu.onclick = () => {
+      const enabled = toggle.getAttribute('aria-pressed') !== 'true';
+      apply(enabled);
+      try { localStorage.setItem('underkeep-focus', enabled ? '1' : '0'); } catch { /* session only */ }
+    };
   }
 
   private toolButton(id: ToolMode): string {
@@ -406,7 +432,7 @@ export class HUD {
     html += '</div><div class="tb-seg">';
     html +=
       `<button type="button" class="tbtn spell worker-btn" id="btn-create-worker" data-spell="createWorker" data-tip="spell:createWorker" aria-label="Create Scrabbler">` +
-      `<span class="tbtn-ic">${icon(WORKER_SPELL.icon)}</span><span class="tbtn-label">Scrabbler</span>` +
+      `<span class="tbtn-ic">${icon(WORKER_SPELL.icon)}</span><span class="tbtn-label">Worker</span>` +
       `<span class="price gold" id="worker-cost">150</span><kbd>Q</kbd></button>`;
     html += '</div><div class="tb-seg">';
     html +=
@@ -415,7 +441,7 @@ export class HUD {
       `<button type="button" class="tbtn sheet-toggle" id="btn-spells" data-sheet="spells" data-tip="sheet:spells" aria-expanded="false">` +
       `<span class="tbtn-ic">${icon('spells')}</span><span class="tbtn-label">Spells</span></button>` +
       `<button type="button" class="tbtn sheet-toggle" id="btn-roster" data-sheet="roster" data-tip="sheet:roster" aria-expanded="false">` +
-      `<span class="tbtn-ic">${icon('roster')}</span><span class="tbtn-label">Creatures</span><kbd>L</kbd></button>`;
+      `<span class="tbtn-ic">${icon('roster')}</span><span class="tbtn-label">Roster</span><kbd>L</kbd></button>`;
     html += '</div>';
     bar.innerHTML = html;
   }
@@ -517,6 +543,19 @@ export class HUD {
         body.scrollTop = 0;
       };
     });
+    const plan = byId('plan-toggle')!;
+    const controls = byId('price-controls')!;
+    plan.onclick = () => {
+      controls.hidden = !controls.hidden;
+      plan.setAttribute('aria-expanded', String(!controls.hidden));
+      plan.textContent = controls.hidden ? 'Plan costs' : 'Done';
+      if (controls.hidden) {
+        // A closed planner must always quote the cost of one placement.
+        this.estimateCount = 1;
+        this.cheapestFirst = false;
+        this.setBuildState(this.buildState);
+      }
+    };
     const estimate = (delta: number) => {
       this.estimateCount = Math.min(9, Math.max(1, this.estimateCount + delta));
       this.setBuildState(this.buildState);
@@ -693,7 +732,11 @@ export class HUD {
   private buildHelp(): void {
     const body = byId('help-body');
     if (!body) return;
-    let html = '<div class="help-grid">';
+    let html = '<div class="help-sec"><h3>Quick actions</h3>' +
+      'Open Mission to choose your next tool. Tap the raid bar to scout. Use Plan costs in Build to price several tiles. ' +
+      'Hold an arrow to move. Slide between arrows for diagonals. Switch pad sides in the pause menu. ' +
+      'Tap the speed number to cycle speeds. Pinch to zoom and hold a creature to slap. ' +
+      'Focus mode hides the map and tips. Tap the same button to restore them.</div><div class="help-grid">';
     for (const sec of CONTROLS) {
       html += `<div class="help-sec"><h3>${esc(sec.title)}</h3>`;
       for (const [k, v] of sec.rows) html += `<div class="help-row"><kbd>${esc(k)}</kbd><span>${esc(v)}</span></div>`;
@@ -785,7 +828,7 @@ export class HUD {
         const next: ToolMode = id === this.activeTool && id !== 'select' ? 'select' : id;
         this.setActiveTool(next);
         this.onToolChange?.(next);
-        if (ROOM_TOOL_IDS.has(id) && this.isCompact()) this.closeSheet('build');
+        if (ROOM_TOOL_IDS.has(id) && this.openSheet === 'build') this.closeSheet('build');
         return;
       }
       const spell = t.closest<HTMLElement>('.spell[data-spell]');
@@ -817,7 +860,7 @@ export class HUD {
       const row = t.closest<HTMLElement>('.roster-row');
       if (row) {
         this.onRosterSelect?.(Number(row.dataset.id));
-        if (this.isCompact() || row.classList.contains("cast-row")) this.closeSheet('roster');
+        this.closeSheet('roster');
         return;
       }
       const act = t.closest<HTMLElement>('[data-insp]');
@@ -850,6 +893,33 @@ export class HUD {
     });
     byId('mentor-dismiss')?.addEventListener('click', () => this.dismissMentor());
     byId('btn-mute')?.addEventListener('click', () => this.onToggleMute?.());
+    const details = byId('insp-details')!;
+    details.onclick = () => {
+      const expanded = details.getAttribute('aria-expanded') !== 'true';
+      details.setAttribute('aria-expanded', String(expanded));
+      this.inspectorEl.scrollTop = 0;
+    };
+    byId('menu-sound')!.onclick = () => this.onToggleMute?.();
+    byId('menu-log')!.onclick = () => this.setModal('log');
+    byId('btn-pause')!.onclick = () => this.onPause?.();
+    byId('btn-rate')!.onclick = () => this.onSpeed?.(this.speed === 1 ? 2 : this.speed === 2 ? 3 : 1);
+    byId('cancel-aim')!.onclick = () => this.onCancelAim?.();
+    const side = byId('menu-pad')!;
+    const setPadSide = (right: boolean) => {
+      this.pad.reset();
+      document.body.classList.toggle('pad-right', right);
+      side.textContent = right ? 'Pad on right' : 'Pad on left';
+      side.setAttribute('aria-pressed', String(right));
+      side.setAttribute('aria-label', right ? 'Move pad to left' : 'Move pad to right');
+    };
+    let right = false;
+    try { right = localStorage.getItem('underkeep-pad') === 'right'; } catch { /* optional */ }
+    setPadSide(right);
+    side.onclick = () => {
+      right = !right;
+      setPadSide(right);
+      try { localStorage.setItem('underkeep-pad', right ? 'right' : 'left'); } catch { /* session only */ }
+    };
     byId('btn-menu')?.addEventListener('click', () => this.toggleMenu());
     byId('btn-help')?.addEventListener('click', () => this.toggleHelp());
     byId('btn-log')?.addEventListener('click', () => this.toggleLog());
@@ -904,8 +974,13 @@ export class HUD {
       const m = byId('mission');
       if (!m) return;
       const collapsed = m.classList.toggle('collapsed');
+      if (!collapsed) this.pad.reset();
       byId('mission-head')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     });
+    byId('cancel-placement')!.onclick = () => {
+      this.setActiveTool('select');
+      this.onToolChange?.('select');
+    };
     const cam: Array<[string, CameraAction]> = [
       ['mm-home', 'home'], ['mm-rot-l', 'rotL'], ['mm-rot-r', 'rotR'], ['mm-zoom-in', 'zoomIn'], ['mm-zoom-out', 'zoomOut'],
     ];
@@ -1034,7 +1109,7 @@ export class HUD {
         return {
           title: 'Minions',
           body: s.portalCap > 0 ? `${s.minions} of the ${s.portalCap} the Portal will hold.` : `${s.minions}. Claim the Portal to attract more.`,
-          tip: 'Click to jump to the next one. Open Creatures to see who else would come.',
+          tip: 'Click to jump to the next one. Open Roster to see who else would come.',
         };
       case 'speed0':
         return { title: 'Pause', key: 'Space', body: 'Freeze the dungeon. You can still tag tiles and look around.' };
@@ -1050,6 +1125,8 @@ export class HUD {
         return { title: 'Controls', key: 'F1', body: 'Every key and click.' };
       case 'mute':
         return { title: this.muted ? 'Sound is off' : 'Sound is on', body: 'Click to toggle.' };
+      case 'focus':
+        return { title: 'Focus mode', key: 'F2', body: 'Hide or restore the minimap, mission, mentor and spell shortcuts. Raid warnings stay visible.' };
       case 'menu':
         return { title: 'Menu', key: 'Esc', body: 'Pause, graphics, new game.' };
       case 'mmHome':
@@ -1067,7 +1144,7 @@ export class HUD {
       case 'sheet:spells':
         return { title: 'Spells', body: 'Spend mana on the Keeper\'s magic.' };
       case 'sheet:roster':
-        return { title: 'Creatures', key: 'L', body: 'Everyone in your service, and who else the Portal could bring.' };
+        return { title: 'Roster', key: 'L', body: 'Everyone in your service, and who else the Portal could bring.' };
       default:
         return null;
     }
@@ -1107,10 +1184,6 @@ export class HUD {
 
   /* -------------------------------------------------------------- sheets */
 
-  private isCompact(): boolean {
-    return window.matchMedia?.('(max-width: 900px), (pointer: coarse)').matches ?? false;
-  }
-
   private sheetEl(which: SheetId): HTMLElement | null {
     return byId(which === 'build' ? 'build-sheet' : which === 'spells' ? 'spells-sheet' : 'roster-sheet');
   }
@@ -1121,6 +1194,7 @@ export class HUD {
   }
 
   showSheet(which: SheetId): void {
+    this.pad.reset();
     for (const id of ['build', 'spells', 'roster'] as SheetId[]) {
       const el = this.sheetEl(id);
       const on = id === which;
@@ -1333,6 +1407,13 @@ export class HUD {
 
   setSpeed(speed: Speed): void {
     this.speed = speed;
+    const pause = byId('btn-pause')!;
+    pause.innerHTML = icon(speed ? 'pause' : 'play');
+    pause.setAttribute('aria-label', speed ? 'Pause' : 'Resume');
+    const rate = byId('btn-rate') as HTMLButtonElement;
+    rate.textContent = speed ? speed + '×' : '0×';
+    rate.disabled = !speed;
+    rate.setAttribute('aria-label', speed ? 'Change speed from ' + speed + '× to ' + (speed % 3 + 1) + '×' : 'Paused');
     document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((btn) => {
       const active = Number(btn.dataset.speed) === speed;
       btn.classList.toggle('active', active);
@@ -1360,6 +1441,7 @@ export class HUD {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    setText(byId('menu-sound'), muted ? 'Enable sound' : 'Mute sound');
     const btn = byId('btn-mute');
     if (!btn) return;
     btn.innerHTML = icon(muted ? 'soundOff' : 'soundOn');
@@ -1370,6 +1452,14 @@ export class HUD {
   setManaBudget(mana: number, discount: boolean): void {
     this.bookMana = mana;
     setText(byId('mana-budget'), mana + ' mana' + (discount ? ' · 20% off' : ''));
+  }
+
+  setAimAction(spell: SpellId | null, possessed: boolean): void {
+    const btn = byId('cancel-aim')!;
+    const label = possessed ? 'Release' : spell ? 'Cancel ' + spellDef(spell)?.name : '';
+    const hidden = !label;
+    if (btn.hidden !== hidden) btn.hidden = hidden;
+    if (label) setText(btn.querySelector('span'), label);
   }
 
   setSpellArmed(spell: SpellId, armed: boolean): void {
@@ -1476,7 +1566,17 @@ export class HUD {
 
   setActiveTool(tool: ToolMode): void {
     this.activeTool = tool;
-    for (const b of this.toolEls) b.classList.toggle('active', b.dataset.tool === tool);
+    for (const b of this.toolEls) {
+      b.classList.toggle('active', b.dataset.tool === tool);
+      b.setAttribute('aria-pressed', String(b.dataset.tool === tool));
+    }
+    const cancel = byId('cancel-placement')!;
+    cancel.hidden = !ROOM_TOOL_IDS.has(tool);
+    if (!cancel.hidden) {
+      const label = toolDef(tool)?.name ?? tool;
+      setText(cancel.querySelector('span'), label);
+      cancel.setAttribute('aria-label', 'Cancel ' + label + ' placement');
+    }
     byId('btn-build')?.classList.toggle('active', ROOM_TOOL_IDS.has(tool));
     document.body.dataset.tool = tool;
   }
@@ -1547,9 +1647,29 @@ export class HUD {
 
   setMission(m: MissionState): void {
     if (!this.missionBody) return;
-    const key = JSON.stringify(m.steps) + `|${m.wavesCleared}|${m.wavesTotal}|${Math.floor(m.gold)}`;
+    const key = (m.shortcut?.label ?? '') + JSON.stringify(m.steps) + `|${m.wavesCleared}|${m.wavesTotal}|${Math.floor(m.gold)}`;
     if (key === this.missionKey) return;
     this.missionKey = key;
+    const done = m.steps.filter(s => s.done).length;
+    setText(byId('mission-count'), done + ' / ' + m.steps.length);
+    byId('mission')!.style.setProperty('--progress', (100 * done / Math.max(1, m.steps.length)) + '%');
+    const action = byId('mission-action')!;
+    const shortcut = m.shortcut;
+    action.hidden = !shortcut;
+    if (shortcut && action.dataset.action !== shortcut.label) {
+      action.dataset.action = shortcut.label;
+      action.innerHTML = icon(shortcut.icon) + '<span>' + esc(shortcut.label) + '</span>';
+      action.onclick = () => {
+        this.closePanels();
+        if (shortcut.tool) {
+          this.setActiveTool(shortcut.tool);
+          this.onToolChange?.(shortcut.tool);
+          if (shortcut.portal) this.onCamera?.('portal');
+        } else this.onRaidFocus?.();
+        byId('mission')!.classList.add('collapsed');
+        byId('mission-head')!.setAttribute('aria-expanded', 'false');
+      };
+    }
     let html = '<ol class="steps">';
     for (const s of m.steps) {
       html +=
@@ -1583,16 +1703,17 @@ export class HUD {
   /** Immediate mentor toast — preempts the queue (slap feedback must be conclusive). */
   sayNow(line: string): void {
     this.mentorQueue.length = 0;
-    this.showMentor(line);
+    this.showMentor(line, true);
   }
 
   dismissMentor(): void {
     this.mentorTimer = 0;
     this.mentorQueue.length = 0;
-    this.mentorEl.classList.remove('visible');
+    this.mentorEl.classList.remove('visible', 'immediate');
   }
 
-  private showMentor(line: string): void {
+  private showMentor(line: string, immediate = false): void {
+    this.mentorEl.classList.toggle('immediate', immediate);
     this.remember(line);
     this.mentorText.textContent = line;
     this.mentorEl.classList.add('visible');
@@ -1602,7 +1723,7 @@ export class HUD {
   private popMentor(): void {
     const line = this.mentorQueue.shift();
     if (!line) {
-      this.mentorEl.classList.remove('visible');
+      this.mentorEl.classList.remove('visible', 'immediate');
       return;
     }
     this.showMentor(line);
@@ -1734,6 +1855,7 @@ export class HUD {
       if (root.classList.contains('hidden') || root.dataset.subject !== data.kind) {
         root.scrollTop = 0;
         root.dataset.subject = data.kind;
+        byId('insp-details')!.setAttribute('aria-expanded', 'false');
       }
       root.dataset.tone = data.tone ?? 'friend';
       byId('room-nav')!.hidden = !data.roomNav;
@@ -1878,7 +2000,7 @@ export class HUD {
         skills && this.skillRole() !== 'all' && !groups.skills.length ? 'No matching abilities. Choose All roles to see everyone.' :
         only ? 'No skills ready. Turn off Ready only to check requirements.' : this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
         this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
-        this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
+        this.rosterFilter === 'dig' ? 'Use Worker to create a Scrabbler.' : 'Dig to the Portal and claim it to attract minions.';
       if (this.rosterKey !== message) {
         this.rosterKey = message;
         list.innerHTML = `<div class="roster-empty">${message}</div>`;

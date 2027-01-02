@@ -378,3 +378,17 @@ dt { color: #ead3a9; }
   .actions { gap: 8px; }
   .launch { height: 48px; }
 }
+
+/* Preview the local campaign before loading the renderer. */
+.intro .saved {font-variant-numeric:tabular-nums;color:#f5e8d3}
+.saved strong {font-family:var(--title);color:#ffd78a;letter-spacing:.13em}
+.saved strong::before,.saved strong::after {content:'◆';vertical-align:middle;font:11px Georgia;margin:0 1em;color:#d79747}
+.features button:hover strong, .features button:focus-visible strong {color:#fff2cc}
+.features button:is(:hover,:focus-visible) {background:linear-gradient(transparent,#a156212b)}
+dialog {border-radius:3px;background:linear-gradient(150deg,#281721,#121119 42%,#0d0c12);border-color:#bc8b4b}
+dialog h2 {font-family:var(--title);color:#ffdd96}
+#bindings dt {color:#ffdb99}
+#bindings dd {font-family:system-ui;font-size:14px}
+@media(prefers-reduced-motion:reduce) {
+  .embers, .embers *, #home *, dialog * {animation:none;transition:none}
+}

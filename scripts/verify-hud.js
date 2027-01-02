@@ -12,11 +12,78 @@
   const sheet=id=>{click('#btn-'+id);done();bounds('#'+id+'-sheet .sheet-close');overflow('#'+id+'-sheet')};
   for(const s of ['#stat-heart','#stat-creatures','#stat-workers','#btn-menu','#mission-head','#wave-line','#btn-build','#btn-spells','#btn-roster','#btn-create-worker'])bounds(s);
   for(const s of ['#topbar','#tb-stats','#toolbar','#wave-line'])overflow(s);
+  const visible = s => !!el(s).getClientRects().length;
+  const touch = matchMedia('(pointer:coarse)').matches;
+  if (touch) {
+    const checkSide = right => {
+      const pad = el('#pan-zone').getBoundingClientRect();
+      if (pad.width < 120 || (pad.left > innerWidth/2) !== right) issues.push('compass size or side');
+      for(const arrow of ['up','right','down','left'])bounds('#pan-zone [aria-label="Move '+arrow+'"]');
+      for(const target of ['#minimap','#minimap-tools','#toolbar','#mission','#wave-line']) {
+        const rect = el(target).getBoundingClientRect();
+        if(rect.x < pad.right && rect.right > pad.x && rect.y < pad.bottom && rect.bottom > pad.y)
+          issues.push('compass covers '+target);
+      }
+      bounds('#minimap');
+      bounds('#mm-home');
+      bounds('#btn-pause');
+      bounds('#btn-rate');
+    };
+    for(const right of [true,false]) {
+      click('#btn-menu');done();bounds('#menu-pad');click('#menu-pad');click('#menu-resume');
+      if (localStorage.getItem('underkeep-pad') !== (right?'right':'left')) issues.push('pad preference');
+      checkSide(right);
+    }
+    g.setSimSpeed(1);
+    for(const speed of [2,3,1]) {
+      click('#btn-rate');
+      if(g.simSpeed !== speed) issues.push('speed cycle');
+      click('#btn-pause');
+      if(g.simSpeed !== 0)issues.push('pause');
+      click('#btn-pause');
+      if(g.simSpeed !== speed) issues.push('resume speed');
+    }
+    g.hud.dismissMentor();
+    const mana = g.mana;
+    g.castSpell('sight');g.syncSpellHud();bounds('#cancel-aim');click('#cancel-aim');
+    if(g.sightArmed || g.mana !== mana || visible('#cancel-aim'))issues.push('cancel aim');
+    g.hud.dismissMentor();
+  }
+  bounds('#btn-focus');
+  click('#btn-focus');
+  for (const s of ['#minimap-wrap','#mission','#spell-dock','#mentor']) if(visible(s))issues.push(s+' still shown in focus mode');
+  for (const s of ['#wave-line','#stat-heart','#btn-focus','#btn-spells']) bounds(s);
+  if(localStorage.getItem('underkeep-focus') !== '1')issues.push('focus preference');
+  g.hud.sayNow('Immediate order feedback');
+  if(!visible('#mentor'))issues.push('hidden feedback');
+  g.hud.dismissMentor();
+  click('#btn-focus');
+  if(el('#menu-focus').getAttribute('aria-pressed')!=='false')issues.push('focus state mismatch');
+  if (innerHeight > 540) for (const label of document.querySelectorAll('#toolbar .tbtn-label')) {
+    if (!label.offsetWidth || label.offsetWidth > label.parentElement.clientWidth) issues.push('tool label '+label.textContent);
+  }
   if(el('#mission').classList.contains('collapsed'))click('#mission-head');
-  bounds('#mission-head');bounds('#mission',false);click('#mission-head');
+  bounds('#mission-head');bounds('#mission',false);bounds('#mission-action');
+  const gold = g.gold;
+  click('#mission-action');
+  if (!['dig','claim'].includes(g.tool) || !g.camGoal || g.gold!==gold) issues.push('Portal shortcut');
+  click('[data-tool=select]');
   bounds('#minimap');
-  sheet('build');overflow('#build-planner');overflow('#build-body');
+  sheet('build');if(visible('#pan-zone'))issues.push('pad blocks sheet');overflow('#build-planner');overflow('#build-body');
   if(el('#build-body').clientHeight<38)issues.push('build height '+el('#build-body').clientHeight);
+  if(innerWidth<=540 && innerHeight>540)bounds('#wave-line');
+  bounds('#plan-toggle');click('#plan-toggle');done();
+  bounds('#estimate-more');bounds('#estimate-sort');overflow('#build-estimate');
+  click('#estimate-more');click('#estimate-sort');
+  if(el('#estimate-qty').textContent!=='Price ×2')issues.push('estimate increment');
+  click('#plan-toggle');
+  if(visible('#price-controls') || el('#estimate-qty').textContent!=='Price ×1' ||
+     el('#estimate-sort').getAttribute('aria-pressed')!=='false')issues.push('planner reset');
+  click('[data-tool=lair]');done();bounds('#cancel-placement');
+  if(visible('#build-sheet') || g.tool!=='lair'|| g.gold!==gold)issues.push('Lair selection');
+  click('#cancel-placement');
+  if(g.tool!=='select'||visible('#cancel-placement')||g.gold!==gold)issues.push('cancel placement');
+  sheet('build');
   click('#watch-toggle');bounds('#watch-toggle');close();
   sheet('roster');overflow('#roster-filters');overflow('#roster-sheet .sheet-head');
   click('[data-filter=skills]');done();bounds('#roster-sheet .sheet-close');overflow('#skill-options');
@@ -26,6 +93,8 @@
   bounds('#book-pair');bounds('#book-cast');bounds('#book-stay');overflow('#book-tools');
   if(el('#spells-body').clientHeight<38)issues.push('spell height '+el('#spells-body').clientHeight);
   click('#book-read');click('#book-core');close();
-  click('#btn-menu');done();bounds('#menu-save');bounds('#menu-resume');g.hud.closeModal();
+  click('#btn-menu');done();bounds('#menu-save');bounds('#menu-resume');bounds('#menu-focus');g.hud.closeModal();
+  const f2=()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'F2',code:'F2'}));
+  f2();if (visible('#mission'))issues.push('focus key');f2();
   return issues;
 }

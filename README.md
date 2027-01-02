@@ -6,6 +6,8 @@ Original-IP dungeon management game inspired by **Dungeon Keeper 2** (3D). Dark-
 
 [Underkeep home](https://machine10101-vibes.github.io/underkeep/) · [Direct play](https://machine10101-vibes.github.io/underkeep/game.html)
 
+**Pass 76 · Interface** uses a labeled two-row toolbar on portrait phones. Open Mission for the next action, or use the focus button beside Menu (F2) to hide the minimap, checklist, tips and spell shortcuts. Immediate feedback and raid warnings stay available. Build → Plan costs estimates several tiles. Done resets the estimate to one tile. Select a building to close the panel and tap its name above the toolbar to cancel placement. Roster now includes Rooms and Recruits.
+
 **Pass 75 · Android 1.2.2** protects saves across tabs and checkpoints Hand actions and move orders. Timed effects continue during transport. Wagerden and Temple clocks keep partial seconds. Older keeps use a connected raid entrance and exit, with additional backup recovery checks.
 
 **Pass 74 · Android 1.2.1** protects the starter gold veins and gem seam on new maps. Back returns a held creature safely. Raid warnings, save recovery, and interrupted dialogs now survive more edge cases. The launcher is unchanged.
@@ -149,7 +151,11 @@ The pause menu (☰ or Esc) holds graphics quality, fullscreen, the controls she
 | **One-finger drag** (Dig / Claim / Fortify) | Paint marks |
 | **One-finger drag** (room tool) | Drag out a rectangle of room tiles |
 | **Pinch** | Zoom |
-| **Pan pad** (✥ bottom-right) | Dedicated camera pan zone |
+| **Compass** | Tap an arrow to nudge the view or hold to move. Slide between arrows for diagonals. Release or return to the ruby to stop. Also steers a possessed creature. |
+| **Pad on left / right** (pause menu) | Swap the compass and minimap. The device remembers the side independently of your dungeon. |
+| **Speed number** | Cycle 1×, 2× and 3×. Pause and resume with the adjacent button. |
+| **Details** | Expand a creature’s needs, stats and ability descriptions. Health and orders stay within reach. |
+| **Cancel / Release** | Stop aiming a spell or leave a possessed creature without opening the spellbook. |
 | **Bottom bar** | Hand, marks, Sell, Scrabbler, then Build, Spells and Creatures sheets |
 | **Minimap** | Tap or drag to move the view |
 

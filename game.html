@@ -21,7 +21,7 @@
     <meta name="theme-color" content="#08080b" />
     <meta property="og:title" content="Play Underkeep" />
     <meta property="og:description" content="Carve out your dungeon and defend the Dungeon Heart." />
-    <meta name="underkeep-build" content="pass76" />
+    <meta name="underkeep-build" content="pass77" />
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="stylesheet" href="/src/keeper.css" />
   </head>
@@ -37,6 +37,7 @@
       <canvas id="game-canvas"></canvas>
       <div id="select-marquee" class="hidden" aria-hidden="true"></div>
       <div id="hud">
+        <button type="button" id="field-backdrop" aria-label="Return to dungeon"></button>
         <header id="topbar">
           <div class="tb-group tb-stats" id="tb-stats">
             <div class="chip chip-gold" id="stat-gold" data-tip="gold">
@@ -117,6 +118,7 @@
 
         <div id="spell-dock" class="dock" aria-label="Spells"></div>
 
+        <button type="button" id="repeat-build" hidden><span></span><span class="repeat-label"></span><b></b></button>
         <button id="cancel-aim" type="button" hidden><span></span><span data-ic="close" aria-hidden="true"></span></button>
         <button id="cancel-placement" type="button" hidden><span></span><span data-ic="close" aria-hidden="true"></span></button>
         <nav id="toolbar" aria-label="Tools"></nav>
@@ -243,11 +245,14 @@
         <div id="minimap-wrap">
           <canvas id="minimap" width="220" height="220" aria-label="Dungeon minimap"></canvas>
           <div id="minimap-tools">
-            <button type="button" id="mm-home" data-tip="mmHome" aria-label="Centre on the Heart"></button>
-            <button type="button" id="mm-rot-l" data-tip="mmRotL" aria-label="Rotate left"></button>
-            <button type="button" id="mm-rot-r" data-tip="mmRotR" aria-label="Rotate right"></button>
-            <button type="button" id="mm-zoom-in" data-tip="mmZoomIn" aria-label="Zoom in"></button>
-            <button type="button" id="mm-zoom-out" data-tip="mmZoomOut" aria-label="Zoom out"></button>
+            <button type="button" id="mm-home" data-label="Heart" data-tip="mmHome" aria-label="Centre on the Heart"></button>
+            <button type="button" id="mm-gate" data-label="Gate" aria-label="Focus Hero Gate" data-ic="gate"></button>
+            <button type="button" id="mm-portal" data-label="Portal" aria-label="Focus Portal" data-ic="portal"></button>
+            <button type="button" id="mm-expand" data-label="Close" aria-label="Expand map" aria-expanded="false" aria-controls="minimap" data-ic="quiet"></button>
+            <button type="button" id="mm-rot-l" data-label="Turn left" data-tip="mmRotL" aria-label="Rotate left"></button>
+            <button type="button" id="mm-rot-r" data-label="Turn right" data-tip="mmRotR" aria-label="Rotate right"></button>
+            <button type="button" id="mm-zoom-in" data-label="Zoom in" data-tip="mmZoomIn" aria-label="Zoom in"></button>
+            <button type="button" id="mm-zoom-out" data-label="Zoom out" data-tip="mmZoomOut" aria-label="Zoom out"></button>
           </div>
         </div>
 
@@ -317,7 +322,7 @@
       </div>
       <div id="menu" class="modal hidden">
         <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Menu">
-          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 76</span></h2>
+          <h2><img class="menu-crest" src="/art/brand/crest.webp" width="32" height="32" alt="" /> Paused <span class="release">Pass 77</span></h2>
           <div class="menu-list">
             <button type="button" id="menu-resume" class="primary">Resume</button>
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>

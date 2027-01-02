@@ -31,8 +31,11 @@ echo "$after"
 grep -Fq 'versionName=1.2.0' <<< "$after"
 id=$(grep 'userId=' <<< "$before")
 [[ -n "$id" && "$id" == "$(grep 'userId=' <<< "$after")" ]]
-[[ $(query) == .KeepActivity ]]
-device shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
+entry=$(query)
+[[ $entry == .KeepActivity ]]
+# Launch the resolved component, as a drawer does. An implicit start via -p
+# requires CATEGORY_DEFAULT, which a MAIN/LAUNCHER filter does not need.
+device shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/$entry"
 for i in {1..45}; do
   if device shell dumpsys activity activities | grep -F 'mResumedActivity' | grep -F "$pkg/.KeepActivity"; then
     [[ $(query) == .KeepActivity ]]

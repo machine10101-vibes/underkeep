@@ -83,6 +83,8 @@
               <button type="button" data-speed="2" data-tip="speed2" aria-label="Double speed"></button>
               <button type="button" data-speed="3" data-tip="speed3" aria-label="Triple speed"></button>
             </div>
+            <button type="button" class="tb-btn" id="btn-pause" aria-label="Pause"></button>
+            <button type="button" class="tb-btn" id="btn-rate" aria-label="Change speed">1×</button>
             <button type="button" class="tb-btn" id="btn-log" data-tip="log" aria-label="Message log"></button>
             <button type="button" class="tb-btn" id="btn-help" data-tip="help" aria-label="Controls"></button>
             <button type="button" class="tb-btn" id="btn-mute" data-tip="mute" aria-pressed="false" aria-label="Sound"></button>
@@ -115,6 +117,7 @@
 
         <div id="spell-dock" class="dock" aria-label="Spells"></div>
 
+        <button id="cancel-aim" type="button" hidden><span></span><span data-ic="close" aria-hidden="true"></span></button>
         <button id="cancel-placement" type="button" hidden><span></span><span data-ic="close" aria-hidden="true"></span></button>
         <nav id="toolbar" aria-label="Tools"></nav>
 
@@ -248,12 +251,13 @@
           </div>
         </div>
 
-        <div id="pan-zone" aria-label="Pan camera">✥</div>
+        <div id="pan-zone" role="group" aria-label="Move camera or possessed creature"></div>
 
         <aside id="inspector" class="hidden" aria-live="polite">
           <div class="insp-head">
             <span class="insp-ic" id="insp-ic"></span>
             <div class="insp-titles"><span id="insp-name">Creature</span><span id="insp-job">—</span></div>
+            <button type="button" id="insp-details" aria-controls="insp-facts insp-hunger-row insp-tired-row insp-mood-row" aria-expanded="false">Details</button>
             <button type="button" id="insp-close" aria-label="Close"></button>
           </div>
           <div id="insp-bars">
@@ -274,7 +278,7 @@
         <div id="hud-tip" role="tooltip" hidden></div>
         <div id="place-tag" hidden></div>
         <div id="floaters" aria-hidden="true"></div>
-        <div id="touch-hint">Tap · Hold to slap · Drag to pan · Pinch to zoom</div>
+
       </div>
       <div id="studio" hidden>
         <div id="studio-top">
@@ -319,6 +323,9 @@
             <button type="button" id="menu-save" aria-live="polite">Save dungeon</button>
             <button type="button" id="menu-home" aria-live="polite">Save &amp; return home</button>
             <button type="button" id="menu-help">Controls</button>
+            <button type="button" id="menu-log">Message log</button>
+            <button type="button" id="menu-sound">Mute sound</button>
+            <button type="button" id="menu-pad" aria-pressed="false">Pad on left</button>
             <button type="button" id="menu-fullscreen">Fullscreen</button>
             <div class="menu-row"><span>Graphics</span>
               <div class="seg" id="menu-quality">

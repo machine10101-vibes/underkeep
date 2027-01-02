@@ -151,7 +151,11 @@ The pause menu (☰ or Esc) holds graphics quality, fullscreen, the controls she
 | **One-finger drag** (Dig / Claim / Fortify) | Paint marks |
 | **One-finger drag** (room tool) | Drag out a rectangle of room tiles |
 | **Pinch** | Zoom |
-| **Pan pad** (✥ bottom-right) | Dedicated camera pan zone |
+| **Compass** | Tap an arrow to nudge the view or hold to move. Slide between arrows for diagonals. Release or return to the ruby to stop. Also steers a possessed creature. |
+| **Pad on left / right** (pause menu) | Swap the compass and minimap. The device remembers the side independently of your dungeon. |
+| **Speed number** | Cycle 1×, 2× and 3×. Pause and resume with the adjacent button. |
+| **Details** | Expand a creature’s needs, stats and ability descriptions. Health and orders stay within reach. |
+| **Cancel / Release** | Stop aiming a spell or leave a possessed creature without opening the spellbook. |
 | **Bottom bar** | Hand, marks, Sell, Scrabbler, then Build, Spells and Creatures sheets |
 | **Minimap** | Tap or drag to move the view |
 

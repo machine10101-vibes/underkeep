@@ -59,6 +59,84 @@ with sync_playwright() as pw:
             issues = page.evaluate(probe)
             assert not issues, (w,h,issues)
             print('HUD passed', w, h)
+        # Dispatch real touch pointers. The simulation is stopped so we can
+        # distinguish a tap between frames from movement during a hold.
+        page.set_viewport_size(dict(width=844, height=390))
+        page.wait_for_timeout(160)
+        cdp = page.context.new_cdp_session(page)
+        rect = page.locator('#pan-zone').bounding_box()
+        def touch(kind, *positions):
+            points = [dict(id=i, x=rect['x'] + rect['width'] * x, y=rect['y'] + rect['height'] * y)
+                      for i, (x, y) in enumerate(positions)]
+            # Chromium can coalesce pointer moves until the next display frame.
+            if kind == 'Move':
+                page.evaluate("window.moved=false; window.addEventListener('pointermove',()=>window.moved=true,{once:true})")
+            cdp.send('Input.dispatchTouchEvent', dict(type='touch' + kind, touchPoints=points))
+            if kind == 'Move':
+                page.wait_for_function('window.moved', polling=15, timeout=3000)
+        page.evaluate("""() => {
+            g.hud.dismissMentor(); g.camGoal=null; g.camVel.set(0,0,0);
+            g.setTool('dig');
+            window.travel = () => {
+                const from=g.camTarget.clone(), cam=g.renderer.camera;
+                const fw=from.clone().sub(cam.position).setY(0).normalize();
+                const right=fw.clone().cross(cam.up).normalize();
+                g.updateCamera(.03);
+                const step=g.camTarget.clone().sub(from);
+                return [Math.round(step.dot(right)*100), Math.round(-step.dot(fw)*100)];
+            };
+        }""")
+        for rotation in (0, .78):
+            page.evaluate('g.rotateCamera(' + str(rotation) + ')')
+            touch('Start', (.5,.18))
+            assert page.evaluate('travel()')[1] < 0
+            assert page.evaluate('travel()')[1] < 0
+            touch('Move', (.81,.19))
+            x, y = page.evaluate('travel()')
+            assert x > 0 and x == -y and page.locator('#pan-zone .lit').count() == 2
+            touch('Move', (.5,.5))
+            assert page.evaluate('travel()') == [0,0]
+            touch('Move', (1.12,.5))
+            assert page.evaluate('travel()')[0] > 0
+            touch('End')
+            assert page.evaluate('travel()') == [0,0]
+        touch('Start', (.18,.5))
+        assert page.evaluate('travel()')[0] < 0
+        touch('Start', (.18,.5), (.82,.5))
+        assert page.evaluate('travel()')[0] < 0
+        touch('Cancel')
+        assert page.evaluate('travel()') == [0,0]
+        page.evaluate('window.originTile=g.camTarget.clone()')
+        touch('Start', (.5,.82))
+        touch('End')
+        assert page.evaluate("originTile.distanceTo(g.camTarget)>0 && g.tool==='dig' && !g.paint && !g.activeTouches.size")
+        for interrupt in ["window.dispatchEvent(new Event('blur'))", "g.hud.showSheet('build')", "g.hud.toggleMenu()"]:
+            touch('Start', (.5,.82))
+            assert page.evaluate('travel()')[1] > 0
+            page.evaluate(interrupt)
+            assert page.evaluate('travel()') == [0,0]
+            touch('End')
+            page.evaluate("g.hud.closePanels()")
+        page.evaluate("""() => {
+            const {x,y}=g.grid.heartPos;
+            window.guard=g.spawnCreature('ironhide',x+1,y+1);
+            guard.facing=0; g.setSimSpeed(1); g.enterPossession(guard); g.syncSpellHud();
+        }""")
+        assert page.evaluate('''() => {
+            const b=document.querySelector('#insp-details'), facts=document.querySelector('#insp-facts');
+            if (facts.offsetHeight) return false;
+            b.click();
+            if (!facts.offsetHeight) return false;
+            b.click();
+            return !facts.offsetHeight && !document.querySelector('#cancel-aim').hidden;
+        }''')
+        touch('Start', (.5,.18))
+        page.evaluate("travel()")
+        touch('End')
+        assert page.evaluate("guard.jobTarget?.y===guard.y+1")
+        page.evaluate("document.getElementById('cancel-aim').click()")
+        assert page.evaluate("!g.possessed")
+        print("Compass touch, camera rotation, interruption and possession passed")
         assert not errors,errors
         browser.close()
         raise SystemExit(0)

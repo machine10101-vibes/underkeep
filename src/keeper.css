@@ -23,7 +23,6 @@
 }
 body, #app { font-variant-numeric:tabular-nums }
 #hud button, .modal button { touch-action:manipulation }
-#hud #pan-zone {touch-action:none}
 #hud .sheet button, .modal-panel, #overlay-panel { touch-action:pan-y }
 #hud button:focus-visible,.modal button:focus-visible { outline:2px solid #ffe19b;outline-offset:-3px }
 #hud .tb-group, #toolbar, #hud .sheet, #mission, #inspector, #spell-dock {
@@ -70,29 +69,28 @@ body, #app { font-variant-numeric:tabular-nums }
 }
 #mission-count {margin-left:auto;color:#ffe3a7;font-size:12px;font-weight:650}
 #mission.collapsed {width:148px}
-#mission-action,#cancel-placement {
+#mission-action,:is(#cancel-placement,#cancel-aim) {
   display:flex;align-items:center;justify-content:center;gap:7px;
   font:650 12px/1.25 system-ui;color:#ffe3ab;border:1px solid #a77541;
   background:linear-gradient(#503425,#281b1b);min-height:36px;
 }
 #mission-action {width:calc(100% - 16px);margin:0 8px 8px}
-#mission-action .ic,#cancel-placement .ic {width:18px;height:18px}
+#mission-action .ic,:is(#cancel-placement,#cancel-aim) .ic {width:18px;height:18px}
 #mission-action::after {content:'›';font:700 18px/1 Georgia}
-#mission.collapsed #mission-action,body.sheet-open #cancel-placement,body.sheet-open #touch-hint {display:none}
-#mission-action:hover,#cancel-placement:hover {border-color:var(--gold);color:white}
+#mission.collapsed #mission-action,body.sheet-open :is(#cancel-placement,#cancel-aim) {display:none}
+#mission-action:hover,:is(#cancel-placement,#cancel-aim):hover {border-color:var(--gold);color:white}
 #mission .goal {margin-top:6px;padding-top:6px}
 #mission .step-label {font-size:12px}
 #minimap {border:2px solid #c49b5f;border-radius:1px;box-shadow:0 0 0 3px #100d10,0 0 0 4px #82623a,0 5px 14px #000b}
 #minimap-tools button {border-radius:2px;background:#12111aef;border-color:#937144}
-#pan-zone {background:radial-gradient(#311d26,#100e16);color:#ffe2a7;border:3px double #e1b36e}
-body.focus-mode #hud :is(#mission,#minimap-wrap,#mentor:not(.immediate),#spell-dock,#touch-hint,#hover-info),
+body.focus-mode #hud :is(#mission,#minimap-wrap,#mentor:not(.immediate),#spell-dock,#hover-info),
 body.sheet-open #hud :is(#mission,#mentor:not(.immediate),#spell-dock,#hover-info,#inspector,#minimap-wrap) {display:none}
-#cancel-placement {
+:is(#cancel-placement,#cancel-aim) {
   position:absolute;bottom:calc(88px + var(--safe-b));left:50%;transform:translateX(-50%);
   z-index:9;min-width:135px; padding:4px 14px;box-shadow:0 3px 12px #0009;
 }
-#cancel-placement span:last-child {display:flex;color:#ffd3a4;border-left:1px solid #ffd3a46e;padding-left:8px}
-#hud:has(#cancel-placement:not([hidden])) #hover-info {bottom:calc(130px + var(--safe-b))}
+:is(#cancel-placement,#cancel-aim) span:last-child {display:flex;color:#ffd3a4;border-left:1px solid #ffd3a46e;padding-left:8px}
+#hud:has(:is(#cancel-placement,#cancel-aim):not([hidden])) #hover-info {bottom:calc(130px + var(--safe-b))}
 
 /* A fixed slot for each command prevents targets shifting during combat. */
 #toolbar {gap:5px}
@@ -257,7 +255,7 @@ body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.1
   #hud .sheet-close {width:34px;height:34px}
   #hud #mission-head {min-height:36px}
   #hud #mentor {padding:4px 6px;font-size:12px;gap:7px}
-  #cancel-placement {bottom:calc(73px + var(--safe-b));min-width:112px}
+  :is(#cancel-placement,#cancel-aim) {bottom:calc(73px + var(--safe-b));min-width:112px}
   #hud .sheet #build-body .card-name {font-size:12px}
   #hud #build-body .card {padding-inline:5px;column-gap:4px}
   #hud #build-body .card-ic {width:20px}
@@ -287,11 +285,8 @@ body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.1
   #mission-body {max-height:calc(100dvh - 346px - var(--safe-t) - var(--safe-b))}
   #mission-head {padding-inline:6px}
   #hud #minimap {width:112px;height:112px}
-  #hud #pan-zone {bottom:calc(183px + var(--safe-b))}
   #hud #minimap-tools button {height:35px;width:35px}
-  #hud #touch-hint {display:none}
-  #hud #cancel-placement {right:calc(7px + var(--safe-r));left:auto;transform:none;bottom:calc(119px + var(--safe-b))}
-  #hud #hover-info,#hud:has(#cancel-placement:not([hidden])) #hover-info {bottom:calc(285px + var(--safe-b))}
+  #hud #hover-info,#hud:has(:is(#cancel-placement,#cancel-aim):not([hidden])) #hover-info {bottom:calc(285px + var(--safe-b))}
   #hud #inspector {max-height:calc(100dvh - 255px - var(--safe-t) - var(--safe-b))}
   #hud :is(#roster-sheet,#build-sheet,#spells-sheet) {max-height:min(66dvh,calc(100dvh - 250px - var(--safe-t) - var(--safe-b)))}
   #hud #tb-stats .chip-sub:not(#payday-due) {display:none}
@@ -345,3 +340,190 @@ body.briefing #overlay-btn:hover,#menu #menu-resume:hover {filter:brightness(1.1
 /* Empty space between the map and its controls passes input through to the dungeon. */
 #hud #minimap-wrap {pointer-events:none}
 #hud #minimap,#hud #minimap-tools button {pointer-events:auto}
+
+/* Keeper's compass. The sectors share one pointer capture and a neutral hub. */
+#pan-zone, #btn-rate, #btn-pause, #menu-pad, #menu-log, #menu-sound {display:none}
+#hud #pan-zone, #pan-zone button {touch-action:none;-webkit-touch-callout:none}
+#pan-zone {
+  position:absolute;z-index:7;border-radius:50%;width:var(--dial);height:var(--dial);
+  left:calc(var(--safe-l) + var(--grip));bottom:calc(var(--safe-b) + var(--grip));
+  box-shadow:0 4px 12px #000a;
+}
+#pan-zone svg {display:block;pointer-events:none}
+#pan-zone .dial {width:100%;height:100%}
+#pan-zone button {
+  position:absolute;top:5%;left:30%;width:40%;height:30%;
+  transform-origin:50% 150%;transform:rotate(var(--angle));
+  display:grid;place-items:center;color:#e1a457;border:0;
+  background:radial-gradient(ellipse at bottom,#663d3066,transparent 75%);
+}
+#pan-zone button svg {width:70%;height:90%}
+#pan-zone button.lit {
+  background:radial-gradient(ellipse,#e43c23aa,transparent 72%);
+  color:white;filter:drop-shadow(0 0 4px #ff9e2e);
+}
+#pan-zone button.lit svg {transform:translateY(-6%)}
+#hud:has(#cancel-aim:not([hidden])) #cancel-placement {display:none}
+#cancel-aim {background:linear-gradient(#403058,#211932);color:#fff1cb}
+@media (pointer:coarse) {
+  #hud {
+    --grip:clamp(12px,2vw,26px);
+    --dial:clamp(132px,39dvh,176px);
+    --space:calc(var(--dial) + var(--grip) + 12px);
+    --left:calc(10px + var(--safe-l));
+    --right:calc(10px + var(--safe-r));
+    --above:calc(76px + var(--safe-b));
+  }
+  #hud #pan-zone {display:block}
+  body.pad-right #pan-zone {left:auto;right:calc(var(--safe-r) + var(--grip))}
+  body.sheet-open #hud #pan-zone, body:not(.focus-mode) #hud #mission:not(.collapsed) ~ #pan-zone {display:none}
+  #hud #minimap-wrap {left:auto;right:var(--right);bottom:var(--above);align-items:center;flex-direction:row-reverse}
+  body.pad-right #hud #minimap-wrap {left:var(--left);right:auto;flex-direction:row}
+  #hud #minimap-tools {margin:0 4px}
+  body:not(.pad-right) #hud #minimap-wrap::after {left:calc(50% + 13px)}
+  body.pad-right #hud #minimap-wrap::after {left:calc(50% - 34px)}
+  #hud #minimap-tools button {width:36px;height:34px}
+  #hud #minimap-tools .ic {width:18px;height:18px}
+  #hud:has(#inspector:not(.hidden)) #minimap-wrap {display:none}
+  body.pad-right #hud #inspector {left:var(--left);right:auto}
+
+  #hud #mission.collapsed {top:calc(56px + var(--safe-t));bottom:auto;left:var(--left);width:142px}
+  #hud #mission-head {min-height:34px}
+  #hud #mission:not(.collapsed) ~ #minimap-wrap {display:none}
+  #hud #tb-stats .chip {min-height:33px}
+  #hud #tb-stats .chip-body {min-width:0}
+  #hud #tb-stats .chip:not(.chip-btn) .chip-body {width:clamp(28px,5.25vw,65px)}
+  #hud #tb-stats .chip-line {justify-content:center}
+  #hud :is(#speed-bar,#btn-log,#btn-mute,#btn-help) {display:none}
+  #hud #btn-pause,#hud #btn-rate {display:grid}
+  #hud #btn-rate {color:#ffda90;font-weight:750;background:#322430;border:1px solid #9c7049}
+  #hud #btn-rate:disabled {opacity:.55}
+  body.paused #btn-pause {background:var(--ruby);color:#ffedaf}
+  #hud .tb-controls button {width:44px;height:37px;border-radius:2px}
+  #hud .tb-controls button .ic {width:21px;height:21px}
+  #menu-pad, #menu-log, #menu-sound {display:block}
+  #menu #menu-pad {color:#ffdf95;border-color:#b27e46}
+  #hud #hover-info {display:none}
+  #hud #toolbar .tbtn {border-radius:2px 2px 7px 7px}
+  #hud #toolbar .tbtn:not(.active,.open) {color:#ede1c6}
+  #hud #toolbar .sheet-toggle:not(.active,.open) {
+    background:linear-gradient(#4a3033,#20151e);border-color:#9a6d42;
+  }
+  #hud #toolbar .tbtn-ic {filter:drop-shadow(0 1px 1px #090408)}
+  #hud #toolbar .short .tbtn-ic {opacity:.65}
+  #hud #toolbar .tbtn-label {font-size:clamp(10px,1.35vw,12px)}
+  #hud #toolbar .tbtn-ic .ic {width:25px;height:25px}
+  #hud #toolbar .worker-btn .tbtn-ic .ic {width:21px;height:21px}
+  #hud #alerts {z-index:6}
+}
+@media (pointer:coarse) and (min-width:541px) {
+  #hud #topbar {flex-wrap:nowrap}
+  #hud #tb-stats {flex:1}
+  #hud #tb-stats .chip-sub {display:none}
+  #hud #stat-payday .chip-ic {display:flex}
+  #hud #wave-line, #hud #mentor {
+    top:calc(56px + var(--safe-t));left:50%;right:auto;transform:translateX(-50%);
+    max-width:calc(100vw - 328px - var(--safe-l) - var(--safe-r));
+  }
+  #hud #wave-line {min-height:34px}
+  #hud #mentor {top:calc(97px + var(--safe-t));width:max-content}
+  #hud #toolbar {left:calc(var(--safe-l) + var(--space));right:var(--right);bottom:calc(9px + var(--safe-b))}
+  body.pad-right #hud #toolbar {left:var(--left);right:calc(var(--safe-r) + var(--space))}
+  #hud #minimap {width:clamp(102px,26dvh,136px);height:clamp(102px,26dvh,136px)}
+  #hud #inspector {bottom:var(--above)}
+  #hud .sheet {bottom:calc(73px + var(--safe-b))}
+  #hud :is(#cancel-placement,#cancel-aim) {bottom:var(--above);padding-inline:9px}
+}
+@media (pointer:coarse) and (max-width:740px) {
+  #hud #tb-stats .chip {gap:2px;padding-inline:1px}
+  #hud .chip-num {font-size:12px}
+  #hud #toolbar .tbtn {padding-inline:0}
+}
+@media (pointer:coarse) and (min-width:541px) and (max-width:660px) {
+  #hud {--dial:124px;--grip:10px}
+  #hud #tb-stats .chip-ic .ic {width:15px;height:15px}
+  #hud #minimap {width:90px;height:90px}
+  #hud #minimap-tools button {height:30px;width:32px}
+  #hud #toolbar .tbtn-label {font-size:9px}
+  #hud #toolbar .tb-seg {gap:1px}
+  #hud #wave-line {padding-inline:5px}
+}
+@media (pointer:coarse) and (max-width:540px) {
+  #hud {
+    --dial:clamp(132px,38vw,164px);
+    --grip:10px;
+    --above:calc(125px + var(--safe-b));
+  }
+  #hud #topbar {justify-content:flex-end;flex-wrap:wrap}
+  #hud .tb-controls {width:calc(100% - 142px);max-width:220px}
+  #hud .tb-controls button {flex:1;width:auto}
+  #hud #mission.collapsed {top:calc(55px + var(--safe-t));width:130px;left:calc(6px + var(--safe-l))}
+  #hud #mission-head {min-height:39px}
+  #hud #wave-line {top:calc(102px + var(--safe-t));min-height:34px}
+  #hud #mentor {top:calc(142px + var(--safe-t))}
+  #hud #pan-zone {bottom:var(--above)}
+  #hud #minimap {width:clamp(94px,29vw,124px);height:clamp(94px,29vw,124px)}
+  #hud #minimap-wrap {bottom:calc(var(--above) + 10px)}
+  #hud #minimap-tools button {width:34px;height:34px}
+  #hud :is(#cancel-placement,#cancel-aim) {
+    bottom:calc(var(--above) + var(--dial) + 8px);
+    left:var(--left);transform:none;min-width:0;padding-inline:8px;
+  }
+  body.pad-right #hud :is(#cancel-placement,#cancel-aim) {left:auto;right:var(--right)}
+  #hud #toolbar .tbtn-label {font-size:11px}
+}
+
+/* Leave the compass and raid warning accessible while inspecting a target. */
+#insp-details {display:none}
+@media (pointer:coarse) {
+  #hud #inspector {
+    display:block;width:min(304px,43vw);right:var(--right);
+    max-height:calc(100dvh - var(--above) - 98px - var(--safe-t));
+    overscroll-behavior:contain;
+  }
+  #hud #inspector .insp-head {gap:5px;padding:4px 6px}
+  #hud #inspector #insp-bars {padding:5px 8px}
+  #hud #inspector #insp-actions {grid-template-columns:repeat(2,minmax(0,1fr));padding:4px 7px 7px}
+  #hud #inspector #insp-actions button {min-height:38px}
+  #hud #inspector:not(.no-bars) #insp-details {
+    display:block;border:1px solid #896947;background:#211721;color:#f2ce8f;
+    font-size:12px;min-height:34px;padding:3px 7px;
+  }
+  #hud #inspector #insp-details[aria-expanded=true] {background:var(--ruby);color:white}
+  #inspector:not(.no-bars):has(#insp-details[aria-expanded=false]) :is(#insp-facts,.ibar:not(.ibar-hp)) {display:none}
+  #hud #inspector:not(.no-bars):has(#insp-details[aria-expanded=false]) #insp-actions small {
+    white-space:pre-line;line-height:1.3;max-height:1.3em;overflow:hidden;
+  }
+  #hud #insp-actions button span {min-width:0}
+  #hud:has(#inspector:not(.hidden)) #mentor:not(.immediate) {display:none}
+}
+@media (pointer:coarse) and (min-width:541px) {
+  #hud:has(#inspector:not(.hidden)) #mentor {
+    left:var(--left);right:auto;transform:none;max-width:calc(55vw - var(--safe-l));
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) #mentor {left:auto;right:var(--right)}
+  #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:calc(var(--space) + var(--safe-l));transform:none;min-width:0;
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:auto;right:calc(var(--space) + var(--safe-r));
+  }
+}
+@media (pointer:coarse) and (max-width:540px) {
+  #hud #inspector, body.pad-right #hud #inspector {
+    --shelf:calc(var(--above) + var(--dial) + 8px);
+    left:var(--left);right:var(--right);width:auto;bottom:var(--shelf);
+    max-height:calc(100dvh - var(--shelf) - 148px - var(--safe-t));
+  }
+  #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {
+    left:auto;right:var(--right);bottom:var(--above);max-width:calc(100vw - var(--space) - 14px);
+  }
+  body.pad-right #hud:has(#inspector:not(.hidden)) :is(#cancel-aim,#cancel-placement) {left:var(--left);right:auto}
+  #hud:has(#inspector:not(.hidden)) #mentor.immediate {
+    top:auto;bottom:calc(var(--above) + 42px);right:var(--right);left:auto;transform:none;
+    max-width:calc(100vw - var(--space) - 14px - var(--safe-l) - var(--safe-r));
+    max-height:calc(var(--dial) - 42px);overflow-y:auto;touch-action:pan-y;
+  }
+  #hud:has(#inspector:not(.hidden)) #mentor .mentor-mark {display:none}
+  body.pad-right #hud:has(#inspector:not(.hidden)) #mentor.immediate {left:var(--left);right:auto}
+}

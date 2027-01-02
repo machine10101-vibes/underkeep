@@ -13,6 +13,42 @@
   for(const s of ['#stat-heart','#stat-creatures','#stat-workers','#btn-menu','#mission-head','#wave-line','#btn-build','#btn-spells','#btn-roster','#btn-create-worker'])bounds(s);
   for(const s of ['#topbar','#tb-stats','#toolbar','#wave-line'])overflow(s);
   const visible = s => !!el(s).getClientRects().length;
+  const touch = matchMedia('(pointer:coarse)').matches;
+  if (touch) {
+    const checkSide = right => {
+      const pad = el('#pan-zone').getBoundingClientRect();
+      if (pad.width < 120 || (pad.left > innerWidth/2) !== right) issues.push('compass size or side');
+      for(const arrow of ['up','right','down','left'])bounds('#pan-zone [aria-label="Move '+arrow+'"]');
+      for(const target of ['#minimap','#minimap-tools','#toolbar','#mission','#wave-line']) {
+        const rect = el(target).getBoundingClientRect();
+        if(rect.x < pad.right && rect.right > pad.x && rect.y < pad.bottom && rect.bottom > pad.y)
+          issues.push('compass covers '+target);
+      }
+      bounds('#minimap');
+      bounds('#mm-home');
+      bounds('#btn-pause');
+      bounds('#btn-rate');
+    };
+    for(const right of [true,false]) {
+      click('#btn-menu');done();bounds('#menu-pad');click('#menu-pad');click('#menu-resume');
+      if (localStorage.getItem('underkeep-pad') !== (right?'right':'left')) issues.push('pad preference');
+      checkSide(right);
+    }
+    g.setSimSpeed(1);
+    for(const speed of [2,3,1]) {
+      click('#btn-rate');
+      if(g.simSpeed !== speed) issues.push('speed cycle');
+      click('#btn-pause');
+      if(g.simSpeed !== 0)issues.push('pause');
+      click('#btn-pause');
+      if(g.simSpeed !== speed) issues.push('resume speed');
+    }
+    g.hud.dismissMentor();
+    const mana = g.mana;
+    g.castSpell('sight');g.syncSpellHud();bounds('#cancel-aim');click('#cancel-aim');
+    if(g.sightArmed || g.mana !== mana || visible('#cancel-aim'))issues.push('cancel aim');
+    g.hud.dismissMentor();
+  }
   bounds('#btn-focus');
   click('#btn-focus');
   for (const s of ['#minimap-wrap','#mission','#spell-dock','#mentor']) if(visible(s))issues.push(s+' still shown in focus mode');
@@ -33,7 +69,7 @@
   if (!['dig','claim'].includes(g.tool) || !g.camGoal || g.gold!==gold) issues.push('Portal shortcut');
   click('[data-tool=select]');
   bounds('#minimap');
-  sheet('build');overflow('#build-planner');overflow('#build-body');
+  sheet('build');if(visible('#pan-zone'))issues.push('pad blocks sheet');overflow('#build-planner');overflow('#build-body');
   if(el('#build-body').clientHeight<38)issues.push('build height '+el('#build-body').clientHeight);
   if(innerWidth<=540 && innerHeight>540)bounds('#wave-line');
   bounds('#plan-toggle');click('#plan-toggle');done();

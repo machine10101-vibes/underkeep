@@ -1,3 +1,4 @@
+import { DirectionPad } from './DirectionPad';
 import { RITUALS, RitualId, ROOM_NAMES, SpellId, ToolMode } from '../game/types';
 import {
   ATTRACTION,
@@ -307,6 +308,9 @@ export class HUD {
   private log: string[] = [];
   private activeTool: ToolMode = 'select';
   private speed: Speed = 1;
+  readonly pad = new DirectionPad(byId('pan-zone')!);
+  onPause?: () => void;
+  onCancelAim?: () => void;
   private openSheet: SheetId | null = null;
   private openModal: 'menu' | 'help' | 'log' | null = null;
   private tipTarget: HTMLElement | null = null;
@@ -730,6 +734,8 @@ export class HUD {
     if (!body) return;
     let html = '<div class="help-sec"><h3>Quick actions</h3>' +
       'Open Mission to choose your next tool. Tap the raid bar to scout. Use Plan costs in Build to price several tiles. ' +
+      'Hold an arrow to move. Slide between arrows for diagonals. Switch pad sides in the pause menu. ' +
+      'Tap the speed number to cycle speeds. Pinch to zoom and hold a creature to slap. ' +
       'Focus mode hides the map and tips. Tap the same button to restore them.</div><div class="help-grid">';
     for (const sec of CONTROLS) {
       html += `<div class="help-sec"><h3>${esc(sec.title)}</h3>`;
@@ -887,6 +893,33 @@ export class HUD {
     });
     byId('mentor-dismiss')?.addEventListener('click', () => this.dismissMentor());
     byId('btn-mute')?.addEventListener('click', () => this.onToggleMute?.());
+    const details = byId('insp-details')!;
+    details.onclick = () => {
+      const expanded = details.getAttribute('aria-expanded') !== 'true';
+      details.setAttribute('aria-expanded', String(expanded));
+      this.inspectorEl.scrollTop = 0;
+    };
+    byId('menu-sound')!.onclick = () => this.onToggleMute?.();
+    byId('menu-log')!.onclick = () => this.setModal('log');
+    byId('btn-pause')!.onclick = () => this.onPause?.();
+    byId('btn-rate')!.onclick = () => this.onSpeed?.(this.speed === 1 ? 2 : this.speed === 2 ? 3 : 1);
+    byId('cancel-aim')!.onclick = () => this.onCancelAim?.();
+    const side = byId('menu-pad')!;
+    const setPadSide = (right: boolean) => {
+      this.pad.reset();
+      document.body.classList.toggle('pad-right', right);
+      side.textContent = right ? 'Pad on right' : 'Pad on left';
+      side.setAttribute('aria-pressed', String(right));
+      side.setAttribute('aria-label', right ? 'Move pad to left' : 'Move pad to right');
+    };
+    let right = false;
+    try { right = localStorage.getItem('underkeep-pad') === 'right'; } catch { /* optional */ }
+    setPadSide(right);
+    side.onclick = () => {
+      right = !right;
+      setPadSide(right);
+      try { localStorage.setItem('underkeep-pad', right ? 'right' : 'left'); } catch { /* session only */ }
+    };
     byId('btn-menu')?.addEventListener('click', () => this.toggleMenu());
     byId('btn-help')?.addEventListener('click', () => this.toggleHelp());
     byId('btn-log')?.addEventListener('click', () => this.toggleLog());
@@ -941,6 +974,7 @@ export class HUD {
       const m = byId('mission');
       if (!m) return;
       const collapsed = m.classList.toggle('collapsed');
+      if (!collapsed) this.pad.reset();
       byId('mission-head')?.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     });
     byId('cancel-placement')!.onclick = () => {
@@ -1160,6 +1194,7 @@ export class HUD {
   }
 
   showSheet(which: SheetId): void {
+    this.pad.reset();
     for (const id of ['build', 'spells', 'roster'] as SheetId[]) {
       const el = this.sheetEl(id);
       const on = id === which;
@@ -1372,6 +1407,13 @@ export class HUD {
 
   setSpeed(speed: Speed): void {
     this.speed = speed;
+    const pause = byId('btn-pause')!;
+    pause.innerHTML = icon(speed ? 'pause' : 'play');
+    pause.setAttribute('aria-label', speed ? 'Pause' : 'Resume');
+    const rate = byId('btn-rate') as HTMLButtonElement;
+    rate.textContent = speed ? speed + '×' : '0×';
+    rate.disabled = !speed;
+    rate.setAttribute('aria-label', speed ? 'Change speed from ' + speed + '× to ' + (speed % 3 + 1) + '×' : 'Paused');
     document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((btn) => {
       const active = Number(btn.dataset.speed) === speed;
       btn.classList.toggle('active', active);
@@ -1399,6 +1441,7 @@ export class HUD {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    setText(byId('menu-sound'), muted ? 'Enable sound' : 'Mute sound');
     const btn = byId('btn-mute');
     if (!btn) return;
     btn.innerHTML = icon(muted ? 'soundOff' : 'soundOn');
@@ -1409,6 +1452,14 @@ export class HUD {
   setManaBudget(mana: number, discount: boolean): void {
     this.bookMana = mana;
     setText(byId('mana-budget'), mana + ' mana' + (discount ? ' · 20% off' : ''));
+  }
+
+  setAimAction(spell: SpellId | null, possessed: boolean): void {
+    const btn = byId('cancel-aim')!;
+    const label = possessed ? 'Release' : spell ? 'Cancel ' + spellDef(spell)?.name : '';
+    const hidden = !label;
+    if (btn.hidden !== hidden) btn.hidden = hidden;
+    if (label) setText(btn.querySelector('span'), label);
   }
 
   setSpellArmed(spell: SpellId, armed: boolean): void {
@@ -1804,6 +1855,7 @@ export class HUD {
       if (root.classList.contains('hidden') || root.dataset.subject !== data.kind) {
         root.scrollTop = 0;
         root.dataset.subject = data.kind;
+        byId('insp-details')!.setAttribute('aria-expanded', 'false');
       }
       root.dataset.tone = data.tone ?? 'friend';
       byId('room-nav')!.hidden = !data.roomNav;

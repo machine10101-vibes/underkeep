@@ -13,7 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 
-public final class UnderkeepActivity extends Activity {
+public final class UnderkeepAppLauncher extends Activity {
     private static final String ROOT = "https://appassets.androidplatform.net/underkeep/";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
@@ -25,6 +25,7 @@ public final class UnderkeepActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        LauncherRefresh.onLaunch(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(8,8,11));
         setContentView(web);

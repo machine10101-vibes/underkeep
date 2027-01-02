@@ -1,14 +1,14 @@
 # Underkeep for Android
 
-[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.7.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
+[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.9.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
 
 The signed APK includes an offline copy of the home screen and game. The app uses its own local save storage, separate from the browser. Keep the app installed when upgrading to retain that save. The Back button opens the game menu. Use **Save & return home** to leave a dungeon.
 
 ## Launcher icon
 
-Version 1.1.7 uses the exact 512-pixel artwork in `public/art/brand/stacked.png`. The build verifies that the APK contains those bytes. The launcher keeps the 1.1.6 component name and drops the obsolete activity aliases. An old home-screen tile targeting a retired activity may need to be replaced from the app drawer. No shortcut is created by the game.
+Version 1.1.9 keeps the 1.1.7 application icon ID and launcher component. The app supplies adaptive layers, themed and legacy artwork at five densities, and the original 512px PNG. Older resource names and IDs, including the original `drawable/heart` at `0x7f010000`, resolve to the new logo. Keep these mappings in `android/icon-ids.txt` when replacing the artwork. The 1.1.8 test build's already active DungeonHeart alias remains supported. The original KeepActivity and UnderkeepLauncher aliases accept explicit launches from old Home tiles without advertising extra app drawer entries.
 
-On package replacement, Android receives a request to explicitly enable the already-enabled launcher component. The first launch restores the enabled manifest default. If the replacement broadcast is skipped, the first two launches perform the two steps. Both states preserve a single launchable activity. An OEM icon override can still take precedence.
+No pinned shortcut is requested. Tap the APK version on the title screen to see the active Android launcher entry, the image returned by LauncherActivityInfo and the default Home app. These details stay on the device. This cannot show a private cached or themed image inside another launcher. Do not clear Home storage or game data.
 
 ## Automatic updates
 
@@ -27,3 +27,5 @@ Use Node 22, Python 3, a JDK, Android SDK platform 35, Build Tools 35.0.0 and th
 5. Check the deployed download and launch on Android. For a native upgrade, test an in-place install over the previous release with a saved dungeon.
 
 The v1.0.0 signer certificate SHA-256 is `f793d81bd7b6ac91a40bc3987196823d45065381729481fa4e8b72c9e9836568`.
+
+For the launcher regression, run `bash scripts/verify-launcher-upgrade.sh emulator-5554` with the serial of a test emulator running 1.1.7 or 1.1.8. It installs the local APK over the previous release, checks the UID and requires the same single launcher entry to resolve after opening. Inspect the drawer and home screen separately to verify the displayed pixels.

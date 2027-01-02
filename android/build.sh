@@ -11,8 +11,10 @@ out=$(mktemp -d "$out/release.XXXXXX")
 mkdir -p "$out"/{classes,assets,dex}
 npm run build
 cp dist/underkeep-game.zip "$out/assets/"
-# Use the actual full-color brand asset at every Android icon lookup.
+# Keep the 1.1.7 ID and PNG. Supply the same adaptive layers through the
+# current ID and the 1.1.6 path, without changing the launcher component.
 cp -R android/res "$out/res"
+cp "$out/res/mipmap-anydpi-v26/icon.xml" "$out/res/mipmap-anydpi-v26/dungeon_heart.xml"
 mkdir -p "$out/res/mipmap-nodpi"
 cp public/art/brand/stacked.png "$out/res/mipmap-nodpi/dungeon_heart.png"
 "$tools/aapt2" compile --no-crunch --dir "$out/res" -o "$out/res.zip"

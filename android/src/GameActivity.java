@@ -13,7 +13,7 @@ import java.io.ByteArrayInputStream;
 import java.util.concurrent.*;
 import org.json.JSONObject;
 
-public final class UnderkeepAppLauncher extends Activity {
+public final class GameActivity extends Activity {
     private static final String ROOT = "https://appassets.androidplatform.net/underkeep/";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
@@ -25,7 +25,7 @@ public final class UnderkeepAppLauncher extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LauncherRefresh.onLaunch(this);
+        LauncherIcon.reconcile(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(8,8,11));
         setContentView(web);
@@ -42,7 +42,7 @@ public final class UnderkeepAppLauncher extends Activity {
         // Make the installed APK version independent of the downloaded HTML release.
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version);
+            settings.setUserAgentString(settings.getUserAgentString() + " UnderkeepAPK/" + version + " UnderkeepLauncherInfo/1");
         } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -53,6 +53,11 @@ public final class UnderkeepAppLauncher extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
+                if (r.getUrl().toString().equals(ROOT + "launcher-info")) {
+                    if (r.isForMainFrame() && r.hasGesture() && home())
+                        LauncherIcon.show(GameActivity.this);
+                    return true;
+                }
                 return !r.getUrl().toString().startsWith(ROOT);
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {

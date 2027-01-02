@@ -1,0 +1,7 @@
+<resources>
+    <!-- Resolve pre-1.1.6 icon IDs and names to the current logo. -->
+    <item type="drawable" name="heart">@mipmap/dungeon_heart</item>
+    <item type="mipmap" name="ic_launcher">@mipmap/dungeon_heart</item>
+    <item type="mipmap" name="underkeep_logo">@mipmap/dungeon_heart</item>
+    <item type="mipmap" name="underkeep_stacked">@mipmap/dungeon_heart</item>
+</resources>

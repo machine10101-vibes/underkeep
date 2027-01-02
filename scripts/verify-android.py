@@ -65,7 +65,7 @@ with sync_playwright() as pw:
     previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
     version = os.getenv('UNDERKEEP_PREVIOUS_VERSION', '1.1.9') if previous else info['version']
     agent = 'Mobile WebView UnderkeepAPK/' + version
-    if not previous or version in ('1.1.8', '1.1.9'):
+    if not previous or version in ('1.1.8', '1.1.9', '1.2.0'):
         agent += ' UnderkeepLauncherInfo/1'
     if version in ('1.1.4', '1.1.5'):
         agent += ' UnderkeepIcon/1'
@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
     assert page.locator('.eyebrow a[href="./launcher-info"]').count() == int('UnderkeepLauncherInfo/1' in agent)
-    assert 'pass 73' in label
+    assert 'pass 74' in label
     assert 'apk ' + version in label, label
     assert page.locator('#app-icon, a[href="./app-icon"]').count() == 0
     assert page.locator('.actions a:visible').count() == 1
@@ -113,7 +113,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 73'
+    assert page.locator('#menu .release').text_content() == 'Pass 74'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

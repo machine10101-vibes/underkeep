@@ -1,4 +1,4 @@
-import { CreatureKind, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2 } from './types';
+import { CreatureKind, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2, WIN_WAVES } from './types';
 
 export const SAVE_KEY = 'underkeep-save-v1';
 
@@ -183,7 +183,7 @@ export function validateSaveReason(
   const d = data as Partial<SaveData>;
   if (d.v !== 1) return 'bad-version';
   if (d.width !== expectW || d.height !== expectH) return 'size-mismatch';
-  if (!d.heartPos || !finiteNum(d.heartPos.x) || !finiteNum(d.heartPos.y)) return 'bad-heartPos';
+  if (!d.heartPos || !Number.isInteger(d.heartPos.x) || !Number.isInteger(d.heartPos.y)) return 'bad-heartPos';
   if (
     d.heartPos.x < 0 ||
     d.heartPos.y < 0 ||
@@ -195,7 +195,7 @@ export function validateSaveReason(
   if (!Array.isArray(d.tiles) || d.tiles.length !== expectW * expectH) return 'bad-tiles-length';
   if (!finiteNum(d.gold) || d.gold < 0) return 'bad-gold';
   if (!finiteNum(d.mana) || d.mana < 0) return 'bad-mana';
-  for (const flag of ['gameOver','won','heroWaveSpawned','reserveWages','wagersClosed','healUnlocked'] as const)
+  for (const flag of ['gameOver','won','heroWaveSpawned','reserveWages','wagersClosed','healUnlocked','spellRally'] as const)
     if (d[flag] !== undefined && typeof d[flag] !== 'boolean') return 'bad-' + flag;
   if (d.won && !d.gameOver) return 'bad-result';
   if (!Array.isArray(d.creatures)) return 'bad-creatures';
@@ -205,10 +205,22 @@ export function validateSaveReason(
     return 'bad-mentor-history';
   if (d.corpses !== undefined && (!Array.isArray(d.corpses) || d.corpses.some(c =>
     !c || !finiteNum(c.x) || !finiteNum(c.y) || !finiteNum(c.timer)))) return 'bad-remains';
-  for (const key of ['heartHp','time','heroWaveTimer','portalCooldown','wageAcc','raidDelay','workerCostScale',
-    'wavesCleared','doorKits','sentryKits','spikeKits','ashreaverCd','goldEver'] as const) {
-    if (d[key] !== undefined && !finiteNum(d[key])) return 'bad-' + key;
+  // Old versions let the Portal clock run below zero before discovery.
+  if (d.portalCooldown !== undefined && !finiteNum(d.portalCooldown)) return 'bad-portalCooldown';
+  for (const key of ['heartHp','time','heroWaveTimer','wageAcc','raidDelay','ashreaverCd','goldEver',
+    'hatcheryFood','foodRegenAcc','studySeconds','researchProgress','goldStolen'] as const) {
+    const n = d[key];
+    if (n !== undefined && (!finiteNum(n) || n < 0)) return 'bad-' + key;
   }
+  for (const key of ['workerCostScale','wavesCleared','doorKits','sentryKits','spikeKits','researchRank'] as const) {
+    const n = d[key];
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) return 'bad-' + key;
+  }
+  if ((d.wavesCleared ?? 0) > WIN_WAVES) return 'bad-raid-count';
+  if (d.defenses !== undefined && (!Array.isArray(d.defenses) || d.defenses.some(f =>
+    !f || !Number.isInteger(f.x) || !Number.isInteger(f.y) || f.x < 0 || f.y < 0 || f.x >= expectW || f.y >= expectH ||
+    [f.hp,f.spikeIn,f.closeIn].some(v => v !== undefined && (!finiteNum(v) || v < 0)) ||
+    [f.ward,f.charged].some(v => v !== undefined && typeof v !== 'boolean')))) return 'bad-defenses';
 
   let hearts = 0;
   let diggable = 0;
@@ -216,6 +228,8 @@ export function validateSaveReason(
     const t = d.tiles[i];
     if (!t || typeof t !== 'object') return 'bad-tile';
     if (!VALID_TILE_KINDS.has(t.kind as number)) return 'bad-tile-kind';
+    for (const flag of ['fortified','explored','rally','torch'] as const)
+      if (t[flag] !== undefined && typeof t[flag] !== 'boolean') return 'bad-tile-' + flag;
     if (!Number.isInteger(t.room) || RoomType[t.room] === undefined) return 'bad-room';
     if (!Number.isInteger(t.mark) || MarkType[t.mark] === undefined) return 'bad-mark';
     if (t.door !== undefined && (!Number.isInteger(t.door) || DoorState[t.door] === undefined)) return 'bad-door';
@@ -237,14 +251,27 @@ export function validateSaveReason(
     if (!c || typeof c !== 'object') return 'bad-creature';
     if (!VALID_KINDS.has(c.kind as string)) return 'bad-creature-kind';
     if (!Number.isInteger(c.x) || !Number.isInteger(c.y) || c.x < 0 || c.y < 0 || c.x >= expectW || c.y >= expectH) return 'bad-creature-pos';
-    if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.maxHp <= 0) return 'bad-creature-hp';
+    // Only living units are serialized, including knocked-out units at 1 HP.
+    if (!finiteNum(c.hp) || !finiteNum(c.maxHp) || c.hp <= 0 || c.maxHp <= 0) return 'bad-creature-hp';
+    if (c.level !== undefined && (!Number.isInteger(c.level) || c.level < 1 || c.level > 10)) return 'bad-level';
+    for (const flag of ['isHero','knockedOut','isPrisoner','isChampion','enraged','orderedTraining','missedPay',
+      'confessed','hasTalisman','bountyPaid','rivalAngered'] as const)
+      if (c[flag] !== undefined && typeof c[flag] !== 'boolean') return 'bad-creature-' + flag;
+    const hero = c.kind === CreatureKind.HeroKnight || c.kind === CreatureKind.HeroArcher;
+    if ((c.isHero !== undefined && c.isHero !== hero) || (!hero && (c.isPrisoner || c.isChampion))) return 'bad-faction';
+    const target = c.jobTarget;
+    if (target != null && (!Number.isInteger(target.x) || !Number.isInteger(target.y) ||
+      target.x < 0 || target.y < 0 || target.x >= expectW || target.y >= expectH)) return 'bad-job-target';
     if (c.goldCarried < 0) return 'bad-cargo';
     if (c.rescueIndex !== undefined && (!Number.isInteger(c.rescueIndex) ||
         c.rescueIndex < 0 || c.rescueIndex >= d.creatures.length)) return 'bad-passenger';
     if (c.carrying !== undefined && typeof c.carrying !== 'boolean') return 'bad-transport';
     if (c.bedKey != null && typeof c.bedKey !== 'string') return 'bad-bed';
-    for (const stat of ['level','goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid'] as const)
-      if (c[stat] !== undefined && !finiteNum(c[stat])) return 'bad-creature-' + stat;
+    for (const stat of ['goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid','ransomAcc',
+      'confessAcc','trainingProgress','workTimer','kitProgress','attackCooldown','skillCooldown','ward','damage'] as const) {
+      const n = c[stat];
+      if (n !== undefined && (!finiteNum(n) || n < 0)) return 'bad-creature-' + stat;
+    }
   }
 
   if (d.cam) {
@@ -263,6 +290,18 @@ export function validateSaveReason(
   return null;
 }
 
+// Demo scenes run real gameplay, including saves and restarts. Keep both
+// checkpoint slots in memory for the lifetime of that preview only.
+export const isPreview = typeof location !== 'undefined' &&
+  ['smoke', 'audit', 'shot', 'pass'].some(key => new URLSearchParams(location.search).has(key));
+const scratch = new Map<string, string>();
+const previewStorage = {
+  getItem: (key: string) => scratch.get(key) ?? null,
+  setItem: (key: string, value: string) => scratch.set(key, value),
+  removeItem: (key: string) => scratch.delete(key),
+};
+const store = () => isPreview ? previewStorage : localStorage;
+
 const BACKUP_KEY = SAVE_KEY + '-previous';
 // Only rotate a snapshot we successfully read or wrote. A corrupt primary
 // must never overwrite the last usable checkpoint during recovery.
@@ -270,7 +309,7 @@ let lastGood: string | null = null;
 
 export function hasSave(): boolean {
   try {
-    return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(BACKUP_KEY));
+    return !!(store().getItem(SAVE_KEY) || store().getItem(BACKUP_KEY));
   } catch {
     return false;
   }
@@ -282,7 +321,7 @@ export function loadSave(
   lastGood = null;
   for (const key of [SAVE_KEY, BACKUP_KEY]) {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = store().getItem(key);
       if (!raw) continue;
       const data = JSON.parse(raw) as SaveData;
       if (!validateSave(data, expectW ?? data?.width, expectH ?? data?.height)) continue;
@@ -300,10 +339,10 @@ export function writeSave(data: SaveData): boolean {
   try {
     if (!validateSave(data, data.width, data.height)) return false;
     const raw = JSON.stringify(data);
-    localStorage.setItem(SAVE_KEY, raw);
+    store().setItem(SAVE_KEY, raw);
     if (lastGood && lastGood !== raw) {
       try {
-        localStorage.setItem(BACKUP_KEY, lastGood);
+        store().setItem(BACKUP_KEY, lastGood);
       } catch {
         // The current checkpoint succeeded even if only one slot fits.
       }
@@ -318,8 +357,8 @@ export function writeSave(data: SaveData): boolean {
 export function clearSave(): void {
   lastGood = null;
   try {
-    localStorage.removeItem(BACKUP_KEY);
-    localStorage.removeItem(SAVE_KEY);
+    store().removeItem(BACKUP_KEY);
+    store().removeItem(SAVE_KEY);
   } catch {
     /* storage unavailable */
   }

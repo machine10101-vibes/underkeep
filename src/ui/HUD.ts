@@ -1217,7 +1217,8 @@ export class HUD {
     const rows = only ? scope.filter(ready) : blocked ? scope.filter(r => actions(r).some(a => a.disabled)) : scope;
     if (byId('rooms-largest')!.getAttribute('aria-pressed') === 'true')
       rows.sort((a,b) => b.tiles-a.tiles || a.id-b.id);
-    const orders = scope.flatMap(actions);
+    const orders: InspectorAction[] = [];
+    for (const room of scope) orders.push(...actions(room));
     setText(byId('room-count'), `${orders.filter(a=>!a.disabled).length}/${orders.length} orders ready`);
     if (!rows.length) {
       list.innerHTML = '<div class="roster-empty">' + (group && !scope.length ? 'No rooms in this group. Tap the group again to see all rooms.' :
@@ -2098,7 +2099,16 @@ export class HUD {
 
   /* ------------------------------------------------------------- overlay */
 
+  private overlayArgs?: Parameters<HUD['showOverlay']>;
+
+  /** A temporary graphics warning must give the interrupted dialog back. */
+  captureOverlay(): () => void {
+    const previous = this.isOverlayOpen() ? this.overlayArgs : undefined;
+    return () => previous ? this.showOverlay(...previous) : this.hideOverlay();
+  }
+
   showOverlay(title: string, msg: string, btn = 'Continue', secondaryBtn?: string, extra?: OverlayExtra): void {
+    this.overlayArgs = [title, msg, btn, secondaryBtn, extra];
     const was = this.isModalOpen();
     this.overlayTitle.textContent = title;
     this.overlayMsg.textContent = msg;

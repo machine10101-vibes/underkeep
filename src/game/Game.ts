@@ -76,6 +76,7 @@ import {
 import {
   SaveData,
   clearSave,
+  isPreview,
   loadSave,
   packTiles,
   unpackTiles,
@@ -321,7 +322,7 @@ export class Game {
   private foodRegenAcc = 0;
   /** Lair bed occupancy: "x,y" -> creature id */
   private bedOwners = new Map<string, number>();
-  private contextRecoveryShown = false;
+  private dismissRecovery: (() => void) | null = null;
   private contextRecoveryTimer: number | null = null;
   /** Mark paint without structural rebuild (overlay only). */
   private marksDirty = false;
@@ -341,7 +342,7 @@ export class Game {
   /** A menu or briefing card is up — hold the clock without touching the chosen speed. */
   private modalHold = false;
   /** QA harnesses step the sim by hand and must not be held by the briefing card. */
-  private readonly qaRun = /[?&](smoke|audit|shot|pass)=/.test(location.search);
+  private readonly qaRun = isPreview;
   private lastPointer: { clientX: number; clientY: number } | null = null;
   private hoverAcc = 0;
   private uiAcc = 1;
@@ -478,7 +479,7 @@ export class Game {
       goldCap: this.vaultCap(),
       heartHp: this.heartHp,
       heartMax: HEART_MAX_HP,
-      paydayIn: PAYDAY_INTERVAL,
+      paydayIn: Math.max(0, PAYDAY_INTERVAL - this.wageAcc),
       paydayDue: this.paydayDueNow(),
       portalCount: this.attractedCount(),
       portalCap: this.portalCap(),
@@ -501,13 +502,12 @@ export class Game {
   }
 
   handleContextLost(): void {
-    if (this.contextRecoveryTimer) return;
+    if (this.contextRecoveryTimer || this.dismissRecovery) return;
     this.hud.sayNow('The cavern flickered. Holding the dungeon together…');
     this.contextRecoveryTimer = window.setTimeout(() => {
       this.contextRecoveryTimer = null;
       if (!this.renderer.contextLost) return;
-      if (this.contextRecoveryShown) return;
-      this.contextRecoveryShown = true;
+      const restoreOverlay = this.hud.captureOverlay();
       const prevNew = this.hud.onNewGame;
       const prevCont = this.hud.onOverlayContinue;
       this.hud.showOverlay(
@@ -516,14 +516,18 @@ export class Game {
         'Resume',
         'Reload Dungeon'
       );
-      this.hud.onOverlayContinue = () => {
+      this.dismissRecovery = () => {
+        this.dismissRecovery = null;
         this.hud.onNewGame = prevNew;
         this.hud.onOverlayContinue = prevCont;
+        restoreOverlay();
+      };
+      this.hud.onOverlayContinue = () => {
+        this.dismissRecovery?.();
         this.tryResumeGraphics();
       };
       this.hud.onNewGame = () => {
-        this.hud.onNewGame = prevNew;
-        this.hud.onOverlayContinue = prevCont;
+        this.dismissRecovery?.();
         location.reload();
       };
     }, 2200);
@@ -534,24 +538,25 @@ export class Game {
       window.clearTimeout(this.contextRecoveryTimer);
       this.contextRecoveryTimer = null;
     }
-    this.contextRecoveryShown = false;
     this.renderer.softenAfterHiccup();
     this.gridDirty = true;
     this.rebuild();
     this.syncAllEntityMeshes();
-    this.hud.hideOverlay();
+    this.dismissRecovery?.();
     this.hud.sayNow('The Underkeep holds. Dig on, Keeper.');
   }
 
   private tryResumeGraphics(): void {
+    if (this.renderer.renderer.getContext().isContextLost()) {
+      this.handleContextLost();
+      return;
+    }
     this.renderer.contextLost = false;
     try {
       this.renderer.softenAfterHiccup();
       this.renderer.reinitPipeline();
       this.rebuild();
       this.syncAllEntityMeshes();
-      this.contextRecoveryShown = false;
-      this.hud.hideOverlay();
       this.hud.sayNow('The Underkeep holds. Dig on, Keeper.');
     } catch (err) {
       console.error('[underkeep] resume graphics failed', err);
@@ -623,6 +628,7 @@ export class Game {
     this.heroEngageAnnounced = false;
     this.hud.hideInspector();
     this.time = 0;
+    this.saveFailed = false;
     this.workerCostScale = 0;
     this.portalCooldown = 0;
     this.attracted = {
@@ -655,7 +661,7 @@ export class Game {
     this.hatcheryFood = 0;
     this.foodRegenAcc = 0;
     this.bedOwners.clear();
-    this.contextRecoveryShown = false;
+    this.dismissRecovery?.();
     if (this.contextRecoveryTimer) {
       window.clearTimeout(this.contextRecoveryTimer);
       this.contextRecoveryTimer = null;
@@ -925,7 +931,9 @@ export class Game {
   private saveFailed = false;
 
   private saveNow(completed = false): boolean {
-    if ((this.gameOver && !completed) || this.saveHold || !this.isPlayableOrEnded()) return false;
+    // Retry a failed result on suspend, but never rotate a successful
+    // result over the last playable checkpoint.
+    if ((this.gameOver && !completed && !this.saveFailed) || this.saveHold || !this.isPlayableOrEnded()) return false;
     const saved = writeSave(this.buildSave());
     if (!saved && !this.saveFailed) this.hud.sayNow('Dungeon save failed. Check device storage and retry from the menu.');
     this.saveFailed = !saved;
@@ -967,13 +975,13 @@ export class Game {
     this.wagersClosed = data.wagersClosed === true;
     this.researchProgress = Math.min(100, savedSeconds(data.researchProgress));
     this.researchRank = Math.min(RESEARCH_CAP, finiteSaveCount(data.researchRank));
-    this.healUnlocked = !!(data as SaveData & { healUnlocked?: boolean }).healUnlocked;
+    this.healUnlocked = this.researchRank >= 1 || data.healUnlocked === true;
     this.heroWaveSpawned = !!data.heroWaveSpawned;
     this.heroWaveTimer = data.heroWaveTimer ?? FIRST_WAVE_GRACE;
     this.heroWarn30 = this.heroWaveTimer <= 30;
     this.heroWarn10 = this.heroWaveTimer <= 10;
     this.workerCostScale = data.workerCostScale ?? 0;
-    this.portalCooldown = data.portalCooldown ?? 0;
+    this.portalCooldown = savedSeconds(data.portalCooldown);
     this.time = data.time ?? 0;
     this.wageAcc = data.wageAcc ?? 0;
     this.reserveWages = data.reserveWages === true;
@@ -993,7 +1001,7 @@ export class Game {
     this.heroesDown = finiteSaveCount(data.heroesDown);
     this.digFinds = finiteSaveCount(data.digFinds);
     this.doorsBroken = finiteSaveCount(data.doorsBroken);
-    this.goldStolen = finiteSaveCount(data.goldStolen);
+    this.goldStolen = savedSeconds(data.goldStolen);
     this.swungDoors.clear();
     this.doorShutAt.clear();
     this.doorHp.clear();
@@ -1121,9 +1129,9 @@ export class Game {
       c.isChampion = !!sc.isChampion;
       if (Number.isFinite(sc.damage) && (sc.damage ?? 0) > 0) c.damage = sc.damage as number;
       if (c.isChampion) {
-        c.mesh.scale.multiplyScalar(1.18);
+        c.mesh.scale.multiplyScalar(1.2);
         c.wardMax = CHAMPION_WARD;
-        c.ward = Number.isFinite(sc.ward) ? Math.max(0, sc.ward as number) : CHAMPION_WARD;
+        c.ward = Number.isFinite(sc.ward) ? Math.max(0, Math.min(CHAMPION_WARD, sc.ward!)) : CHAMPION_WARD;
       }
       if (sc.enraged) {
         c.enraged = true;
@@ -1881,7 +1889,13 @@ export class Game {
     }
     if (this.disarmSpells(true)) return;
     if (this.held) {
-      this.dropHeld();
+      // Back/Escape cancels the Hand. The pointer may be over the Portal
+      // or Heart, where a deliberate drop would permanently dismiss a unit.
+      const c = this.held;
+      Object.assign(c, this.floorPosition(c));
+      c.held = false;
+      this.held = null;
+      this.refreshInspector();
       return;
     }
     if (this.tool !== 'select') {
@@ -2866,9 +2880,13 @@ export class Game {
       }
       case RoomType.Guard: {
         const guards = this.roomStaff(tile.room, JobType.Guard);
-        const shots = this.activeRaiders().filter(h => h.stunTimer <= 0 && this.grid.get(h.x,h.y)?.explored)
-          .flatMap(h => guards.filter(c => this.withinSight(c,h,5))
-            .map(c => ({ h, d:Math.hypot(c.x-h.x,c.y-h.y) })));
+        const shots: { h: Creature; d: number }[] = [];
+        for (const h of this.activeRaiders()) {
+          if (h.stunTimer > 0 || !this.grid.get(h.x,h.y)?.explored) continue;
+          for (const c of guards) {
+            if (this.withinSight(c,h,5)) shots.push({ h, d:Math.hypot(c.x-h.x,c.y-h.y) });
+          }
+        }
         const target = shots.sort((a,b) => b.h.goldCarried-a.h.goldCarried || a.d-b.d)[0]?.h;
         return quote('pin','Pin','1 sentry kit',!guards.length ? 'Post a guard' :
           !target ? 'No target' : this.sentryKits < 1 ? 'Need a sentry kit' : '',
@@ -5772,6 +5790,10 @@ export class Game {
       }
       if (this.mana < this.manaPrice(POSSESS_COST)) {
         this.deny('Not enough mana to Possess.');
+        return;
+      }
+      if (this.held?.isHero) {
+        this.deny('Put down the captive before possessing a minion.');
         return;
       }
       // Prefer currently selected / held minion
@@ -9391,7 +9413,7 @@ export class Game {
   /** Minions can use doors, raiders can break them. Solid walls still divide fights. */
   private canEngage(c: Creature, target: Creature): boolean {
     if (!this.needsApproach(c,target)) return true;
-    const goal = c.path.at(-1);
+    const goal = c.path[c.path.length - 1];
     if (c.pathIndex < c.path.length && goal?.x === target.x && goal.y === target.y) return true;
     const { allowHazard } = this.pathOptsFor(c);
     return !!this.grid.findPath(c.x,c.y,target.x,target.y,{allowHazard});
@@ -9871,7 +9893,7 @@ export class Game {
           const { x, y } = c.jobTarget;
           if (c.x === x && c.y === y) {
             // Finish the last half tile if rounding already moved occupancy.
-            const goal = c.path.at(-1);
+            const goal = c.path[c.path.length - 1];
             if (goal?.x !== x || goal.y !== y) c.setPath(null);
           } else if (!this.grid.isWalkable(x, y, this.pathOptsFor(c)) || !this.aimPath(c, x, y)) {
             c.job = JobType.Idle;
@@ -11849,7 +11871,8 @@ export class Game {
     if (here?.room === RoomType.Treasury) return false;
     const esc = this.escapeTile();
     if (Math.hypot(h.x - esc.x, h.y - esc.y) > 1.05) return false;
-    const sack = Math.floor(h.goldCarried);
+    const sack = h.goldCarried;
+    const shown = Number(sack.toFixed(2));
     h.goldCarried = 0;
     this.goldStolen += sack;
     h.alive = false;
@@ -11859,9 +11882,9 @@ export class Game {
     } catch {
       /* ignore */
     }
-    this.floatWorld(h.wx, h.wz, `ESCAPED ${sack}g`, '#ffb060');
+    this.floatWorld(h.wx, h.wz, `ESCAPED ${shown}g`, '#ffb060');
     this.audio.play('horn');
-    this.hud.sayNow(`${MENTOR_LINES.lootEscape} (${sack} gold)`);
+    this.hud.sayNow(`${MENTOR_LINES.lootEscape} (${shown} gold)`);
     return true;
   }
 
@@ -12027,7 +12050,7 @@ export class Game {
     const m = Math.floor(t / 60);
     const s = t % 60;
     const ss = s < 10 ? `0${s}` : String(s);
-    return `Heroes fallen ${this.heroesDown} · Finds ${this.digFinds} · Doors lost ${this.doorsBroken} · Slipped ${this.goldStolen}g · Time ${m}:${ss}`;
+    return `Heroes fallen ${this.heroesDown} · Finds ${this.digFinds} · Doors lost ${this.doorsBroken} · Slipped ${Number(this.goldStolen.toFixed(2))}g · Time ${m}:${ss}`;
   }
 
   /** The same tallies as tiles for the end card. */
@@ -12517,7 +12540,7 @@ export class Game {
 
   private updatePortal(dt: number): void {
     if (dt <= 0) return;
-    this.portalCooldown -= dt;
+    this.portalCooldown = Math.max(0, this.portalCooldown - dt);
     if (this.portalCooldown > 0) return;
     const portals = this.grid.countClaimedRoom(RoomType.Portal);
     if (portals <= 0) return;
@@ -12774,6 +12797,9 @@ export class Game {
   private applyRaidDelay(): void {
     if (this.heroWaveSpawned || this.raidDelay <= 0) return;
     this.heroWaveTimer += this.raidDelay;
+    if (this.heroWaveTimer > 30) this.heroWarn30 = false;
+    if (this.heroWaveTimer > 10) this.heroWarn10 = false;
+    this.raidConfirmUntil = 0;
     this.raidDelay = 0;
   }
 

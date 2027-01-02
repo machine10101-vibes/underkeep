@@ -156,18 +156,21 @@ export class Grid {
         const t = this.get(cx + dx, cy + dy);
         if (!t) continue;
         if (dx === 0 && dy === 0) {
+          t.goldAmount = 0;
           t.kind = TileKind.Heart;
           t.room = RoomType.None;
           continue;
         }
         const dist = Math.max(Math.abs(dx), Math.abs(dy));
         if (dist <= 2) {
+          t.goldAmount = 0;
           t.kind = TileKind.Claimed;
           t.claimedProgress = 1;
         } else if (dist === 3) {
           const approach = this.approach();
           const mouth = dx === approach.mouthDx && dy === approach.mouthDy;
           if (mouth) {
+            t.goldAmount = 0;
             t.kind = TileKind.Claimed;
             t.claimedProgress = 1;
           }
@@ -179,31 +182,24 @@ export class Grid {
     else if (this.layout === 'stair') this.claimRoad(cx - 1, cy + 4, cx + 1, cy + 8);
     else this.claimRoad(cx - 1, cy - 8, cx + 1, cy - 4);
 
-    // Guaranteed gold vein on diggable faces adjacent to the starting claimed area
-    // (south + east of heart) so new games always show bright gold without wandering.
-    const paintGold = (x: number, y: number, amount: number) => {
-      const t = this.get(x, y);
-      if (!t) return;
-      if (t.kind === TileKind.Earth || t.kind === TileKind.Gold) {
+    // Mirror both veins away from the gate road. Keep all 16 tiles
+    // connected to a dig face even when an outcrop reaches the perimeter.
+    const goldX = this.layout === 'cleft' ? -1 : 1;
+    const goldY = this.layout === 'stair' ? -1 : 1;
+    const paintGold = (dx: number, dy: number, amount: number) => {
+      const x = cx + dx * goldX, y = cy + dy * goldY;
+      if (x < 2 || y < 2 || x >= this.width-2 || y >= this.height-2) return;
+      const t = this.get(x,y)!;
+      if (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Rock) {
         t.kind = TileKind.Gold;
         t.goldAmount = Math.max(t.goldAmount, amount);
         t.fortified = false;
       }
     };
-    // South dig face (chamber wall at cy+3) + one tile deeper
-    for (let i = 0; i < 5; i++) {
-      paintGold(cx - 1 + i, cy + 3, 380 + i * 30);
-    }
-    for (let i = 0; i < 4; i++) {
-      paintGold(cx + i, cy + 4, 320 + i * 40);
-    }
-    // East dig face (chamber wall at cx+3)
-    for (let i = 0; i < 4; i++) {
-      paintGold(cx + 3, cy - 1 + i, 360 + i * 25);
-    }
-    for (let i = 0; i < 3; i++) {
-      paintGold(cx + 4, cy + i, 300 + i * 35);
-    }
+    for (let i = 0; i < 5; i++) paintGold(i - 1, 3, 380 + i * 30);
+    for (let i = 0; i < 4; i++) paintGold(i, 4, 320 + i * 40);
+    for (let i = 0; i < 4; i++) paintGold(3, i - 1, 360 + i * 25);
+    for (let i = 0; i < 3; i++) paintGold(4, i, 300 + i * 35);
 
     // Lava river / pools (west of heart) — distinct from gold veins
     this.paintHazardBlob(cx - 10, cy + 2, 3, TileKind.Lava);
@@ -224,6 +220,12 @@ export class Grid {
     {
       const gx = Math.min(this.width - 6, cx + 9);
       const gy = Math.max(4, cy + 1);
+      // Reserve one diggable approach. A rock blob can otherwise seal
+      // the entire seam or replace it before the first worker spawns.
+      for (let x = cx + 3; x < gx; x++) {
+        const t = this.get(x, gy);
+        if (t?.kind === TileKind.Rock) t.kind = TileKind.Earth;
+      }
       for (const [dx, dy] of [
         [0, 0],
         [1, 0],
@@ -232,7 +234,7 @@ export class Grid {
         [2, 0],
       ] as const) {
         const t = this.get(gx + dx, gy + dy);
-        if (t && (t.kind === TileKind.Earth || t.kind === TileKind.Gold)) {
+        if (t && (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Rock)) {
           t.kind = TileKind.Gem;
           t.goldAmount = 9999;
           t.fortified = false;

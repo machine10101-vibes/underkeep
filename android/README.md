@@ -1,8 +1,14 @@
 # Underkeep for Android
 
-[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.6.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
+[Download Underkeep.apk](https://machine10101-vibes.github.io/underkeep/downloads/Underkeep-1.1.7.apk) or use **Download APK** on the [home page](https://machine10101-vibes.github.io/underkeep/). Requires Android 8.0 or higher, OpenGL ES 3 and a current Android System WebView with WebGL 2. Android may ask to allow installation from the browser.
 
 The signed APK includes an offline copy of the home screen and game. The app uses its own local save storage, separate from the browser. Keep the app installed when upgrading to retain that save. The Back button opens the game menu. Use **Save & return home** to leave a dungeon.
+
+## Launcher icon
+
+Version 1.1.7 uses the exact 512-pixel artwork in `public/art/brand/stacked.png`. The build verifies that the APK contains those bytes. The launcher keeps the 1.1.6 component name and drops the obsolete activity aliases. An old home-screen tile targeting a retired activity may need to be replaced from the app drawer. No shortcut is created by the game.
+
+On package replacement, Android receives a request to explicitly enable the already-enabled launcher component. The first launch restores the enabled manifest default. If the replacement broadcast is skipped, the first two launches perform the two steps. Both states preserve a single launchable activity. An OEM icon override can still take precedence.
 
 ## Automatic updates
 

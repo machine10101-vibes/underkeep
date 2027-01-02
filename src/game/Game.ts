@@ -2473,6 +2473,7 @@ export class Game {
     }
     this.hud.showInspector({
       kind: d.title,
+      roomNav: tile.kind === TileKind.Claimed && !!tile.room && !this.gameOver,
       job: tile.kind === TileKind.Heart ? 'The keep itself' : tile.room !== RoomType.None ? 'Room' : 'Fixture',
       hp: 0,
       maxHp: 1,
@@ -2575,14 +2576,18 @@ export class Game {
         const staff = this.roomStaff(tile.room, JobType.Craft);
         const smith = staff.some(c => c.kind === CreatureKind.Forgebrute);
         const kit = staff.length && this.nextCraft(smith);
+        const team = staff.some(c => c.kind === CreatureKind.Forgebrute && staff.some(o =>
+          o !== c && Math.abs(c.x-o.x) + Math.abs(c.y-o.y) === 1));
+        const cost = team ? 18 : 24;
         return {
           action: { id:'commission', icon, label: !staff.length ? 'No active crafter' :
-            kit ? `Forge ${kit} · 24 mana` : 'Kit storage full', disabled: !kit || this.mana < 24 },
-          note: 'Forge an extra kit immediately without interrupting work. Priority and stock limits apply. Spike kits require a Forgebrute.',
+            kit ? `Forge ${kit} · ${cost} mana` : 'Kit storage full', disabled: !kit || this.mana < cost },
+          note: team ? 'Instant kit. An adjacent helper saves the Forgebrute 6 mana.' :
+            'Instant kit. Pair a Forgebrute with an adjacent crafter to save 6 mana.',
           run: () => {
             const made = this.finishCraft(smith);
             if (!made) return 'No kit space.';
-            this.mana -= 24;
+            this.mana -= cost;
             return 'Commission complete · +1 ' + made + ' kit';
           }
         };
@@ -2594,14 +2599,16 @@ export class Game {
           const wait = (8 - remains.timer) / this.revivalRate(remains.x,remains.y);
           if (wait > longest) { corpse = remains; longest = wait; }
         }
+        const cost = longest <= 4 ? 12 : 22;
         return {
-          action: { id:'awaken', icon, label: corpse ? 'Awaken · 22 mana' : 'No remains',
-            disabled: !corpse || this.mana < 22 },
-          note: 'Raise the remains with the longest wait immediately. A hero can become a Nightleech if the yard has capacity.',
+          action: { id:'awaken', icon, label: corpse ? `Awaken · ${cost} mana` : 'Awaken · No remains',
+            disabled: !corpse || this.mana < cost },
+          note: corpse ? `Skip the longest wait (${Math.ceil(longest)}s). Costs 12 mana at 4s or less.` :
+            'Raise one ally immediately when remains are available.',
           run: () => {
             if (!corpse) return 'No remains.';
             this.corpses.splice(this.corpses.indexOf(corpse),1);
-            this.mana -= 22;
+            this.mana -= cost;
             this.raiseFromYard(corpse.x,corpse.y,corpse.fromHero);
             return 'Graveyard · one ally raised';
           }
@@ -2636,22 +2643,35 @@ export class Game {
       case RoomType.Casino:
         return {
           action: { id: 'tables', icon, label: this.wagersClosed ? 'Open tables' : 'Close tables' },
-          note: 'Set gambling policy for every Wagerden. Closing the tables stops all new stakes.',
+          note: this.wagersClosed ? 'Allow bets of ' + WAGER_STAKE + 'g per spin.' : 'Stop all stakes and release gamblers, including those on the way.',
           run: () => {
             this.wagersClosed = !this.wagersClosed;
+            if (this.wagersClosed) {
+              for (const c of this.creatures) {
+                if (!c.alive || c.isHero || c.isPrisoner || c.job !== JobType.Gamble) continue;
+                c.workTimer = 0;
+                c.job = JobType.Idle;
+                c.jobTarget = null;
+                c.setPath(null);
+              }
+            }
             return this.wagersClosed ? 'All betting suspended.' : 'Wagerdens open.';
           }
         };
       case RoomType.Library: {
         const done = this.researchRank >= RESEARCH_CAP;
+        const cost = this.mana >= 30 ? 30 : 15;
+        const seconds = cost === 30 ? 20 : 10;
         return {
-          action: { id: 'study', icon, label: done ? 'Complete' : this.studySeconds > 0 ? 'Studying' : 'Study · 30 mana',
-            disabled: done || this.studySeconds > 0 || this.mana < 30 },
-          note: done ? 'All research complete.' : 'Research runs 50% faster for 20 seconds of active study. The timer pauses when nobody is researching.',
+          action: { id: 'study', icon, label: done ? 'Study · Complete' : this.studySeconds > 0 ?
+            `Study · ${Math.ceil(this.studySeconds)}s left` : `Study · ${cost} mana`,
+            disabled: done || this.studySeconds > 0 || this.mana < cost },
+          note: done ? 'All research complete.' : this.studySeconds > 0 ? 'Research +50%. Pauses when no one is studying.' :
+            `Research +50% for ${seconds}s of active study. Pauses without a scholar.`,
           run: () => {
-            this.mana -= 30;
-            this.studySeconds = 20;
-            return 'Study boosted for 20 seconds.';
+            this.mana -= cost;
+            this.studySeconds = seconds;
+            return `Study boosted for ${seconds} seconds.`;
           }
         };
       }
@@ -2673,12 +2693,13 @@ export class Game {
         };
       }
       case RoomType.Treasury: {
-        const amount = Math.min(25, Math.floor(this.maxMana() - this.mana));
-        const cost = 3 * amount;
         const available = Math.floor(this.spareGold());
+        const space = Math.floor(this.maxMana() - this.mana);
+        const amount = Math.min(25,space,Math.floor(available/3));
+        const cost = 3 * amount;
         return {
-          action: { id: 'exchange', icon, label: amount > 0 ? '+' + amount + ' mana · ' + cost + 'g' : 'Mana full',
-            disabled: amount <= 0 || available < cost },
+          action: { id: 'exchange', icon, label: amount > 0 ? '+' + amount + ' mana · ' + cost + 'g' : space < 1 ? 'Mana full' : 'Exchange · Need 3g',
+            disabled: amount <= 0 },
           note: 'Buy up to 25 mana at 3 gold each. ' + available + 'g available' + (this.reserveWages ? ' after wages.' : '.'),
           run: () => {
             this.gold -= cost;
@@ -2687,6 +2708,30 @@ export class Game {
           }
         };
       }
+    }
+  }
+
+  private finishResearchRank(c: Creature): void {
+    if (this.researchProgress >= 100) {
+      this.researchRank = Math.min(RESEARCH_CAP, this.researchRank + 1);
+      this.researchProgress = this.researchRank === RESEARCH_CAP ? 0 : this.researchProgress - 100;
+      if (this.researchRank === RESEARCH_CAP) this.studySeconds = 0;
+      if (this.researchRank >= 1 && !this.healUnlocked) {
+        this.healUnlocked = true;
+        this.hud.sayNow(MENTOR_LINES.researchHeal);
+      } else if (this.researchRank === 2) {
+        this.hud.sayNow(MENTOR_LINES.tempered);
+      } else if (this.researchRank === 3) {
+        this.hud.sayNow(MENTOR_LINES.scholarship);
+      } else if (this.researchRank >= RESEARCH_CAP) {
+        this.hud.sayNow(MENTOR_LINES.graveRite);
+        this.audio.play('spell');
+      } else {
+        this.hud.sayNow(
+          MENTOR_LINES.researchDone.replace('%r', String(this.researchRank))
+        );
+      }
+      this.renderer.spawnFx(new THREE.Vector3(c.wx, 1.2, c.wz), 0xaa88ff, 0.8);
     }
   }
 
@@ -2699,6 +2744,78 @@ export class Game {
       action: { id, icon, label: name + ' · ' + (blocked || cost), disabled: !!blocked }, note, run
     });
     switch (tile.room) {
+      case RoomType.Treasury: {
+        const available = Math.floor(this.spareGold());
+        const owed = this.creatures.filter(c => c.alive && !c.isHero && !c.isWorker && !c.isPrisoner &&
+          c.missedPay && CREATURE_STATS[c.kind].goldWage > 0).sort((a,b) => a.mood-b.mood);
+        const payee = owed.find(c => CREATURE_STATS[c.kind].goldWage <= available);
+        const cost = payee ? CREATURE_STATS[payee.kind].goldWage : 0;
+        return quote('arrears','Back pay',cost + 'g', !owed.length ? 'All paid' : !payee ? 'Short on gold' : '',
+          payee ? `Pay ${KIND_NAMES[payee.kind]} now to end sulking. Next payday stays on schedule.` :
+            'Settle one missed wage from free gold. Prioritize low morale.', () => {
+            if (!payee) return 'No wage due.';
+            this.gold -= cost;
+            payee.missedPay = false;
+            payee.sulkFor = 0;
+            this.safeMood(payee,payee.mood + 4);
+            this.floatWorld(payee.wx,payee.wz,'PAID','#ffdd79');
+            return 'Back pay · ' + KIND_NAMES[payee.kind] + ' paid';
+          });
+      }
+      case RoomType.Library: {
+        const scholar = this.roomStaff(tile.room,JobType.Research)[0];
+        const points = Math.min(10,Math.floor(this.spareGold()/2),Math.ceil(100-this.researchProgress));
+        return quote('scribe','Transcribe',points*2 + 'g',this.researchRank >= RESEARCH_CAP ? 'Complete' :
+          !scholar ? 'Need a scholar' : points < 1 ? 'Need 2g' : '',
+          scholar && this.researchRank < RESEARCH_CAP && points > 0 ?
+            `Add up to ${points} research at 2g per point. Stops at the next rank.` :
+            'An active scholar can buy up to 10 research at 2g per point.', () => {
+            this.gold -= points*2;
+            this.researchProgress = Math.min(100,this.researchProgress+points);
+            this.finishResearchRank(scholar);
+            return this.researchRank >= RESEARCH_CAP ? 'Research complete.' : 'Transcribed · rank ' + this.researchRank + ' · ' + Math.floor(this.researchProgress) + '%';
+          });
+      }
+      case RoomType.Workshop: {
+        const active = this.roomStaff(tile.room,JobType.Craft);
+        return quote('retool','Retool','2 door kits',!active.length ? 'Need a crafter' :
+          this.sentryKits >= KIT_CAP ? 'Sentries full' : this.doorKits < 2 ? 'Need 2 door kits' : '',
+          'Turn two door kits into one sentry kit. Keeps current work and priority.', () => {
+            this.doorKits -= 2;
+            this.sentryKits++;
+            this.floatWorld(active[0].wx,active[0].wz,'+1 SENTRY','#ffcc7e');
+            return 'Retooled · +1 sentry kit';
+          });
+      }
+      case RoomType.Graveyard: {
+        const outside = this.corpses.filter(c => this.grid.get(c.x,c.y)?.room !== RoomType.Graveyard)
+          .sort((a,b) => a.timer-b.timer);
+        const group = outside.slice(0,Math.min(3,Math.floor(this.spareGold()/6)));
+        return quote('procession','Procession',group.length*6 + 'g',!outside.length ? 'None outside' :
+          !group.length ? 'Need 6g' : '',
+          `Bring ${group.length || 'up to 3'} remains into this yard for 60% faster revival. Each costs 6g.`, () => {
+            this.gold -= group.length*6;
+            for (const c of group) { c.x = x; c.y = y; }
+            const w = this.grid.tileToWorld(x,y);
+            this.renderer.spawnFx(new THREE.Vector3(w.x,.75,w.z),0x40ffda,.95);
+            return 'Procession · ' + group.length + ' brought to the yard';
+          });
+      }
+      case RoomType.Casino: {
+        const low = this.creatures.filter(c => c.alive && !c.isHero && !c.isWorker && !c.isPrisoner &&
+          !c.knockedOut && !c.held && c.job !== JobType.Sleep && c.mood < 60).sort((a,b) => a.mood-b.mood);
+        const guests = low.slice(0,Math.min(3,Math.floor(this.hatcheryFood)));
+        return quote('social','House night',guests.length + ' food',!this.wagersClosed ? 'Close tables' :
+          !low.length ? 'No low spirits' : !guests.length ? 'Need food' : '',
+          'Give up to 3 awake minions below 60 mood +15 mood each for one food apiece. No stakes.', () => {
+            this.hatcheryFood -= guests.length;
+            for (const guest of guests) {
+              this.safeMood(guest,guest.mood+15);
+              this.floatWorld(guest.wx,guest.wz,'+15 MOOD','#7ceabb');
+            }
+            return 'House night · ' + guests.length + ' cheered';
+          });
+      }
       case RoomType.Lair: {
         const resting = this.roomStaff(tile.room, JobType.Sleep)
           .filter(c => c.hp >= c.maxHp * .95 && c.sleepNeed >= 40 && this.bedOwners.get(this.doorKey(c.x,c.y)) === c.id)
@@ -2943,6 +3060,27 @@ export class Game {
         case 'skill':
           if (c && c === this.selected) this.useSkill(c);
           break;
+        case 'directory':
+        case 'room-prev':
+        case 'room-next': {
+          if (!t || this.gameOver || this.held || this.possessed || this.hud.isModalOpen()) break;
+          const room = this.grid.get(t.x,t.y)?.room;
+          if (!room) break;
+          if (id === 'directory') {
+            this.clearSelection();
+            this.hud.returnToRooms(room);
+            break;
+          }
+          const rooms = this.roomDirectory();
+          const i = rooms.findIndex(r => r.id === room);
+          if (i >= 0) this.hud.onRoomSelect?.(rooms[(i + (id === 'room-next' ? 1 : -1) + rooms.length) % rooms.length].id);
+          break;
+        }
+        case 'arrears':
+        case 'scribe':
+        case 'retool':
+        case 'procession':
+        case 'social':
         case 'reveille':
         case 'provisions':
         case 'warpaint':
@@ -6518,27 +6656,45 @@ export class Game {
         fill = value / Math.max(1,cap);
       };
       switch (id) {
-        case RoomType.Treasury: meter('Gold', this.gold, this.vaultCap()); break;
+        case RoomType.Treasury: {
+          meter('Gold', this.gold, this.vaultCap());
+          const owed = this.creatures.filter(c => c.alive && c.missedPay && !c.isHero && !c.isPrisoner && !c.isWorker).length;
+          if (owed) detail += ` · ${owed} unpaid`;
+          break;
+        }
         case RoomType.Lair: meter('Beds', this.countOccupiedBeds(), tiles); break;
         case RoomType.Hatchery: meter('Food', this.hatcheryFood, this.foodCapacity(tiles)); break;
         case RoomType.Library:
           meter('Rank ' + this.researchRank, this.researchRank >= RESEARCH_CAP ? 100 : this.researchProgress, 100);
+          detail += ' · ' + this.roomStaff(id,JobType.Research).length + ' studying';
           if (this.studySeconds > 0) detail += ' · ' + Math.ceil(this.studySeconds) + 's';
           break;
         case RoomType.Temple: meter('Heart', this.heartHp, HEART_MAX_HP); break;
-        case RoomType.Workshop: meter('Kits', this.doorKits + this.sentryKits + this.spikeKits, KIT_CAP * 3); break;
+        case RoomType.Workshop:
+          meter('Kits', this.doorKits + this.sentryKits + this.spikeKits, KIT_CAP * 3);
+          detail += ' · ' + this.roomStaff(id,JobType.Craft).length + ' crafting';
+          break;
         case RoomType.Training:
         case RoomType.CombatPit: meter('Trainees', this.roomStaff(id,JobType.Train).length, tiles); break;
         case RoomType.Guard: meter('On duty', this.roomStaff(id,JobType.Guard).length, tiles); break;
-        case RoomType.Graveyard: detail = 'Awaiting return · ' + this.corpses.length; break;
+        case RoomType.Graveyard: {
+          const next = Math.min(...this.corpses.map(c => (8-c.timer)/this.revivalRate(c.x,c.y)));
+          detail = this.corpses.length ? `${this.corpses.length} waiting · next ${Math.ceil(next)}s` : 'Yard empty';
+          break;
+        }
         case RoomType.Portal: meter('Minions', this.attractedCount(), this.portalCap()); break;
-        case RoomType.Casino: detail = this.wagersClosed ? 'Closed' : 'Open'; break;
+        case RoomType.Casino:
+          detail = this.wagersClosed ? 'Closed' : 'Open · ' + this.roomStaff(id,JobType.Gamble).length + ' seated';
+          break;
         case RoomType.Prison:
         case RoomType.Torture:
           detail = 'Captives · ' + this.creatures.filter(c => c.alive && c.isPrisoner && this.grid.get(c.x,c.y)?.room === id).length;
           break;
       }
-      return { id, name: ROOM_NAMES[id], icon: ROOM_ICONS[id], tiles, detail, fill,
+      const group: RoomRow['group'] = [RoomType.Treasury,RoomType.Hatchery,RoomType.Casino,RoomType.Workshop].includes(id)
+        ? 'economy' : [RoomType.Guard,RoomType.Lair,RoomType.Training,RoomType.Portal,RoomType.CombatPit].includes(id)
+          ? 'forces' : 'arcane';
+      return { id, group, name: ROOM_NAMES[id], icon: ROOM_ICONS[id], tiles, detail, fill,
         order: this.roomOrder(tile.x,tile.y)?.action, support: this.supportOrder(tile.x,tile.y)?.action };
     }).sort((a,b) => a.name.localeCompare(b.name));
   }
@@ -6547,7 +6703,9 @@ export class Game {
     try {
       if (!force && !this.hud.isRosterOpen()) return;
       if (this.hud.isRoomDirectoryOpen()) {
+        const due = this.paydayDueNow();
         this.hud.updateRooms(this.roomDirectory(), {
+          due, reserve:this.reserveWages, short:Math.max(0,Math.ceil(due-this.gold)),
           food:Math.floor(this.hatcheryFood), cap:this.foodCapacity(), mana:Math.floor(this.mana),
           gold:Math.floor(this.spareGold()), kits:this.sentryKits
         });
@@ -11077,27 +11235,7 @@ export class Game {
       if (Math.random() < dt * 0.35) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.9, c.wz), 0x8866ff, 0.35);
       }
-      if (this.researchProgress >= 100) {
-        this.researchRank = Math.min(RESEARCH_CAP, this.researchRank + 1);
-        this.researchProgress = this.researchRank === RESEARCH_CAP ? 0 : this.researchProgress - 100;
-        if (this.researchRank === RESEARCH_CAP) this.studySeconds = 0;
-        if (this.researchRank >= 1 && !this.healUnlocked) {
-          this.healUnlocked = true;
-          this.hud.sayNow(MENTOR_LINES.researchHeal);
-        } else if (this.researchRank === 2) {
-          this.hud.sayNow(MENTOR_LINES.tempered);
-        } else if (this.researchRank === 3) {
-          this.hud.sayNow(MENTOR_LINES.scholarship);
-        } else if (this.researchRank >= RESEARCH_CAP) {
-          this.hud.sayNow(MENTOR_LINES.graveRite);
-          this.audio.play('spell');
-        } else {
-          this.hud.sayNow(
-            MENTOR_LINES.researchDone.replace('%r', String(this.researchRank))
-          );
-        }
-        this.renderer.spawnFx(new THREE.Vector3(c.wx, 1.2, c.wz), 0xaa88ff, 0.8);
-      }
+      this.finishResearchRank(c);
     } else if (c.job === JobType.Guard) {
       if (!c.jobTarget) {
         c.job = JobType.Idle;

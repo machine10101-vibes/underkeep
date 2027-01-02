@@ -2639,6 +2639,107 @@ function casino(p: PB, v: number, mask: number): void {
 
 /** One landmark near the northwest of a room's interior. Keep the front open for occupants. */
 const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
+  [RoomType.Treasury]: p => {
+    // Cut-steel strongbox with a brass combination dial and six locking spokes.
+    p.at(0,0,-.27,.34,()=>{
+      p.box(1.69,1.68,.76,0,.86,0,0x1a3044,{bev:.1});
+      for (const x of [-.75,.75]) {
+        p.box(.13,1.72,.78,x,.86,0,C.bronze,{b:METAL});
+        for (const y of [.14,1.57]) p.sph(.085,x,y,.41,C.gold,{b:METAL,seg:6});
+      }
+      for (const [r,z,c] of [[.81,.4,C.gold],[.735,.47,0x30475c],[.52,.54,C.bronze],[.39,.59,0x152331]])
+        p.cyl(r,r,.115,0,.88,z,c,{b:METAL,rx:PI/2,seg:24});
+      p.torus(.44,.026,0,.88,.69,0xffbe42,{b:GLOW,seg:20});
+      for(let i=0;i<24;i++){
+        const a=i*TAU/24;
+        p.box(.039,i%3===0?.15:.079,.04,.64*Math.sin(a),.88+.64*Math.cos(a),.544,0xffecab,{rz:-a});
+        if(i%4===0) p.box(.075,.46,.07,.23*Math.sin(a),.88+.23*Math.cos(a),.72,C.gold,{b:METAL,rz:-a});
+      }
+      p.cyl(.185,.19,.18,0,.88,.76,C.gold,{b:METAL,rx:PI/2});
+      gem(p,0,.88,.86,0x55ffcb,.108);
+    },1,-.12);
+    for(const x of [-.69,.63]) coinHeap(p,x,.53,.34,.15,12,2);
+  },
+  [RoomType.Library]: p => {
+    // A splayed folio. Both page blocks share the same tilted spine.
+    p.cyl(.61,.82,.18,0,.1,0,0x41366e,{seg:8});
+    p.cyl(.26,.44,.63,0,.49,0,0x302259,{seg:8});
+    for (const y of [.22,.69,.84]) p.torus(y===.22?.58:.35,.044,0,y,0,C.gold,{b:METAL,rx:PI/2,seg:12});
+    p.torus(.84,.019,0,1,0,0x74dfff,{b:GLOW,rx:PI/2,seg:32});
+    p.at(0,1.22,0,.43,()=>{
+      for(const s of [-1,1])p.at(0,0,0,0,()=>{
+        p.box(.86,.105,1.16,.43*s,0,0,0x6536aa,{bev:.025});
+        p.box(.8,.035,1.1,.42*s,.061,0,C.gold,{b:METAL});
+        p.box(.756,.09,1.06,.418*s,.124,0,0xe3b870);
+        p.box(.74,.022,1.03,.409*s,.181,0,0xffedbe);
+        for(let i=0;i<6;i++)
+          p.box(i%3===0?.37:.57,.01,.029,.41*s,.199,-.1+i*.092,0x653951,{bev:0});
+        p.box(.16,.018,.16,.4*s,.2,-.316,0x752288,{ry:PI/4});
+        p.box(.085,.024,.085,.4*s,.205,-.316,0x72edff,{b:GLOW,ry:PI/4});
+      },1,0,s*.24);
+      p.box(.065,.025,.72,0,.21,.345,0xbb1959);
+    },1,.37);
+    for (let i=0;i<7;i++) {
+      const a=i*TAU/7;
+      p.sph(.057,.86*Math.cos(a),1.05+(i%3)*.09,.86*Math.sin(a),0x8ae3ff,{b:GLOW,sy:1.85,seg:4,tseg:2});
+    }
+  },
+  [RoomType.Workshop]: p => {
+    // Riveted press, twin drive wheels, piston and a hot workpiece.
+    p.at(0,0,-.12,.23,()=>{
+      p.slab(1.86,.16,1.26,0,0,0,0x352e35,{bev:.045});
+      for(const x of [-.72,.72]){
+        p.slab(.21,1.56,.26,x,.15,-.24,0x465564,{bev:.036});
+        for(const h of [.19,1.44])p.slab(.33,.16,.42,x,h,-.24,C.bronze,{b:METAL});
+        p.at(x,.91,-.07,0,()=>gear(p,.37,12,0xdf8033,.105));
+        p.post(.035,1.23,x,.31,-.02,C.gold,{b:METAL});
+      }
+      p.box(1.92,.23,.57,0,1.71,-.22,0x273444,{bev:.046});
+      for(const x of [-.7,-.36,.36,.7])p.sph(.053,x,1.73,.074,0xfab54d,{b:METAL,seg:6});
+      p.post(.16,.49,0,1.17,-.09,0x8d9eac,{b:METAL});
+      p.box(.71,.38,.53,0,1.1,-.07,0x2e3543,{bev:.044});
+      p.box(.76,.105,.57,0,.941,-.07,0xe99d50,{b:METAL});
+      p.cyl(.4,.52,.4,0,.35,.04,0x4a383a,{seg:8});
+      p.box(.97,.115,.64,0,.58,.05,0x687988,{b:METAL});
+      p.box(.32,.107,.94,0,.693,.26,0xff6713,{b:GLOW,g:1.55,bev:.025});
+      for(const s of [-1,1])p.box(.04,.038,.85,.11*s,.75,.27,0xffcf52,{b:GLOW});
+    });
+  },
+  [RoomType.Graveyard]: p => {
+    p.at(0,0,-.18,.34,()=>{
+      p.slab(1.75,.15,1.29,0,0,0,0x374556);
+      p.slab(1.48,.16,1,0,.14,0,0x657386);
+      const arch=[-.69,0,-.69,1.27,-.41,1.65,0,1.93,.41,1.65,.69,1.27,.69,0];
+      p.extrude(arch,.4,0,.28,-.17,0x4d5d7a);
+      p.extrude(arch,.06,0,.31,.052,0x87a8aa,{sx:.82,sy:.9});
+      p.extrude(arch,.075,0,.31,.085,0x151c31,{sx:.7,sy:.83});
+      for(const s of [-1,1]){
+        p.post(.106,1.37,s*.69,.29,-.02,0x778697,{seg:6});
+        p.cyl(0,.155,.4,s*.69,1.85,-.02,0xb3c0c1,{seg:5});
+        candle(p,s*.61,.31,.36,.39,0x45ffcc,.065);
+      }
+      p.torus(.365,.036,0,1.12,.2,0x4dffd2,{b:GLOW,seg:18});
+      skull(p,0,.82,.24,0,3.45);
+      for(const s of [-1,1])p.sph(.042,.104*s,1.118,.565,0x64ffbf,{b:GLOW,seg:5});
+      p.sph(.118,0,1.713,.164,0x73f7ed,{b:GLOW,sy:1.6,seg:4,tseg:2});
+    });
+  },
+  [RoomType.Casino]: p => {
+    p.cyl(.46,.66,.44,0,.23,0,0x543123,{seg:12});
+    p.cyl(.96,.68,.29,0,.58,0,0x703326,{seg:24});
+    p.disc(.93,0,.73,0,0x0b654c,{seg:32});
+    for(let i=0;i<24;i++){
+      const a=i*TAU/24;
+      p.ring(.43,.83,0,.748,0,!i?0x19cd89:i%2?0xba2439:0x16182b,{seg:48},a+.012,a+TAU/24-.012);
+      p.box(.034,.057,.395,.63*Math.sin(a),.766,.63*Math.cos(a),0xeabc5d,{b:METAL,ry:a});
+    }
+    for (const r of [.41,.84,.942]) p.torus(r,.037,0,.765,0,C.gold,{rx:PI/2,b:METAL,seg:32});
+    p.cyl(.103,.368,.236,0,.86,0,C.bronze,{b:METAL,seg:16});
+    p.post(.068,.37,0,.94,0,C.gold,{b:METAL});
+    for (const a of [.18,PI/2+.18]) p.box(.66,.063,.072,0,1.16,0,C.gold,{b:METAL,ry:a});
+    p.sph(.107,0,1.318,0,C.gold,{b:METAL});
+    p.sph(.088,.56,.856,.44,0xfff9e2);
+  },
   [RoomType.Lair]: p => {
     rug(p,1.89,1.75,0x402059,0xf2bb67,0,.06,0);
     p.box(1.68,.21,1.18,0,.19,-.12,0x4e2538,{bev:.06});

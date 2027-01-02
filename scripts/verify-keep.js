@@ -79,9 +79,9 @@
   check(g.spikeKits===0 && g.mana===41,'no spike kits from workers');
   const forge=assign('forgebrute',-2,2,'craft');
   g.inspectorAction('commission');
-  check(g.spikeKits===1 && g.mana===17,'commission follows smith unlock');
+  check(g.spikeKits===1 && g.mana===23,'smith unlock and adjacent helper discount');
   g.corpses=[{x:x+3,y:y+2,fromHero:false,timer:6},{x:x+3,y:y+2,fromHero:false,timer:1}];
-  inspect(3,2);g.inspectorAction('awaken');
+  g.mana=17;inspect(3,2);g.inspectorAction('awaken');
   check(g.mana===17 && g.corpses.length===2,'awaken requires mana');
   g.mana=50;inspect(3,2);order('awaken');
   check(g.mana===28 && g.corpses.length===1 && g.corpses[0].timer===6 &&

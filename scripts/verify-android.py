@@ -56,8 +56,8 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
                                  args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
     previous = os.getenv('UNDERKEEP_PREVIOUS_PACK')
-    # Both APK 1.1.3 and 1.1.4 expose the native launcher icon preview.
-    version = '1.1.3' if previous else info['version']
+    # Both APK 1.1.4 and 1.1.5 expose the native launcher icon preview.
+    version = '1.1.4' if previous else info['version']
     agent = 'Mobile WebView UnderkeepAPK/' + version + ' UnderkeepIcon/1'
     page = browser.new_page(user_agent=agent, has_touch=True, viewport={'width':844, 'height':390})
     page.set_default_timeout(120000)
@@ -88,7 +88,7 @@ with sync_playwright() as pw:
     snapshot = zipfile.ZipFile(io.BytesIO(download))
     page.reload()
     label = page.locator('.eyebrow').inner_text().lower()
-    assert 'pass 67' in label
+    assert 'pass 68' in label
     assert 'apk ' + version in label, label
     icon_link = page.locator('#app-icon')
     assert icon_link.is_visible()
@@ -101,7 +101,7 @@ with sync_playwright() as pw:
     page.evaluate("document.querySelector('.launch').click()")
     page.wait_for_url(HOME+'game.html')
     page.wait_for_function("!!window.__underkeep",polling=200)
-    assert page.locator('#menu .release').text_content() == 'Pass 67'
+    assert page.locator('#menu .release').text_content() == 'Pass 68'
     assert page.evaluate('window.__underkeep.restoredFromSave && window.__underkeep.gold===715')
     if previous:
         assert page.evaluate('window.__underkeep.wagersClosed && window.__underkeep.studySeconds===13')

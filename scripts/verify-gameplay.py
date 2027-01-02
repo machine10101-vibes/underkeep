@@ -267,6 +267,7 @@ with sync_playwright() as pw:
     results += page.evaluate(Path(__file__).with_name("verify-interactions.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-command.js").read_text())
     results += page.evaluate(Path(__file__).with_name("verify-quarters.js").read_text())
+    results += page.evaluate(Path(__file__).with_name("verify-economy.js").read_text())
     assert not errors, errors
     print(f"{len(results)} checks passed: {', '.join(results)}")
     browser.close()

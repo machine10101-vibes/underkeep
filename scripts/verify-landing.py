@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         rect = apk.bounding_box()
         assert rect and rect['x'] >= 0 and rect['x'] + rect['width'] <= width
         assert rect['y'] >= 0 and rect['y'] + rect['height'] <= height, rect
-        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.4.apk')
+        expect(apk).to_have_attribute('href', './downloads/Underkeep-1.1.5.apk')
     # Browser-managed downloads bypass Playwright's request interception.
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, 'underkeep').symlink_to(DIST, target_is_directory=True)
@@ -67,7 +67,7 @@ with sync_playwright() as pw:
                 phone.goto(f'http://127.0.0.1:{server.server_port}/underkeep/')
                 with phone.expect_download() as download:
                     phone.tap('.apk')
-                assert download.value.suggested_filename == 'Underkeep-1.1.4.apk'
+                assert download.value.suggested_filename == 'Underkeep-1.1.5.apk'
                 assert download.value.path().read_bytes() == (DIST / 'downloads' / 'Underkeep.apk').read_bytes()
                 phone.close()
             finally:

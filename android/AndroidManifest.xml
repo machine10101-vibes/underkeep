@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="online.underkeep.game" android:versionCode="10" android:versionName="1.1.8">
+    package="online.underkeep.game" android:versionCode="11" android:versionName="1.1.9">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -17,9 +17,9 @@
         <activity android:name=".GameActivity" android:exported="false"
             android:configChanges="keyboardHidden|keyboard|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:launchMode="singleTop"/>
-        <!-- Only one alias is active. The game activity itself is never disabled. -->
+        <!-- Preserve the installed launcher identity, including migrated 1.1.8 installs. -->
         <activity-alias android:name=".UnderkeepAppLauncher" android:targetActivity=".GameActivity"
-            android:enabled="true" android:exported="true" android:icon="@mipmap/dungeon_heart">
+            android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -27,13 +27,18 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".DungeonHeart" android:targetActivity=".GameActivity"
-            android:enabled="false" android:exported="true" android:icon="@mipmap/dungeon_heart">
+            android:enabled="false" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
+        <!-- Older folder entries can still launch the game. No extra drawer entries. -->
+        <activity-alias android:name=".KeepActivity" android:targetActivity=".GameActivity"
+            android:exported="true"/>
+        <activity-alias android:name=".UnderkeepLauncher" android:targetActivity=".GameActivity"
+            android:exported="true"/>
         <receiver android:name=".InstallResult" android:exported="false"/>
     </application>
 </manifest>

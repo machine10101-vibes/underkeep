@@ -25,7 +25,7 @@ public final class GameActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LauncherIcon.migrate(this);
+        LauncherIcon.reconcile(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(8,8,11));
         setContentView(web);

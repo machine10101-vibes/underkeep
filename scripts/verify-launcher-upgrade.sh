@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise a signed, in-place upgrade on a test emulator with 1.1.7 installed.
+# Exercise a signed, in-place upgrade on a test emulator with 1.1.7 or 1.1.8 installed.
 # Never uninstall or clear data. Pass the emulator serial as the first argument.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,18 +19,19 @@ snapshot() {
 }
 before=$(snapshot)
 echo "$before"
-grep -Fq 'versionName=1.1.7' <<< "$before"
-[[ $(query) == .UnderkeepAppLauncher ]]
+grep -Eq 'versionName=1\.1\.[78]$' <<< "$before"
+original=$(query)
+[[ "$original" == .UnderkeepAppLauncher || "$original" == .DungeonHeart ]]
 device install --no-streaming -r public/downloads/Underkeep.apk
 after=$(snapshot)
 echo "$after"
-grep -Fq 'versionName=1.1.8' <<< "$after"
+grep -Fq 'versionName=1.1.9' <<< "$after"
 id=$(grep 'userId=' <<< "$before")
 [[ -n "$id" && "$id" == "$(grep 'userId=' <<< "$after")" ]]
-device shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
+device shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
 for i in {1..40}; do
   active=$(query)
-  if [[ "$active" == .DungeonHeart ]]; then
+  if [[ "$active" == "$original" ]]; then
     echo "Only $pkg/$active resolves after first launch"
     exit 0
   fi

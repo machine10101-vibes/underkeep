@@ -5,40 +5,27 @@ import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.*;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.os.Process;
 import android.provider.Settings;
 import android.util.Log;
-import java.util.Arrays;
 import java.util.List;
 import static android.content.pm.PackageManager.*;
 
 final class LauncherIcon {
-    // A package-changed event for an already active component did not invalidate
-    // every launcher cache. Change the actual MAIN/LAUNCHER component once.
-    static void migrate(Activity game) {
+    // Preserve the existing registration. Only repair a pre-Android 13 test
+    // installation interrupted between the two writes in 1.1.8.
+    static void reconcile(Activity game) {
         PackageManager pm = game.getPackageManager();
         String pkg = game.getPackageName();
-        ComponentName old = new ComponentName(pkg, pkg + ".UnderkeepAppLauncher");
-        ComponentName next = new ComponentName(pkg, pkg + ".DungeonHeart");
+        ComponentName primary = new ComponentName(pkg, pkg + ".UnderkeepAppLauncher");
+        ComponentName alternate = new ComponentName(pkg, pkg + ".DungeonHeart");
         try {
-            PackageInfo app = pm.getPackageInfo(pkg, 0);
-            if (app.firstInstallTime == app.lastUpdateTime) return;
-            boolean added = pm.getComponentEnabledSetting(next) == COMPONENT_ENABLED_STATE_ENABLED;
-            boolean removed = pm.getComponentEnabledSetting(old) == COMPONENT_ENABLED_STATE_DISABLED;
-            if (added && removed) return;
-            if (Build.VERSION.SDK_INT >= 33) {
-                pm.setComponentEnabledSettings(Arrays.asList(
-                    new ComponentEnabledSetting(next, COMPONENT_ENABLED_STATE_ENABLED, DONT_KILL_APP),
-                    new ComponentEnabledSetting(old, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP)));
-            } else {
-                // Older Android cannot commit both changes atomically. Always add
-                // first, and finish an interrupted migration on the next launch.
-                if (!added) pm.setComponentEnabledSetting(next, COMPONENT_ENABLED_STATE_ENABLED, DONT_KILL_APP);
-                if (!removed) pm.setComponentEnabledSetting(old, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP);
-            }
-        } catch (NameNotFoundException | RuntimeException e) {
-            Log.w("Underkeep", "Unable to finish launcher migration", e);
+            boolean primaryActive = pm.getComponentEnabledSetting(primary) != COMPONENT_ENABLED_STATE_DISABLED;
+            boolean alternateActive = pm.getComponentEnabledSetting(alternate) == COMPONENT_ENABLED_STATE_ENABLED;
+            if (primaryActive && alternateActive)
+                pm.setComponentEnabledSetting(alternate, COMPONENT_ENABLED_STATE_DEFAULT, DONT_KILL_APP);
+        } catch (RuntimeException e) {
+            Log.w("Underkeep", "Unable to reconcile launcher entries", e);
         }
     }
 

@@ -1,7 +1,8 @@
-import { CreatureKind, DoorState, MarkType, RoomType, Tile, TileKind, TrapType, Vec2, WIN_WAVES } from './types';
+import { CreatureKind, DoorState, JobType, MarkType, RoomType, Tile, TileKind, TrapType, Vec2, WIN_WAVES } from './types';
 
 export const SAVE_KEY = 'underkeep-save-v1';
 
+const VALID_JOBS = new Set<string>(Object.values(JobType));
 const VALID_KINDS = new Set<string>(Object.values(CreatureKind));
 const VALID_TILE_KINDS = new Set<number>([
   TileKind.Rock,
@@ -197,6 +198,7 @@ export function validateSaveReason(
   if (!finiteNum(d.mana) || d.mana < 0) return 'bad-mana';
   for (const flag of ['gameOver','won','heroWaveSpawned','reserveWages','wagersClosed','healUnlocked','spellRally'] as const)
     if (d[flag] !== undefined && typeof d[flag] !== 'boolean') return 'bad-' + flag;
+  if (d.layout !== undefined && !['basin','cleft','stair'].includes(d.layout)) return 'bad-layout';
   if (d.won && !d.gameOver) return 'bad-result';
   if (!Array.isArray(d.creatures)) return 'bad-creatures';
   // Older versions omit some fields. A supplied field must still be safe to use
@@ -204,7 +206,11 @@ export function validateSaveReason(
   if (d.mentored !== undefined && (!Array.isArray(d.mentored) || d.mentored.some(v => typeof v !== 'string')))
     return 'bad-mentor-history';
   if (d.corpses !== undefined && (!Array.isArray(d.corpses) || d.corpses.some(c =>
-    !c || !finiteNum(c.x) || !finiteNum(c.y) || !finiteNum(c.timer)))) return 'bad-remains';
+    !c || !Number.isInteger(c.x) || !Number.isInteger(c.y) ||
+    c.x < 0 || c.x >= expectW || c.y < 0 || c.y >= expectH ||
+    !finiteNum(c.timer) || c.timer < 0 ||
+    (c.decay !== undefined && (!finiteNum(c.decay) || c.decay < 0)) ||
+    (c.fromHero !== undefined && typeof c.fromHero !== 'boolean')))) return 'bad-remains';
   // Old versions let the Portal clock run below zero before discovery.
   if (d.portalCooldown !== undefined && !finiteNum(d.portalCooldown)) return 'bad-portalCooldown';
   for (const key of ['heartHp','time','heroWaveTimer','wageAcc','raidDelay','ashreaverCd','goldEver',
@@ -240,6 +246,7 @@ export function validateSaveReason(
     if (t.kind === TileKind.Earth || t.kind === TileKind.Gold || t.kind === TileKind.Gem) diggable++;
   }
   if (hearts < 1) return 'no-heart-tile';
+  if (hearts > 1) return 'duplicate-heart';
 
   const heartIdx = d.heartPos.y * expectW + d.heartPos.x;
   if (d.tiles[heartIdx]?.kind !== TileKind.Heart) return 'heartPos-mismatch';
@@ -266,8 +273,15 @@ export function validateSaveReason(
     if (c.rescueIndex !== undefined && (!Number.isInteger(c.rescueIndex) ||
         c.rescueIndex < 0 || c.rescueIndex >= d.creatures.length)) return 'bad-passenger';
     if (c.carrying !== undefined && typeof c.carrying !== 'boolean') return 'bad-transport';
-    if (c.bedKey != null && typeof c.bedKey !== 'string') return 'bad-bed';
+    if (c.job !== undefined && !VALID_JOBS.has(c.job)) return 'bad-job';
+    if (c.mood !== undefined && !finiteNum(c.mood)) return 'bad-mood';
+    if (c.bedKey != null) {
+      if (typeof c.bedKey !== 'string' || !/^\d+,\d+$/.test(c.bedKey)) return 'bad-bed';
+      const [x,y] = c.bedKey.split(',').map(Number);
+      if (x >= expectW || y >= expectH || c.bedKey !== `${x},${y}`) return 'bad-bed';
+    }
     for (const stat of ['goldCarried','hunger','sleepNeed','trainNeed','convertProgress','ransomPaid','ransomAcc',
+      'prayerBuff','bloodedFor','speedBuff','hasteFor','warCryFor','bulwarkFor','slapWorkBuff','slowTimer','stunTimer','sulkFor',
       'confessAcc','trainingProgress','workTimer','kitProgress','attackCooldown','skillCooldown','ward','damage'] as const) {
       const n = c[stat];
       if (n !== undefined && (!finiteNum(n) || n < 0)) return 'bad-creature-' + stat;
@@ -306,6 +320,17 @@ const BACKUP_KEY = SAVE_KEY + '-previous';
 // Only rotate a snapshot we successfully read or wrote. A corrupt primary
 // must never overwrite the last usable checkpoint during recovery.
 let lastGood: string | null = null;
+// Compare against the primary we actually observed, including a malformed
+// primary when loading the backup. A stale tab must not undo another tab's
+// progress or resurrect a dungeon that was deliberately erased.
+let observedPrimary: string | null | undefined;
+export function checkpointChanged(): boolean {
+  try {
+    return observedPrimary !== undefined && store().getItem(SAVE_KEY) !== observedPrimary;
+  } catch {
+    return false; // Storage failure is reported separately by writeSave.
+  }
+}
 
 export function hasSave(): boolean {
   try {
@@ -319,9 +344,11 @@ export function loadSave(
   expectW?: number, expectH?: number, restore?: (snapshot: SaveData) => boolean
 ): SaveData | null {
   lastGood = null;
+  observedPrimary = undefined;
   for (const key of [SAVE_KEY, BACKUP_KEY]) {
     try {
       const raw = store().getItem(key);
+      if (key === SAVE_KEY) observedPrimary = raw;
       if (!raw) continue;
       const data = JSON.parse(raw) as SaveData;
       if (!validateSave(data, expectW ?? data?.width, expectH ?? data?.height)) continue;
@@ -339,7 +366,10 @@ export function writeSave(data: SaveData): boolean {
   try {
     if (!validateSave(data, data.width, data.height)) return false;
     const raw = JSON.stringify(data);
+    // Recheck synchronously. Page eviction can precede the storage event.
+    if (store().getItem(SAVE_KEY) !== (observedPrimary ?? null)) return false;
     store().setItem(SAVE_KEY, raw);
+    observedPrimary = raw;
     if (lastGood && lastGood !== raw) {
       try {
         store().setItem(BACKUP_KEY, lastGood);
@@ -354,13 +384,15 @@ export function writeSave(data: SaveData): boolean {
   }
 }
 
-export function clearSave(): void {
-  lastGood = null;
+export function clearSave(): boolean {
   try {
+    if (checkpointChanged()) return false;
     store().removeItem(BACKUP_KEY);
     store().removeItem(SAVE_KEY);
+    observedPrimary = lastGood = null;
+    return true;
   } catch {
-    /* storage unavailable */
+    return false;
   }
 }
 

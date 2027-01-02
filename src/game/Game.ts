@@ -76,6 +76,8 @@ import {
 import {
   SaveData,
   clearSave,
+  checkpointChanged,
+  SAVE_KEY,
   isPreview,
   loadSave,
   packTiles,
@@ -404,8 +406,10 @@ export class Game {
     this.hud.onRosterOpen = () => this.refreshRosterUi(true);
     this.hud.onOverlayContinue = () => {
       if (this.gameOver) {
-        this.saveHold = true;
-        clearSave();
+        if (!this.eraseDungeon()) {
+          if (!this.saveHold) this.showResult();
+          return;
+        }
         location.reload();
       }
     };
@@ -786,9 +790,9 @@ export class Game {
       this.hud.onOverlayContinue = prevCont;
     };
     this.hud.onNewGame = () => {
-      this.saveHold = true;
-      // Wipe save then full reload so grid/renderer/entities re-init cleanly
-      clearSave();
+      this.hud.onNewGame = prev;
+      this.hud.onOverlayContinue = prevCont;
+      if (!this.eraseDungeon()) return;
       const url = new URL(location.href);
       url.searchParams.delete('shot');
       url.searchParams.delete('pass');
@@ -930,11 +934,33 @@ export class Game {
 
   private saveFailed = false;
 
+  private warnIfStale(): boolean {
+    if (!checkpointChanged()) return false;
+    this.saveHold = true;
+    this.hud.closeModal();
+    this.hud.showOverlay('Dungeon changed',
+      'Another tab saved or restarted this dungeon. This copy is paused to protect the latest save.',
+      'Load latest dungeon');
+    this.hud.onNewGame = this.hud.onOverlayContinue = () => location.reload();
+    return true;
+  }
+
+  private eraseDungeon(): boolean {
+    if (this.warnIfStale()) return false;
+    if (!clearSave()) {
+      this.hud.sayNow('Could not clear the save. Check device storage and retry.');
+      return false;
+    }
+    this.saveHold = true;
+    return true;
+  }
+
   private saveNow(completed = false): boolean {
     // Retry a failed result on suspend, but never rotate a successful
     // result over the last playable checkpoint.
     if ((this.gameOver && !completed && !this.saveFailed) || this.saveHold || !this.isPlayableOrEnded()) return false;
     const saved = writeSave(this.buildSave());
+    if (!saved && this.warnIfStale()) return false;
     if (!saved && !this.saveFailed) this.hud.sayNow('Dungeon save failed. Check device storage and retry from the menu.');
     this.saveFailed = !saved;
     return saved;
@@ -948,8 +974,7 @@ export class Game {
     unpackTiles(this.grid.tiles, data.tiles);
     this.grid.heartPos = { x: data.heartPos.x, y: data.heartPos.y };
     this.grid.restorePortalPos();
-    const savedLayout = (data as SaveData & { layout?: string }).layout;
-    if (savedLayout === 'basin' || savedLayout === 'cleft' || savedLayout === 'stair') this.grid.layout = savedLayout;
+    this.grid.layout = data.layout ?? 'basin';
     this.grid.restoreHeroGate();
     // Pre-6.5 saves lack explored flags — seed from claimed territory once
     if (!this.grid.tiles.some((tile) => tile.explored)) {
@@ -1314,6 +1339,12 @@ export class Game {
       if (document.hidden) suspend();
     });
     window.addEventListener('pagehide', suspend);
+    window.addEventListener('storage', e => {
+      if (e.key === SAVE_KEY || e.key === null) this.warnIfStale();
+    });
+    window.addEventListener('pageshow', e => {
+      if (e.persisted) this.warnIfStale();
+    });
     window.addEventListener('mouseup', (e) => {
       if (e.button === 1) this.midPan = null;
     });
@@ -4169,6 +4200,7 @@ export class Game {
       } catch { /* ignore fx */ }
       const order = !fighters.length ? 'Move order issued.' : towardHero ? MENTOR_LINES.attackHero : MENTOR_LINES.attackMove;
       this.hud.sayNow(taken.size === units.length ? order : `Moving ${taken.size} of ${units.length}. No route or room for the rest.`);
+      this.saveNow();
       this.refreshInspector();
     } catch (err) {
       console.warn('[underkeep] issueAttackMove failed', err);
@@ -4581,6 +4613,13 @@ export class Game {
   private dropHeldAt(x: number, y: number): void {
     const c = this.held;
     if (!c) return;
+    this.placeHeld(c, x, y);
+    // A completed drop can change the roster, gold, bed ownership or a
+    // training order. Persist only after all parts of the move are settled.
+    if (!this.held) this.saveNow();
+  }
+
+  private placeHeld(c: Creature, x: number, y: number): void {
     try {
     if (!this.grid.isWalkable(x, y) && !(this.grid.get(x, y)?.kind === TileKind.Heart)) {
       // find nearby walkable
@@ -4745,7 +4784,7 @@ export class Game {
 
   private slap(c: Creature): void {
     try {
-      if (!c || !c.alive || c.isHero) return;
+      if (!c || !c.alive || c.isHero || c.knockedOut || c.isPrisoner) return;
       c.clampStats();
       const wx = Number.isFinite(c.wx) ? c.wx : 0;
       const wz = Number.isFinite(c.wz) ? c.wz : 0;
@@ -5091,7 +5130,7 @@ export class Game {
     // Save this transition once, retaining the last playable checkpoint as backup.
     this.saveNow(true);
     this.audio.play(won ? 'win' : 'lose');
-    this.showResult(true);
+    if (!this.saveHold || !checkpointChanged()) this.showResult(true);
   }
 
   private showResult(announce = false): void {
@@ -10435,10 +10474,11 @@ export class Game {
       const overcrowded = hasLair && minionCount > lairBeds + 1;
       for (const c of this.creatures) {
         try {
-          if (!c.alive || c.isHero || c.held) continue;
-          c.clampStats();
+          if (!c.alive || c.isHero) continue;
           if (c.sulkFor > 0) c.sulkFor = Math.max(0, c.sulkFor - dt);
           if (c.bloodedFor > 0) c.bloodedFor = Math.max(0, c.bloodedFor - dt);
+          if (c.held || c.knockedOut || c.isPrisoner) continue;
+          c.clampStats();
           let delta = 2.0 * dt; // gentle recover
           if (c.hunger > 45) delta -= 10 * dt * ((c.hunger - 45) / 55);
           if (c.sleepNeed > 40) delta -= 8 * dt * ((c.sleepNeed - 40) / 60);
@@ -10566,9 +10606,17 @@ export class Game {
     const scholars: { c: Creature; active: number; haste: number }[] = [];
     let studyUsed = 0;
     for (const c of this.creatures) {
-      if (!c.alive || c.held) continue;
-      // Captives are handled by updatePrisonEconomy (no fight / path AI)
-      if (c.knockedOut || c.isPrisoner) continue;
+      if (!c.alive) continue;
+      // Carrying a unit stops movement and jobs, not elapsed spell time.
+      if (c.held || c.knockedOut || c.isPrisoner) {
+        c.moving = false;
+        c.stunTimer = Math.max(0, c.stunTimer - frame);
+        c.attackCooldown = Math.max(0, c.attackCooldown - frame);
+        c.slowTimer = Math.max(0, c.slowTimer - frame);
+        c.speedBuff = Math.max(0, c.speedBuff - frame);
+        c.hasteFor = Math.max(0, c.hasteFor - frame);
+        continue;
+      }
       // Let timers run during a stun. Only the free part of a frame can
       // advance a path or a job, including the last fraction of Haste.
       const stunned = Math.min(frame, Math.max(0,c.stunTimer));
@@ -10589,7 +10637,7 @@ export class Game {
       if (dt <= 1e-9) continue;
       const hasteSeconds = Math.min(c.hasteFor, dt);
       c.hasteFor = Math.max(0, c.hasteFor - dt);
-      if (c.fleeTimer > 0) c.fleeTimer -= dt;
+      if (c.fleeTimer > 0) c.fleeTimer = Math.max(0, c.fleeTimer - dt);
       const arrived = this.stepOrSidestep(c, dt);
       const active = arrived ? Math.max(0, dt - c.travelSeconds) : 0;
       const haste = Math.min(active, Math.max(0, hasteSeconds - c.travelSeconds));
@@ -11643,9 +11691,9 @@ export class Game {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 1.0, c.wz), 0xffe080, 0.35);
       }
       // After ~3.5s praying → prayer buff
-      if (c.workTimer >= 3.5) {
+      if (c.workTimer + CLOCK_EPSILON >= 3.5) {
         c.prayerBuff = Math.max(c.prayerBuff, 28);
-        c.workTimer = 0;
+        c.workTimer = Math.max(0, c.workTimer - 3.5);
         this.mentioneOnce('prayerBuff', MENTOR_LINES.prayerBuff);
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 1.3, c.wz), 0xffd060, 0.7);
         // Lightweight talisman hook — first long prayer
@@ -11694,8 +11742,8 @@ export class Game {
       if (Math.random() < dt * 0.8) {
         this.renderer.spawnFx(new THREE.Vector3(c.wx, 0.7, c.wz), 0xf0c040, 0.25);
       }
-      if (c.workTimer >= WAGER_SPIN_SEC) {
-        c.workTimer = 0;
+      if (c.workTimer + CLOCK_EPSILON >= WAGER_SPIN_SEC) {
+        c.workTimer = Math.max(0, c.workTimer - WAGER_SPIN_SEC);
         this.spinWager(c);
       }
       if (c.mood >= 88) {
@@ -11836,9 +11884,12 @@ export class Game {
     const hx = this.grid.heartPos.x;
     const gate = this.grid.gatePos;
     if (this.grid.get(gate.x, gate.y)?.kind === TileKind.HeroGate) return { x: gate.x, y: gate.y };
+    // On a legacy map both arrivals and fleeing archers need the same
+    // connected breach. A sealed pocket or Treasury can strand a whole raid.
     let best: Vec2 | null = null;
-    for (const t of this.grid.tiles) {
-      if (!this.grid.isWalkable(t.x, t.y)) continue;
+    for (const t of this.grid.reachableTiles(hx, this.grid.heartPos.y, {allowHazard:true})) {
+      if (!this.grid.isWalkable(t.x,t.y) || t.door !== DoorState.None ||
+          t.room === RoomType.Treasury || t.kind === TileKind.Heart) continue;
       if (
         !best ||
         t.y < best.y ||
@@ -12213,6 +12264,7 @@ export class Game {
     this.renderer.spawnFx(new THREE.Vector3(w.x, 1.4, w.z), 0xe8f4ff, 0.45);
     this.audio.play('spell');
     this.hud.sayNow(MENTOR_LINES.reveal);
+    this.saveNow();
   }
 
   private musterMinions(): void {
@@ -12220,42 +12272,32 @@ export class Game {
       this.deny(`Muster needs ${this.manaPrice(MUSTER_COST)} mana.`);
       return;
     }
-    const heroes = this.creatures.filter(
-      (c) => c.alive && c.isHero && !c.knockedOut && !c.isPrisoner
-    );
-    const fighters = this.creatures.filter(
-      (c) => c.alive && !c.isHero && !c.isWorker && !c.held && !c.knockedOut && !c.isPrisoner
-    );
-    if (!fighters.length) {
+    const heroes = this.activeRaiders();
+    let ordered = 0;
+    for (const c of this.creatures) {
+      if (!c.alive || c.isHero || c.isWorker || c.held || c.knockedOut || c.isPrisoner || c === this.possessed) continue;
+      const distance = (t: Vec2) => Math.hypot(t.x-c.x,t.y-c.y);
+      const goals: Vec2[] = heroes.slice().sort((a,b) => distance(a)-distance(b));
+      goals.push(this.grid.heartPos);
+      for (const {x,y} of goals) {
+        const path = this.pathFor(c,x,y);
+        if (!path) continue;
+        this.releaseBed(c);
+        c.job = JobType.AttackMove;
+        c.jobTarget = { x,y };
+        c.stunTimer = 0;
+        c.speedBuff = Math.max(c.speedBuff, 4);
+        c.setPath(path);
+        ordered++;
+        break;
+      }
+    }
+    if (!ordered) {
       this.hud.sayNow(MENTOR_LINES.musterNone);
       return;
     }
     this.mana -= this.manaPrice(MUSTER_COST);
-    const heart = this.grid.heartPos;
-    for (const c of fighters) {
-      let tx = heart.x;
-      let ty = heart.y;
-      if (heroes.length) {
-        let best = heroes[0];
-        let bestD = Infinity;
-        for (const h of heroes) {
-          const d = Math.hypot(h.x - c.x, h.y - c.y);
-          if (d < bestD) {
-            bestD = d;
-            best = h;
-          }
-        }
-        tx = best.x;
-        ty = best.y;
-      }
-      if (c.bedKey) this.releaseBed(c);
-      c.job = JobType.AttackMove;
-      c.jobTarget = { x: tx, y: ty };
-      c.stunTimer = 0;
-      c.speedBuff = Math.max(c.speedBuff, 4);
-      const path = this.grid.findPath(c.x, c.y, tx, ty, this.pathOptsFor(c));
-      if (path) c.setPath(path);
-    }
+    this.saveNow();
     this.audio.play('horn');
     this.renderer.addShake(0.22);
     this.hud.sayNow(MENTOR_LINES.muster);
@@ -13010,22 +13052,8 @@ export class Game {
     this.audio.play('alert');
 
     // Spawn at the Hero Gate when the arch is standing; otherwise the north breach.
-    const cx = this.grid.heartPos.x;
     const hy = this.grid.heartPos.y;
-    let sy = 2;
-    let sx = cx;
-    if (throughGate) {
-      sx = this.grid.gatePos.x;
-      sy = this.grid.gatePos.y;
-    } else {
-      for (let y = 2; y < Math.min(hy - 1, this.grid.height / 2); y++) {
-        if (this.grid.isWalkable(cx, y)) {
-          sy = y;
-          sx = cx;
-          break;
-        }
-      }
-    }
+    const {x:sx, y:sy} = this.escapeTile();
     this.hud.pushAlert({
       kind: 'danger',
       icon: 'hero',
@@ -13038,7 +13066,7 @@ export class Game {
       this.carveWaveApproach(sx, sy);
     } else {
       for (let y = sy; y <= Math.min(sy + 4, hy - 2); y++) {
-        for (let x = cx - 1; x <= cx + 1; x++) {
+        for (let x = sx - 1; x <= sx + 1; x++) {
           const tile = this.grid.get(x, y);
           if (!tile || tile.kind === TileKind.Heart || tile.kind === TileKind.Rock || tile.kind === TileKind.HeroGate) continue;
           if (tile.fortified) continue;

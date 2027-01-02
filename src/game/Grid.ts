@@ -337,7 +337,8 @@ export class Grid {
     const t = this.get(x, y);
     if (
       t &&
-      t.room === RoomType.None &&
+      t.room === RoomType.None && !t.fortified && !t.rally &&
+      t.door === DoorState.None && t.trap === TrapType.None && t.mark === MarkType.None &&
       (t.kind === TileKind.Claimed || t.kind === TileKind.Dirt || t.kind === TileKind.Earth)
     ) {
       t.kind = TileKind.HeroGate;
@@ -551,12 +552,18 @@ export class Grid {
   /** Recompute the gateway center from Portal tiles (save restore / extra chambers). */
   restorePortalPos(): void {
     const pts = this.tiles.filter((t) => t.room === RoomType.Portal);
-    if (!pts.length) return;
+    if (!pts.length) {
+      this.portalPos = { x: 0, y: 0 };
+      return;
+    }
     const minX = Math.min(...pts.map((t) => t.x));
     const maxX = Math.max(...pts.map((t) => t.x));
     const minY = Math.min(...pts.map((t) => t.y));
     const maxY = Math.max(...pts.map((t) => t.y));
-    this.portalPos = { x: Math.round((minX + maxX) / 2), y: Math.round((minY + maxY) / 2) };
+    // Separate chambers can leave the bounding-box centre in solid rock.
+    const distance = (t: Tile) => Math.hypot(t.x - (minX + maxX)/2, t.y - (minY + maxY)/2);
+    const center = pts.reduce((a,b) => distance(b) < distance(a) ? b : a);
+    this.portalPos = { x: center.x, y: center.y };
   }
 
   /** Only orthogonally joined tiles share staff and local room bonuses. */

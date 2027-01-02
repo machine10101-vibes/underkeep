@@ -2639,7 +2639,45 @@ function casino(p: PB, v: number, mask: number): void {
 
 /** One landmark near the northwest of a room's interior. Keep the front open for occupants. */
 const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
+  [RoomType.Portal]: p => {
+    portal(p,0,15);
+    // A tall crescent of nested basalt blades behind the small summoning ring.
+    p.at(0,1.32,-.29,.34,()=>{
+      for (const side of [-1,1]) {
+        for (let i=0;i<3;i++) {
+          const x = side*(.94+i*.115), z = -.06*i;
+          const blade = [-.27,-1.28,.13,-.6,.2,.28,.07,.86,-.46,1.55,-.19,.67,-.15,.09,-.36,-.65];
+          p.extrude(blade,.19,x,0,z,i===0?0x262244:0x64558d,{ry:side<0?PI:0,sy:1-i*.14});
+        }
+        p.tube([[side*.7,-1.23,.11],[side*1.02,-.21,.11],[side*1.02,.53,.11],
+          [side*.57,1.4,.11]],.034,0xc66fff,{b:GLOW,g:1.8,seg:5});
+        for (let i=0;i<4;i++) glyph(p,side*1.11,-.48+i*.345,.13,i,1,0x80d8ff);
+      }
+      p.torus(.37,.052,0,1.12,0,0x7c52ca,{b:METAL,seg:8});
+      gem(p,0,1.12,0,0xff68ff,.225);
+    });
+  },
   [RoomType.Treasury]: p => {
+    // Ruby crown above the dial. Alternating prongs cradle a pavilion-cut stone.
+    p.at(0,1.7,-.27,.34,()=>{
+      p.cyl(.66,.52,.16,0,.07,0,0x192248,{seg:10});
+      p.cyl(.17,.38,.44,0,.36,0,C.goldD,{b:METAL,seg:10});
+      for (const h of [.02,.17]) p.torus(.52+h*.74,.043,0,h,0,C.gold,{b:METAL,rx:PI/2,seg:10});
+      for (let i=0;i<10;i++) p.at(0,0,0,i*TAU/10,()=>{
+        const h = i%2 ? .48 : .78;
+        p.extrude([-.2,0,.2,0,.09,h*.7,0,h,-.09,h*.7],.07,0,.15,.61,C.gold,{b:METAL,rx:.31});
+        gem(p,0,.15+h*.96,.61+h*.31,i%2 ? 0xff3355 : 0x5dffc3,.083);
+      });
+      p.cyl(.46,0,.51,0,.76,0,0xa30735,{seg:7});
+      p.cyl(.22,.46,.34,0,1.185,0,0xf61543,{b:METAL,seg:7});
+      for (let i=0;i<7;i++) {
+        const a=i*TAU/7;
+        p.tube([[.463*Math.sin(a),1.014,.463*Math.cos(a)],
+          [.22*Math.sin(a),1.354,.22*Math.cos(a)]],.013,0xff7666,{b:GLOW,g:1.06,seg:4});
+      }
+      p.torus(.46,.028,0,1.013,0,C.gold,{b:METAL,seg:7,rx:PI/2});
+      gem(p,0,1.38,0,0xffdf9b,.09);
+    });
     // Cut-steel strongbox with a brass combination dial and six locking spokes.
     p.at(0,0,-.27,.34,()=>{
       p.box(1.69,1.68,.76,0,.86,0,0x1a3044,{bev:.1});
@@ -2661,6 +2699,21 @@ const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
     for(const x of [-.69,.63]) coinHeap(p,x,.53,.34,.15,12,2);
   },
   [RoomType.Library]: p => {
+    // A brass orrery, inclined behind the spine so the spread stays readable.
+    p.at(0,2.29,-.28,.43,()=>{
+      p.sph(.32,0,0,0,0x213383,{seg:12,tseg:8});
+      for(const pitch of [-.6,.45]) {
+        p.torus(.335,.021,0,0,0,0x73eaff,{b:GLOW,seg:20,rx:pitch});
+        p.torus(.86,.042,0,0,0,C.gold,{b:METAL,seg:36,rx:pitch,rz:.36});
+      }
+      for(let i=0;i<8;i++){
+        const a=i*PI/4;
+        p.sph(i%2?.087:.145,.86*Math.sin(a),.86*Math.cos(a)*Math.cos(.45),.86*Math.cos(a)*Math.sin(.45),
+          [0xffb33e,0xb78ff6,0x50deff,0x99fcda][i%4],{b:GLOW,g:1.12,seg:8,tseg:5});
+      }
+      p.torus(.52,.017,0,0,0,0x3dcfff,{b:GLOW,seg:24,rx:PI/2});
+      p.post(.023,.72,0,-.97,0,C.gold,{b:METAL});
+    });
     // A splayed folio. Both page blocks share the same tilted spine.
     p.cyl(.61,.82,.18,0,.1,0,0x41366e,{seg:8});
     p.cyl(.26,.44,.63,0,.49,0,0x302259,{seg:8});
@@ -2766,6 +2819,23 @@ const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
   },
   [RoomType.Hatchery]: p => {
     // Copper brooder with a suspended heat lamp and a clutch of speckled eggs.
+    // A living incubator, with a whorl of leaves surrounding its warm eggs.
+    for (let i=0;i<12;i++) p.at(0,0,0,i*PI/6,()=>{
+      const front = i<3 || i>9;
+      const h = front ? .56 : 1.12 + .18*(i%2);
+      p.extrude([0,0,.22,.31,.19,.65,0,1,-.19,.65,-.22,.31],.067,0,.12,.61,
+        i%2 ? 0x126453 : 0x279657,{rx:front?.7:.38,sy:h});
+      p.tube([[0,.19,.68],[0,.12+h*.72,.65+h*(front?.62:.29)]],.021,0xbee568,{seg:4});
+      if (!front && i%2) {
+        const y = h+.27;
+        p.post(.029,y-.25,0,.22,.92,0x347045,{seg:5});
+        for(let j=0;j<6;j++){
+          const a=j*PI/3;
+          p.sph(.105,.165*Math.sin(a),y+.165*Math.cos(a),.92,0xff7e2d,{seg:5,tseg:3,sy:1.55,rz:-a});
+        }
+        p.sph(.134,0,y,.92,0xffdc4d,{b:GLOW,seg:7,tseg:4});
+      }
+    });
     p.cyl(.72,.85,.2,0,.11,0,0x7b3a22,{seg:14});
     p.cyl(.79,.63,.31,0,.34,0,0xc47538,{b:METAL,seg:14});
     for (const r of [.58,.74]) p.torus(r,.085,0,.5,0,0xf6bb50,{rx:PI/2,seg:16});
@@ -2830,7 +2900,19 @@ const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
     p.cyl(.67,.74,.13,0,.22,0,0x211e45,{seg:8});
     for (const r of [.49,.69]) p.torus(r,.03,0,.29,0,C.gold,{b:METAL,rx:PI/2,seg:24});
     p.disc(.46,0,.29,0,0x28dbcb,{b:GLOW,seg:18});
+    // Paired fans of pearl feathers with individually gilded leading edges.
     p.at(0,1.24,-.24,.38,()=>{
+      for(const side of [-1,1]) {
+        for(let i=0;i<6;i++){
+          const angle = side*(-1.48 + i*.205), len= .67+i*.224;
+          const x=side*(.51+.047*i), y=-.47+.137*i, z=-.21-i*.028;
+          p.extrude([-.12,0,.17,0,.18,.56,0,1,-.13,.68],.085,x,y,z,
+            i%2 ? 0xffefcd : 0xb1dcfb,{rz:angle,sy:len});
+          p.box(.034,len*.86,.04,x-Math.sin(angle)*len*.43,y+Math.cos(angle)*len*.43,z+.051,
+            C.gold,{b:METAL,rz:angle});
+        }
+      }
+      p.torus(.43,.039,0,1.12,0,0xffdb77,{b:GLOW,rx:PI/2,seg:24});
       for (const s of [-1,1]) {
         p.torus(.87,.046,0,0,0,C.gold,{b:METAL,seg:28,ry:s*.55,rx:.28*s});
         p.torus(.79,.016,0,0,0,0x4ef5ee,{b:GLOW,seg:28,ry:s*.55,rx:.28*s});
@@ -2842,6 +2924,61 @@ const landmarks: Partial<Record<RoomType,(p: PB) => void>> = {
         p.sph(.086,.86*Math.sin(a),.86*Math.cos(a),0,0xffd474,{b:METAL,seg:5,tseg:2,sy:1.75,rz:-a});
       }
     });
+  },
+  [RoomType.Prison]: p => {
+    // Hanging iron cage. The captive itself is still drawn by the simulation.
+    p.cyl(.8,.91,.15,0,.08,0,C.stoneD,{seg:8});
+    for (const side of [-1,1]) {
+      p.box(.15,2.16,.19,side*.72,1.1,0,C.woodD);
+      p.box(.24,.16,.26,side*.72,1.98,0,C.iron,{b:METAL});
+    }
+    p.box(1.83,.14,.19,0,2.13,0,C.wood);
+    p.torus(.13,.026,0,1.99,0,C.steel,{b:METAL});
+    for (let i=0;i<10;i++) {
+      const a=i*TAU/10,x=.45*Math.cos(a),z=.45*Math.sin(a);
+      p.tube([[x,.42,z],[x,1.49,z],[x*.72,1.72,z*.72],[0,1.9,0]],.027,C.iron,{b:METAL,seg:5});
+    }
+    for (const y of [.44,.65,1.5]) p.torus(.45,.044,0,y,0,C.steel,{b:METAL,rx:PI/2,seg:16});
+    p.cyl(.47,.42,.089,0,.423,0,C.ironD,{seg:10});
+    p.disc(.36,0,.472,0,0x42baff,{b:GLOW,g:1.2});
+    p.box(.22,.26,.077,0,1,.46,C.goldD,{b:METAL});
+    p.box(.047,.105,.013,0,1,.51,C.ironD);
+  },
+  [RoomType.Torture]: p => {
+    // Counterweighted breaking wheel, leaning back against an oak trestle.
+    for (const s of [-1,1]) {
+      p.box(.19,1.37,.21,.53*s,.68,-.26,C.woodD,{rx:-.38});
+      p.box(.31,.18,1.47,.53*s,.12,0,C.ironD);
+    }
+    p.at(0,1,0,.32,()=>{
+      p.torus(.82,.093,0,0,0,C.wood,{seg:18,tseg:6});
+      p.torus(.8,.025,0,0,.096,0xe22924,{b:GLOW,g:1.24,seg:18});
+      for (let i=0;i<12;i++){
+        const a=i*PI/6;
+        p.box(.07,.72,.078,.42*Math.sin(a),.42*Math.cos(a),0,C.iron,{rz:-a,b:METAL});
+        p.cyl(0,.07,.21,.939*Math.sin(a),.939*Math.cos(a),0,C.steel,{rz:-a,b:METAL,seg:5});
+      }
+      p.cyl(.21,.244,.19,0,0,.094,C.bronze,{b:METAL,rx:PI/2});
+      skull(p,0,-.055,.247,0,1.42);
+    },1,-.38);
+  },
+  [RoomType.CombatPit]: p => {
+    p.cyl(.88,.96,.17,0,.089,0,C.stoneD,{seg:10});
+    for(const s of [-1,1]) {
+      p.box(.128,1.73,.14,s*.71,.91,-.12,C.woodD);
+      p.cyl(0,.136,.36,s*.71,1.93,-.12,C.bronze,{b:METAL,seg:6});
+      p.box(.27,1.02,.046,s*.731,1.1,-.22,0xa21e15);
+    }
+    p.box(1.88,.093,.125,0,1.782,-.11,C.bronze,{b:METAL});
+    p.cyl(.593,.62,.11,0,1,-.084,C.bronze,{b:METAL,seg:20,rx:PI/2});
+    p.torus(.58,.047,0,1,0,C.gold,{b:METAL,seg:20});
+    p.torus(.4,.016,0,1,.006,0xff591d,{b:GLOW,seg:16});
+    p.sph(.26,0,1,-.043,C.goldD,{b:METAL,sz:.73});
+    for (const s of [-1,1]) {
+      p.box(.056,.284,.046,s*.308,1.65,-.08,C.ironD);
+      p.tube([[s*.67,.24,.58],[-s*.46,1.31,.28]],.032,C.wood,{seg:6});
+      p.sph(.123,-s*.46,1.31,.28,C.iron,{b:METAL});
+    }
   },
 };
 
@@ -2864,6 +3001,7 @@ export function roomPropGeo(room: RoomType, tileX: number, tileY: number, mask: 
     else fn(p, v, mask);
     ritualTrim(p,room,mask,v);
     threshold(p, room, mask);
+    gallery(p, room, mask);
     g = p.build();
     roomCache.set(key, g);
   }
@@ -3472,6 +3610,17 @@ export function heartPedestalGeo(): PropGeo {
       p.lathe([0,-0.19,0.092,0,0,0.19],0,0.508,0.855,C.goldD,{b:METAL,seg:4});
       p.box(0.067,0.067,0.06,0,0.51,0.924,0xff5830,{b:GLOW,g:2,rz:PI/4});
     });
+    // Garnet lancets rise behind the ruby. Leave the front claws open.
+    for (let i=-3;i<=3;i++) {
+      const a=i*.368, h=2.48-.21*Math.abs(i);
+      p.at(0,0,0,a,()=>{
+        p.cyl(.061,.122,h-.58,0,(h-.58)/2+.21,-.795,0x372338,{seg:6});
+        p.cyl(.112,.127,.106,0,h-.354,-.795,C.gold,{b:METAL,seg:6});
+        p.lathe([0,0,.122,.21,0,.651],0,h-.31,-.795,0xa6082e,{b:METAL,seg:5});
+        p.lathe([0,0,.039,.096,0,.298],0,h-.219,-.684,0xff4318,{b:GLOW,g:1.7,seg:4});
+        p.box(.021,h-.922,.043,0,h*.5,-.71,0xff4414,{b:GLOW,g:1.2});
+      });
+    }
   });
 }
 
@@ -3629,6 +3778,16 @@ export function heroGateGeo(): PropGeo {
       p.box(0.097, 0.097, 0.016, x, y, 0.18, C.goldD, { b: METAL, rz: a - PI / 4 });
       p.box(0.058, 0.058, 0.012, x, y, 0.19, 0x68cfff, { b: GLOW, rz: a - PI / 4, g: 1.3 });
     }
+    // Blue cloisonné spires and hanging pennants frame the invasion arch.
+    for (const s of [-1,1]) {
+      p.cyl(.133,.167,.624,s*.789,2.186,-.085,0x18335d,{seg:8});
+      for (let i=0;i<3;i++) p.cyl(.168,.173,.046,.789*s,1.962+.236*i,-.085,C.goldD,{b:METAL,seg:8});
+      p.cyl(0,.205,.549,.789*s,2.761,-.085,0x46a9d1,{b:METAL,seg:6});
+      p.sph(.047,.789*s,3.027,-.085,0x70eaff,{b:GLOW,seg:6});
+      p.extrude([-.113,0,.113,0,.113,-.663,0,-.887,-.113,-.663],.045,s*.771,2.423,.093,0x2451ac);
+      p.box(.128,.128,.037,.771*s,2.159,.135,C.gold,{b:METAL,rz:PI/4});
+      p.box(.074,.074,.039,.771*s,2.159,.155,0x9cfbff,{b:GLOW,rz:PI/4});
+    }
   });
 }
 
@@ -3666,26 +3825,179 @@ const enamel: Record<Exclude<RoomType, RoomType.None>, number> = {
   [RoomType.CombatPit]: 0xef4e26, [RoomType.Casino]: 0x31d685,
 };
 
-function threshold(p: PB, room: RoomType, mask: number): void {
-  if (room === RoomType.None) return;
-  onEdges(p, mask, () => {
-    p.box(2, 0.024, 0.14, 0, 0.008, -0.925, 0x30242d);
-    for (const z of [-0.88, -0.975]) {
-      p.box(1.99, 0.018, 0.018, 0, 0.023, z, 0xe8ae5a, { b: METAL });
-    }
-    for (const s of [-1, 1]) {
-      p.box(0.62, 0.008, 0.021, 0.46 * s, 0.025, -0.926, enamel[room], { b: GLOW, g: 0.68 });
-      p.box(0.06, 0.016, 0.06, 0.83 * s, 0.03, -0.926, 0xffd17c, { b: METAL, ry: PI / 4 });
-    }
-    p.box(0.14, 0.025, 0.14, 0, 0.026, -0.89, 0xe8ae5a, { b: METAL, ry: PI / 4 });
-    p.box(0.094, 0.018, 0.094, 0, 0.04, -0.89, enamel[room], { b: GLOW, g: 1.15, ry: PI / 4 });
-    p.box(0.048, 0.008, 0.048, 0, 0.05, -0.89, C.gold, { b: METAL, ry: PI / 4, bev: 0 });
-    for (const side of [-1, 1]) {
-      for (const x of [0.196, 0.712]) p.box(0.045, 0.011, 0.045, side * x, 0.032, -0.926,
-        C.goldD, { b: METAL, ry: PI / 4, bev: 0 });
+// Recess the architecture along the back edge so a minion in the middle
+// remains visible. One complete bay per three-tile run in the preview.
+function gallery(p: PB, room: RoomType, mask: number): void {
+  if (room === RoomType.None || (mask & 1)) return;
+  const tint = enamel[room];
+  const dark = 0x222136;
+  const metal = { b: METAL, seg: 6 } as const;
+  const glow = { b: GLOW, g: 1.3, seg: 6 } as const;
+  for (const side of [-1,1]) {
+    if (mask & (side < 0 ? 8 : 2)) continue;
+    const x = side * .848;
+    p.cyl(.107,.15,1.35,x,.68,-.831,dark,{seg:6});
+    for(const h of [.2,1.28]) p.cyl(.162,.17,.094,x,h,-.83,C.bronze,metal);
+    p.lathe([0,0,.126,.155,0,.472],x,1.32,-.83,tint,glow);
+    p.cyl(0,.044,.263,x,1.428,-.711,C.gold,metal);
+  }
+  if ((mask & 10) !== 10 && mask !== 0) return;
+  // Bespoke frontages, sharing only the corner posts.
+  p.at(0,0,-.82,0,()=>{
+    switch(room) {
+      case RoomType.Treasury:
+        for (let i=-2;i<=2;i++) {
+          const h=1.7-.21*Math.abs(i);
+          p.box(.31,h,.22,.335*i,h/2,0,0x642731);
+          p.box(.278,h-.11,.045,.335*i,h/2,.13,C.goldD,metal);
+          p.box(.15,.15,.05,.335*i,h-.206,.16,tint,{...glow,rz:PI/4});
+        }
+        break;
+      case RoomType.Lair:
+        for(let i=-3;i<=3;i++){
+          const a=i*.177;
+          p.box(.282,.104,.76,i*.24,1.521-Math.abs(i)*.092,.224,i%2?0x682460:0x4b214a,{rz:-a});
+          p.sph(.047,i*.24,1.424-Math.abs(i)*.092,.596,C.gold,metal);
+        }
+        for(const s of [-1,1]) p.cyl(.043,.071,1.245,.712*s,.62,.176,C.wood,{seg:6});
+        break;
+      case RoomType.Hatchery:
+        for(const s of [-1,1]){
+          p.tube([[.8*s,0,0],[.775*s,1.04,0],[.54*s,1.47,0],[0,1.73,0]],.061,0x5c4824,{seg:5});
+          for(let i=0;i<4;i++) p.sph(.126,s*(.68-.17*i),1.257+i*.135,.063,i%2?0x559330:0x9cc75b,
+            {sy:1.73,sz:.32,seg:6,tseg:3,rz:-s*(.37+i*.21)});
+        }
+        p.sph(.138,0,1.539,.089,0xffbe38,{...glow,sy:1.58,tseg:4});
+        break;
+      case RoomType.Training:
+        for(const s of [-1,1]){
+          p.tube([[s*.64,.11,0],[-s*.42,1.37,0]],.044,C.wood,{seg:6});
+          p.extrude([-.082,0,.082,0,.136,.167,0,.698,-.136,.167],.06,-.4*s,1.33,0,C.steel,{...metal,rz:s*.69});
+          p.box(.48,.06,.124,-.4*s,1.33,.035,C.bronze,{...metal,rz:s*.69});
+        }
+        p.at(0,.865,.096,0,()=>shield(p,0x96251c,.367));
+        break;
+      case RoomType.Library:
+        for(let i=-3;i<=3;i++){
+          const h=2.54-Math.abs(i)*.194;
+          p.cyl(.072,.105,h,i*.236,h/2,0,i%2?C.bronze:C.goldD,metal);
+          p.cyl(.068,.058,.044,i*.236,h,.001,0x49ceff,glow);
+        }
+        break;
+      case RoomType.Portal:
+        for(const s of [-1,1]) {
+          p.lathe([.152,0,.103,1.67,0,2.44],s*.753,0,0,0x423556,{seg:5});
+          p.tube([[s*.75,.188,.11],[s*.75,1.68,.116],[s*.75,2.27,.046]],.018,tint,glow);
+          p.lathe([0,-.25,.132,0,0,.34],.425*s,1.96,.054,0xaf71ff,glow);
+        }
+        break;
+      case RoomType.Guard:
+        for (const s of [-1,1]) {
+          p.cyl(.19,.227,1.6,.655*s,.8,0,0x45547a,{seg:8});
+          p.cyl(0,.238,.55,.655*s,1.906,0,0x2468ae,metal);
+          p.cyl(.235,.222,.103,.655*s,1.581,0,C.goldD,metal);
+          p.box(.047,.357,.05,.655*s,1.21,.203,tint,glow);
+        }
+        p.box(1.22,.19,.19,0,1.03,0,C.stoneD);
+        for(let i=-2;i<=2;i++) p.box(.132,.19,.19,i*.229,1.205,0,C.stone);
+        break;
+      case RoomType.Workshop:
+        for(const s of [-1,1]) {
+          p.tube([[s*.815,0,.01],[s*.815,1.851,0],[s*.611,2.051,0],[s*.319,2.051,0],[s*.232,1.146,0]],.088,C.bronze,metal);
+          for(let i=0;i<4;i++) p.cyl(.111,.111,.065,.815*s,.692+.289*i,0,0xf76013,glow);
+        }
+        break;
+      case RoomType.Prison:
+        for(let i=-3;i<=3;i++){
+          p.cyl(.037,.051,1.93,i*.25,.965,0,C.ironD,metal);
+          p.cyl(0,.09,.297,i*.25,2.02,0,C.steel,metal);
+        }
+        p.box(1.796,.112,.155,0,1.737,0,C.steel,metal);
+        break;
+      case RoomType.Torture:
+        for (const s of [-1,1]) {
+          p.box(.18,1.89,.175,.746*s,.94,0,C.woodD);
+          chain(p,[s*.755,1.821,0],[0,1.31,0],.321);
+          p.cyl(0,.111,.396,.746*s,2.043,0,tint,glow);
+        }
+        break;
+      case RoomType.Graveyard:
+        for (const s of [-1,1]) {
+          p.tube([[.775*s,0,0],[.775*s,1.451,0],[.611*s,1.83,0],[0,2.321,0]],.103,0x42545e,{seg:5});
+          p.tube([[.74*s,.11,.105],[.74*s,1.41,.105],[.58*s,1.78,.105],[0,2.28,.105]],.017,tint,glow);
+        }
+        skull(p,0,1.81,.04,0,1.8);
+        break;
+      case RoomType.Temple:
+        for(let i=-4;i<=4;i++){
+          const h=1.66+.78*Math.cos(i*.37);
+          p.cyl(.049,.099,h,i*.19,h/2,0,C.gold,metal);
+          p.lathe([0,0,.071,.096,0,.366],i*.19,h,0,0xffed9c,glow);
+        }
+        break;
+      case RoomType.CombatPit:
+        for (const s of [-1,1]) {
+          p.cyl(.032,.057,2.12,.6*s,1.06,0,C.wood,{seg:6});
+          p.extrude([-.189,0,.189,0,.189,-.58,0,-.819,-.189,-.58],.029,.6*s,2.039,.043,0x842121);
+          p.box(.167,.167,.037,.6*s,1.679,.069,C.gold,{...metal,rz:PI/4});
+        }
+        break;
+      case RoomType.Casino:
+        p.box(1.78,1.172,.188,0,.593,0,0x452735);
+        for(let i=-1;i<=1;i++) {
+          p.box(.452,.479,.417,.511*i,1.335,.032,0xfae4ac,{bev:.063,rz:i*.159});
+          for(let j=-1;j<=i;j++) p.sph(.048,.511*i+.102*j,1.335+.099*j,.241,0x71162b,{sz:.23,seg:6,tseg:3});
+        }
+        break;
     }
   });
 }
+
+
+// Low stone plinths frame the entrance without closing off the path.
+// The inset metalwork is part of the existing terrain batches.
+function threshold(p: PB, room: RoomType, mask: number): void {
+  if (room === RoomType.None) return;
+  const color = enamel[room];
+  const rim = { b: METAL, bev: 0 } as const;
+  if (!(mask & 4)) {
+    for (const side of [-1,1]) {
+      if (mask & (side === -1 ? 8 : 2)) continue;
+      const x = side*.829;
+      p.cyl(.203,.246,.143,x,.119,.817,0x262438,{seg:8});
+      p.cyl(.215,.211,.042,x,.198,.817,C.goldD,{seg:8,b:METAL});
+      p.cyl(.143,.169,.228,x,.322,.817,0x423443,{seg:6});
+      p.cyl(.183,.135,.092,x,.464,.817,C.bronze,{seg:6,b:METAL});
+      p.lathe([0,0,.123,.113,0,.45],x,.482,.817,color,{seg:5,b:GLOW,g:1.14});
+      p.box(.053,.132,.035,x,.329,.964,color,{b:GLOW,g:1.18,bev:0});
+    }
+  }
+  // Inset a central medallion on unbroken floor. Pick up only the exposed
+  // edge on boundary tiles. The dressed floor remains below the creatures.
+  if (mask === 15) {
+    p.ring(.736,.912,0,.017,0,0x242237,{seg:24});
+    for (const r of [.75,.893]) p.ring(r,r+.016,0,.021,0,C.goldD,{seg:24,b:METAL});
+    for (let i=0;i<8;i++) {
+      const a = i*PI/4;
+      p.box(.106,.012,.106,.822*Math.sin(a),.022,.822*Math.cos(a),color,
+        {b:GLOW,g:.86,ry:a+.785,bev:0});
+    }
+  }
+  onEdges(p,mask,(x0,x1)=>{
+    // Reserve the 0.14 unit corners where two borders meet.
+    const start = x0 > -1 ? -.86 : -1, end = x1 < 1 ? .86 : 1;
+    const mid = (start + end) * .5, w = end - start;
+    p.box(w,.052,.154,mid,.026,-.917,0x23192a,{bev:0});
+    p.box(w,.016,.023,mid,.054,-.854,C.gold,rim);
+    p.box(w,.016,.023,mid,.054,-.978,C.goldD,rim);
+    for(const side of [-1,1]) {
+      p.box(w*.34,.012,.049,mid+side*w*.255,.054,-.918,color,{b:GLOW,g:.94,bev:0});
+    }
+    p.box(.139,.027,.139,mid,.068,-.916,C.bronze,{...rim,ry:PI/4});
+    p.box(.091,.023,.091,mid,.087,-.916,color,{b:GLOW,g:1.12,ry:PI/4,bev:0});
+  });
+}
+
 
 /** Fractured outcrops stand proud of the height field, clustered along a seam. */
 export function outcropGeo(x: number, y: number, ore: boolean): PropGeo {

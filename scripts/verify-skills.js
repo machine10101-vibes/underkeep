@@ -64,6 +64,7 @@
   const use=c=>{ g.selectCreature(c); click('[data-insp=skill]'); };
   for(const tile of grid.tiles) if(tile.kind===2 || tile.kind===11) tile.explored=true;
   g.mana=60;
+  worker.hasteFor=0; // Check the ordinary single-seam cast separately from Haste.
   g.selectCreature(worker);
   check(document.querySelector('[data-insp=skill]').disabled,'empty Prospect preview');
   g.inspectorAction('skill');

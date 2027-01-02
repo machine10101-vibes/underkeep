@@ -1,4 +1,4 @@
-import { SpellId, ToolMode } from '../game/types';
+import { RITUALS, RitualId, ROOM_NAMES, SpellId, ToolMode } from '../game/types';
 import {
   ATTRACTION,
   BUILD_GROUPS,
@@ -7,6 +7,7 @@ import {
   PRIMARY_TOOLS,
   SPELLS,
   RITUAL_SPELLS,
+  GREATER_RITUALS,
   WORKER_SPELL,
   spellDef,
   toolDef,
@@ -113,7 +114,7 @@ export interface RosterRow {
   level: number;
   skill?: string;
   skillTime: number;
-  cast?: { icon: string; cost: string; hint: string; ready: boolean; recovery: number };
+  cast?: { alternate: boolean; icon: string; cost: string; hint: string; ready: boolean; recovery: number };
   id: number;
   name: string;
   job: string;
@@ -126,6 +127,7 @@ export interface RosterRow {
 }
 
 export interface SpellState {
+  tiles?: number;
   missing?: number;
   hint?: string;
   cost: number;
@@ -236,7 +238,7 @@ const MINIMAP_ROOM_COLORS: Record<number, string> = {
 export class HUD {
   onToolChange: ((tool: ToolMode) => void) | null = null;
   onSpellOpen: (() => void) | null = null;
-  onSpell: ((spell: SpellId) => void) | null = null;
+  onSpell: ((spell: SpellId) => boolean | void) | null = null;
   onOverlayContinue: (() => void) | null = null;
   onSave: (() => boolean) | null = null;
   onNewGame: (() => void) | null = null;
@@ -284,6 +286,7 @@ export class HUD {
   private overlayExtra = byId('overlay-extra');
   private waveEl = byId('wave-line');
   private waveText = byId('wave-text');
+  private waveShort = byId('wave-short');
   private objectiveEl = byId('objective-value');
   private missionBody = byId('mission-body');
   private alertsEl = byId('alerts');
@@ -342,10 +345,14 @@ export class HUD {
     this.setActiveTool('select');
     this.setSpeed(1);
     // Small screens start with the checklist folded away — the map needs the room
-    if (this.isCompact()) {
+    const compact = matchMedia('(max-width: 900px), (pointer: coarse), (max-height: 540px)');
+    const fold = () => {
+      if (!compact.matches) return;
       byId('mission')?.classList.add('collapsed');
       byId('mission-head')?.setAttribute('aria-expanded', 'false');
-    }
+    };
+    fold();
+    compact.addEventListener('change',fold);
   }
 
   /* ------------------------------------------------------------ building */
@@ -556,6 +563,7 @@ export class HUD {
       `<span class="price mana" data-spell-cost="${d.id}"></span>` +
       `<kbd>${esc(d.key)}</kbd>` +
       `<span class="sbtn-name">${esc(d.name)}</span><span class="spell-hint"></span>` +
+      (d.id in RITUALS ? '<span class="book-room"></span>' : '') +
       '<span class="book-balance"></span></button>'
     );
   }
@@ -572,17 +580,28 @@ export class HUD {
 
   refreshBook(): void {
     if (!this.isSpellbookOpen()) return;
-    const rituals = this.bookOption('rituals'), read = this.bookOption('read');
+    const greater = this.bookOption('greater'), read = this.bookOption('read');
+    const rituals = greater || this.bookOption('rituals');
+    byId('book-stay')!.hidden = !rituals;
+    let pair: SpellId | undefined;
     const only = this.bookOption('ready'), sort = this.bookOption('sort');
     let shown = 0, ready = 0, note = '';
     for (const b of this.bookButtons) {
       const id = b.dataset.spell as SpellId;
       const st = this.spellStates.get(id);
       const eligible = !!st && !st.locked && !st.cooldown && st.affordable;
-      const here = rituals === RITUAL_SPELLS.some(s => s.id === id);
+      const here = rituals ? (greater ? GREATER_RITUALS : RITUAL_SPELLS).some(s => s.id === id)
+        : !(id in RITUALS);
       const hidden = !here || (only && !eligible);
       if (b.hidden !== hidden) b.hidden = hidden;
-      if (!here || !st) continue;
+      if (!here || !st) {
+        b.classList.remove('reading');
+        continue;
+      }
+      if (rituals) {
+        const room = RITUALS[id as RitualId].room;
+        setText(b.querySelector('.book-room'), ROOM_NAMES[room] + ' ×' + st.tiles);
+      }
       if (eligible) ready++;
       if (!hidden) shown++;
       const order = sort ? String(st.cost) : '';
@@ -593,13 +612,38 @@ export class HUD {
       b.classList.toggle('reading',selected);
       if (selected) {
         const d = spellDef(id)!;
+        if (rituals) {
+          const other = (greater ? RITUAL_SPELLS : GREATER_RITUALS).find(
+            s => RITUALS[s.id as RitualId].room === RITUALS[id as RitualId].room);
+          if (other) {
+            pair = other.id;
+            setText(byId('book-pair'),'View ' + other.name);
+            const cast = byId('book-cast') as HTMLButtonElement;
+            cast.disabled = !eligible;
+            setText(cast,'Cast · ' + st.cost + ' mana');
+          }
+        }
         note = d.name + ' · ' + d.desc + (st.locked ? ' ' + st.locked : '');
       }
     }
+    byId('book-actions')!.hidden = !pair;
+    this.pairedSpell = pair;
     if (!shown) note = 'Nothing ready. Turn off Ready only to see what is missing.';
     else if (!note) note = read ? 'Inspect mode · Tap a card to read its effect without casting.' :
-      ready + ' ready · ' + (rituals ? 'Claim the matching room to unlock each ritual.' : 'Tap a spell to cast or aim. Use Inspect to see its effect.');
+      ready + ' ready · ' + (rituals ? 'Room counts show claimed tiles. Inspect to compare paired rituals.' : 'Tap a spell to cast or aim. Use Inspect to see its effect.');
     setText(byId('book-note'),note);
+  }
+
+  private pairedSpell?: SpellId;
+
+  private castFromBook(id: SpellId): void {
+    const st = this.spellStates.get(id);
+    const blocked = st && (!st.affordable || st.locked || st.cooldown);
+    const accepted = this.onSpell?.(id);
+    if (accepted === false) return;
+    if (id !== 'createWorker' && !blocked && !(id in RITUALS && this.bookOption('stay'))) {
+      this.closeSheet('spells');
+    }
   }
 
   private buildSpells(): void {
@@ -608,16 +652,30 @@ export class HUD {
     const sheet = byId('spells-body');
     if (dock) dock.innerHTML = html;
     if (sheet) {
-      sheet.innerHTML = html + RITUAL_SPELLS.map(s => this.spellButton(s.id)).join('');
+      sheet.innerHTML = html + [...RITUAL_SPELLS,...GREATER_RITUALS].map(s => this.spellButton(s.id)).join('');
       this.bookButtons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
     }
-    for (const id of ['core','rituals','ready','sort','read']) {
+    byId('book-cast')!.onclick = () => {
+      if (this.isSpellbookOpen() && this.inspectedSpell && this.pairedSpell) this.castFromBook(this.inspectedSpell);
+    };
+    byId('book-pair')!.onclick = () => {
+      const pair = this.pairedSpell;
+      if (!pair) return;
+      // A paired spell can be locked. Keep its reason visible in Inspect.
+      byId('book-ready')!.setAttribute('aria-pressed','false');
+      byId(this.bookOption('greater') ? 'book-rituals' : 'book-greater')!.click();
+      this.inspectedSpell = pair;
+      this.refreshBook();
+      this.bookButtons.find(b => b.dataset.spell === pair)?.scrollIntoView({block:'nearest'});
+    };
+    const tabs = ['core','rituals','greater'];
+    for (const id of [...tabs,'ready','sort','read','stay']) {
       const b = byId('book-'+id)!;
       b.onclick = () => {
-        if (id === 'core' || id === 'rituals') {
-          byId('book-core')!.setAttribute('aria-pressed',String(id==='core'));
-          byId('book-rituals')!.setAttribute('aria-pressed',String(id==='rituals'));
+        if (tabs.includes(id)) {
+          for (const tab of tabs) byId('book-'+tab)!.setAttribute('aria-pressed',String(id===tab));
         } else b.setAttribute('aria-pressed',String(!this.bookOption(id)));
+        if (id === 'stay') return;
         this.inspectedSpell = undefined;
         this.onSpellOpen?.();
         if (sheet) sheet.scrollTop = 0;
@@ -679,10 +737,25 @@ export class HUD {
       const row = (e.target as HTMLElement).closest<HTMLElement>('[data-room-id]');
       if (row) this.onRoomSelect?.(Number(row.dataset.roomId));
     };
-    for (const id of ['skill-ready','skill-soon']) {
+    const modes = ['skill-primary','skill-tactics','skill-smart'];
+    const refreshSkills = () => {
+      this.onRosterOpen?.();
+      if (this.rosterList) this.rosterList.scrollTop = 0;
+    };
+    byId('skill-role')!.onchange = refreshSkills;
+    for (const id of modes) {
+      byId(id)!.onclick = () => {
+        for (const key of modes) byId(key)!.setAttribute('aria-pressed',String(id === key));
+        refreshSkills();
+      };
+    }
+    for (const id of ['skill-ready','skill-soon','skill-charging']) {
       const button = byId(id)!;
       button.onclick = () => {
         button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        if (id !== 'skill-soon') {
+          byId(id === 'skill-ready' ? 'skill-charging' : 'skill-ready')!.setAttribute('aria-pressed','false');
+        }
         this.onRosterOpen?.();
         if (this.rosterList) this.rosterList.scrollTop = 0;
       };
@@ -723,10 +796,7 @@ export class HUD {
           this.refreshBook();
           return;
         }
-        const st = this.spellStates.get(id);
-        const blocked = st && (!st.affordable || st.locked || st.cooldown);
-        this.onSpell?.(id);
-        if (id !== 'createWorker' && !blocked) this.closeSheet('spells');
+        this.castFromBook(id);
         return;
       }
       const toggle = t.closest<HTMLElement>('[data-sheet]');
@@ -747,7 +817,7 @@ export class HUD {
       const row = t.closest<HTMLElement>('.roster-row');
       if (row) {
         this.onRosterSelect?.(Number(row.dataset.id));
-        if (this.isCompact()) this.closeSheet('roster');
+        if (this.isCompact() || row.classList.contains("cast-row")) this.closeSheet('roster');
         return;
       }
       const act = t.closest<HTMLElement>('[data-insp]');
@@ -924,7 +994,7 @@ export class HUD {
         title: d.name,
         key: d.key,
         body: d.desc,
-        tip: d.targeted ? `${d.tip ? d.tip + ' ' : ''}Click the spell, then click the map. Right-click cancels.` : d.tip,
+        tip: d.targeted && st?.cost === 0 ? 'Tap again to ' + (st.hint === 'Release' ? 'leave possession.' : 'cancel targeting.') : d.targeted ? `${d.tip ? d.tip + ' ' : ''}Click the spell, then click the map. Right-click cancels.` : d.tip,
         cost: costN != null ? `${costN} ${unit}` : undefined,
         warn,
       };
@@ -1099,6 +1169,15 @@ export class HUD {
     row?.scrollIntoView({block:'nearest'});
   }
 
+  openSkills(id: number): void {
+    this.rosterFilter = 'skills';
+    this.showSheet('roster');
+    this.setRosterTab('roster');
+    const row = this.rosterList?.querySelector<HTMLElement>('[data-id="' + id + '"]');
+    (row ?? byId('skill-primary'))?.focus({preventScroll:true});
+    row?.scrollIntoView({block:'nearest'});
+  }
+
   openRoster(): void {
     this.showSheet('roster');
   }
@@ -1254,7 +1333,9 @@ export class HUD {
   setSpeed(speed: Speed): void {
     this.speed = speed;
     document.querySelectorAll<HTMLElement>('#speed-bar button').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.speed) === speed);
+      const active = Number(btn.dataset.speed) === speed;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed',String(active));
     });
     document.body.classList.toggle('paused', speed === 0);
   }
@@ -1263,8 +1344,13 @@ export class HUD {
     return this.speed;
   }
 
-  setWaveLine(text: string, mode: 'calm' | 'soon' | 'fight' | 'paused'): void {
+  setWaveLine(text: string, mode: 'calm' | 'soon' | 'fight' | 'paused', compact = text): void {
     setText(this.waveText, text);
+    setText(this.waveShort, compact);
+    if (this.waveEl && this.waveEl.getAttribute('aria-label') !== text) {
+      this.waveEl.setAttribute('aria-label',text);
+      this.waveEl.title = text + ' · Scout the gate or cycle raiders';
+    }
     if (this.waveEl && this.waveMode !== mode) {
       this.waveMode = mode;
       this.waveEl.dataset.mode = mode;
@@ -1460,7 +1546,7 @@ export class HUD {
 
   setMission(m: MissionState): void {
     if (!this.missionBody) return;
-    const key = JSON.stringify(m.steps) + `|${m.wavesCleared}|${m.wavesTotal}|${Math.floor(m.gold / 10)}`;
+    const key = JSON.stringify(m.steps) + `|${m.wavesCleared}|${m.wavesTotal}|${Math.floor(m.gold)}`;
     if (key === this.missionKey) return;
     this.missionKey = key;
     let html = '<ol class="steps">';
@@ -1472,7 +1558,7 @@ export class HUD {
     html += '</ol><div class="goal"><div class="goal-row"><span>Raids broken</span><span class="pips">';
     for (let i = 0; i < m.wavesTotal; i++) html += `<i class="${i < m.wavesCleared ? 'on' : ''}"></i>`;
     html += '</span></div>';
-    const pct = m.goldGoal > 0 ? Math.max(0, Math.min(100, (m.gold / m.goldGoal) * 100)) : 0;
+    const pct = m.goldGoal > 0 ? Math.max(0, Math.min(100, (Math.floor(m.gold) / m.goldGoal) * 100)) : 0;
     html +=
       `<div class="goal-row"><span>or hoard</span><span class="goal-num">${Math.floor(m.gold)} / ${m.goldGoal}</span></div>` +
       `<div class="meter gold"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
@@ -1737,7 +1823,21 @@ export class HUD {
     return this.isRosterOpen() && this.rosterFilter === 'skills' && !this.rosterList?.hidden;
   }
 
-  updateRoster(all: RosterRow[]): void {
+  skillMode(): 'primary' | 'tactics' | 'smart' {
+    if (!this.showingSkills()) return 'primary';
+    if (byId('skill-smart')!.getAttribute('aria-pressed') === 'true') return 'smart';
+    return byId('skill-tactics')!.getAttribute('aria-pressed') === 'true' ? 'tactics' : 'primary';
+  }
+
+  showingTactics(): boolean {
+    return this.skillMode() === 'tactics';
+  }
+
+  skillRole(): string {
+    return this.showingSkills() ? (byId('skill-role') as HTMLSelectElement).value : 'all';
+  }
+
+  updateRoster(all: RosterRow[], mana: number): void {
     const list = this.rosterList;
     if (!list) return;
     const groups: Record<string, RosterRow[]> = {
@@ -1757,10 +1857,13 @@ export class HUD {
     const skills = this.showingSkills();
     byId('skill-options')!.hidden = !skills;
     const only = skills && byId('skill-ready')!.getAttribute('aria-pressed') === 'true';
+    const charging = skills && byId('skill-charging')!.getAttribute('aria-pressed') === 'true';
     if (skills) {
+      setText(byId('skill-mana'),Math.floor(mana) + ' mana');
       const ready = rows.filter(r => r.cast?.ready);
       setText(byId('skill-count'), ready.length + ' of ' + rows.length + ' ready');
       if (only) rows = ready;
+      if (charging) rows = rows.filter(r => r.skillTime > 0);
     }
     if (this.rosterOrder === 'level') rows.sort((a,b) => b.level-a.level);
     if (this.rosterOrder === 'health') rows.sort((a,b) => a.hp/a.maxHp-b.hp/b.maxHp);
@@ -1770,7 +1873,9 @@ export class HUD {
       rows.sort((a,b) => wait(a)-wait(b));
     }
     if (!rows.length) {
-      const message = only ? 'No skills ready. Turn off Ready only to check requirements.' : this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
+      const message = charging ? 'No cooldowns running. Turn off Recharging to see all choices.' :
+        skills && this.skillRole() !== 'all' && !groups.skills.length ? 'No matching abilities. Choose All roles to see everyone.' :
+        only ? 'No skills ready. Turn off Ready only to check requirements.' : this.rosterFilter === 'skills' ? 'Recruit a specialist or create a Scrabbler.' :
         this.rosterFilter === 'hurt' ? 'No wounds to tend.' :
         this.rosterFilter === 'dig' ? 'Create a Scrabbler in Spells.' : 'Dig to the Portal and claim it to attract minions.';
       if (this.rosterKey !== message) {
@@ -1779,7 +1884,7 @@ export class HUD {
       }
       return;
     }
-    const idKey = (skills ? 'casts:' : '') + rows.map((r) => r.id).join(',');
+    const idKey = (skills ? this.skillMode() + ':' : '') + rows.map((r) => r.id).join(',');
     if (idKey !== this.rosterKey) {
       // Membership changed: rebuild the rows once, then only patch values (keeps hover and focus).
       this.rosterKey = idKey;
@@ -1787,8 +1892,8 @@ export class HUD {
         .map(
           (r) => skills && r.cast ?
             `<button type="button" class="roster-row cast-row" data-id="${r.id}">` +
-            `<span class="r-ic">${icon(r.cast.icon)}</span>` +
-            '<span class="cast-info"><b class="r-skill"></b><span class="r-name"></span></span>' +
+            '<span class="r-ic"></span>' +
+            '<span class="cast-info"><b class="r-skill"></b><span class="r-name"></span><span class="cast-hp" aria-hidden="true"><i></i></span></span>' +
             '<span class="cast-state"><b class="cast-cost"></b><span class="cast-hint"></span></span>' +
             '<span class="cast-meter" aria-hidden="true"><i></i></span></button>' :
             `<button type="button" class="roster-row" data-id="${r.id}">` +
@@ -1808,7 +1913,14 @@ export class HUD {
       el.classList.toggle('sel', !!r.selected);
       if (skills && r.cast) {
         const plan = r.cast;
-        setText(el.querySelector('.r-name'), r.name + ' · ' + Math.ceil(r.hp) + ' HP');
+        const iconHost = el.querySelector<HTMLElement>('.r-ic')!;
+        if (iconHost.dataset.icon !== plan.icon) {
+          iconHost.dataset.icon = plan.icon;
+          iconHost.innerHTML = icon(plan.icon);
+        }
+        el.classList.toggle('alt',plan.alternate);
+        setWidth(el.querySelector('.cast-hp i'),100*r.hp/Math.max(1,r.maxHp));
+        setText(el.querySelector('.r-name'), r.name + ' · ' + Math.ceil(r.hp) + '/' + r.maxHp + ' HP');
         setText(el.querySelector('.r-skill'), r.skill || '');
         setText(el.querySelector('.cast-cost'), (plan.ready ? 'Ready · ' : '') + plan.cost);
         setText(el.querySelector('.cast-hint'), plan.hint);
